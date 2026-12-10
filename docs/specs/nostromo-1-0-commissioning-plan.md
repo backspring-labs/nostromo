@@ -445,12 +445,17 @@ at graduation.
   - Nostromo's own deploy and rollback are built (`nostromo-release.py`).
 - **1.0 work.**
   - **S:** 2.11 §6's route (squad-ops #3532), designed at the gap assessment and built after 2.11.0.
-  - **J:** one broker command on that route:
-    - a role check;
-    - a signed decision bound to the merged commit and to the owner's authorization of that revision;
-    - a receipt;
-    - a post-deploy read by a different client.
-  - **The deploy credential is a fourth broker client,** scoped to deploy alone.
+  - **J:** broker commands on that route. The design is `sips/proposed/SIP-Deploy-Route.md` on
+    squad-ops main. It is for the gate, and nothing is written against it before then.
+    - **Two new broker clients,** never one of the three Campaign clients:
+      - `deployer` (`deploys:read`, `deploys:execute`);
+      - `deploy-verifier` (`deploys:read`, `deploys:verify`).
+    - **The broker binds each client to distinct callers.**
+      - Parker requests a deploy, and Mother a rollback to the known-good revision.
+      - Dallas requests the verification.
+      - So "verified by another identity" holds at the role level, not only at the client level.
+    - **Each request** carries a signed decision bound to the commit, and a receipt.
+    - **No crew client holds `box:operate`.** The deploy service's own client takes the lease.
   - **Rung 3's deploy is the one lane-assisted training rung,** recorded as planned assistance.
     Rung 4, exercise D and the final demonstration deploy by the crew's route.
   - **Shown, not described:** a controlled failed deploy, a rollback and a recovery, by the crew,
@@ -704,7 +709,7 @@ half in squad-ops #3531.
 | 7 Gate rulings | **Done.** A ruling is refused without Dallas's signed review bound to it by digest | review client; Ripley, Dallas | None | Guided |
 | 8 Retries and repairs | None: SquadOps's rules | — | None | — |
 | 9 Pause, resume, abort | **Done.** Resume only of the supervisor's own pause; a deadline service aborts at the cutoff | control client; Mother | None | Guided |
-| 10 Outcome evaluation | **None.** Ripley judges Campaigns, not outcomes. | — | R1 (squad-ops #3535). **Dallas is the accountable reviewing identity**, subject to the security design at the gate (with #3534). Held-out execution is deterministic wherever possible, so evaluation doesn't need repeated frontier calls. Scenario content, assertions and private evidence stay out of implementing roles, shared context and engineering logs. | Foundation |
+| 10 Outcome evaluation | **None.** Ripley judges Campaigns, not outcomes. | — | R1 (squad-ops #3535; the design is `docs/plans/2-11-held-out-evaluation-design.md`, for the gate). **Dallas is the accountable reviewing role**, subject to the gate's security design. **Custody is a deterministic crew-side custodian**, with its own Unix account holding the scenario files and the `outcome-reviewer` client key. Dallas triggers a registration or a play by digest and reads the outcomes, never the content, so held-out text never enters a model's context, a review comment or a thread. The runtime's "acted in the Campaign" check is per client. The crew records that its reviewing role also challenges gate rulings, and the owner rules on that at the gate. | Foundation |
 | 11 Closing report and contribution | **Done** for the report. The contribution routes aren't called. | control, read; Mother, Ripley | A contribution command, with squad-ops #3137 | Guided |
 | 12 Failure → issue | Capability only, never used | Ripley | §2.4 | Foundation |
 | 13 Deploy and verify | None | — | §2.7 | Foundation |
