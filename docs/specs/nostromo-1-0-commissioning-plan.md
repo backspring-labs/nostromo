@@ -22,7 +22,8 @@ It is not measured by the size or the capability of the crew.
 - **Where it comes from:** the owner's direction of 2026-12-10. Nostromo takes primary engineering
   and operational leadership of SquadOps from 3.0. This plan runs in parallel with the SquadOps 2.11
   plan (squad-ops PR #3523) and is coordinated with it.
-- **Which 2.11 revision it follows:** revision 8 (`1b6a5602`), adopted 2026-12-10, with R1 ruled. It
+- **Which 2.11 revision it follows:** revision 8, adopted 2026-12-10 with R1 ruled, and merged as
+  `de6189c8`. It
   takes that plan's:
   - three milestones;
   - one commissioning matrix (squad-ops #3531), whose 25 row numbers are the key both repositories
@@ -473,6 +474,10 @@ at graduation.
   - commissioned on the Spark with paired cases.
 
   The crew never stops the squad's engine to stop its own inference.
+- **The lease needs a grant.** No role the crew's broker clients hold can take the box lease, because
+  `box:operate` is admin's (the squad-ops matrix draft, squad-ops PR #3550; #3541). Taking the lease
+  through the broker therefore needs the owner to grant that scope to a crew client. It would be a
+  fourth or fifth client, never one of today's three, and it is a security scope, ruled at the gate.
 - **How the crew supervises a counted Campaign while Mother and Brett are stopped:**
   - **The deterministic services keep running and use no inference:**
     - the broker;
@@ -1159,6 +1164,8 @@ Three decisions remain, each a security or credential boundary. Each is needed b
     account.
 
 **At the gap-assessment gate, with measurements, not now:**
+- whether a crew client is granted `box:operate` for the counted-window lease (squad-ops #3541;
+  §2.8);
 - the scorecard's bounds;
 - the minimum cadence;
 - the reservation sizes;
