@@ -879,7 +879,8 @@ deferral is an issue, and every decision carries a recommendation.
 
   **Recommended.**
 - **D-N10, Lambert:** stays deferred, and does not gate 1.0. Revisit when a Gemini harness speaks
-  ACP. **Recommended.**
+  ACP. **Superseded, if D-N12 is ruled:** §11 proposes her return on Claude Sonnet 5.5, funded by
+  the Max plan's API credits.
 
 ---
 
@@ -896,3 +897,280 @@ Each item below is deferred: graduation needs none of them.
   a need.
 - **Crew-to-crew direct messages and the NIP-OA profile fix,** held by the owner until a genuine
   need.
+
+---
+
+## 11. Proposal: the Claude Max API credits, and Lambert as release and engineering engineer
+
+**Status: proposed for review, 2026-12-10. Nothing in this section is implemented.** No role,
+credential, workspace, App, policy or manifest changes until the owner has reviewed it and ruled
+D-N11 to D-N14 (§11.7).
+
+### 11.1 What the credits are
+
+Read 2026-12-10 from Anthropic's documentation ("API credits for Max, Ultra, and Team plans", and
+the Help Center articles on API billing and on the Agent SDK with a Claude plan).
+
+- **Amount and claim.**
+  - The Max plan includes **$100 of Claude API credits each billing cycle**.
+  - They are claimed on claude.ai (Settings > Billing) by **linking one Claude Console
+    organization**, with an Admin or Billing role in it.
+  - Each plan links to one organization, and each organization takes credits from one plan.
+  - **The link can't be changed except through support.**
+- **What they cover.**
+  - Covered: the Claude API, Managed Agents, the Agent SDK and the Console playground.
+  - Not covered: Claude Code, extra usage in the Claude apps, and any cloud platform.
+  - The Help Center draws the line: "API credits cover `claude -p` and the Claude Agent SDK when
+    you run them yourself with an API key. They don't cover interactive Claude Code sessions."
+  - Usage under a plan sign-in draws from the plan's own limits, not from the credits.
+- **How they are spent.**
+  - Included credits are spent before purchased ones.
+  - They expire at the end of each billing cycle, with no rollover.
+  - They refresh on the plan's **billing date, not the calendar month**.
+  - All covered use in the linked organization shares one balance. **A workspace spend limit caps
+    a project.**
+- **Limits.** Credit-paid usage counts toward the organization's monthly spend cap, which resets on
+  the 1st.
+- **When they run out.**
+  - With no other credits, requests stop: "Your credit balance is too low to access the Anthropic
+    API." Usage is never charged to the plan.
+  - **Auto-reload refills only the purchased balance, and reloads at its threshold even while
+    included credits remain.**
+
+### 11.2 Whether the crew's Claude harness can use them
+
+Read on the Spark, 2026-12-10:
+- **Dallas's harness** is `@agentclientprotocol/claude-agent-acp` 0.81.2, on
+  `@anthropic-ai/claude-agent-sdk` 0.3.280, which bundles Claude Code 2.1.280.
+  - The SDK marks its traffic `CLAUDE_CODE_ENTRYPOINT=sdk-ts`.
+  - Neither the adapter nor `launch-role.sh` overrides that.
+- **`launch-role.sh` authenticates Dallas with `ANTHROPIC_API_KEY`,** his workspace key, and never
+  with a plan sign-in. Agent SDK traffic on an API key is the case the Help Center says the credits
+  cover.
+- **The installed SDK knows `claude-sonnet-5-5`** as well as `claude-opus-5-5`.
+
+**Not yet shown:** that Anthropic's billing classes this traffic as Agent SDK, not Claude Code.
+- The documentation draws the line by entry point, and the adapter uses the SDK's. Only a live
+  reading settles it (§11.5).
+- **The trap:** in an organization holding purchased credits, a misclassified request still
+  succeeds, charged to the purchased balance. So the proof is the promotional balance moving, not a
+  request succeeding.
+
+**A plan sign-in is not used, and must not be.** The Agent SDK's terms direct products to API keys.
+A sign-in would draw from the owner's own Claude limits, and every role would share one identity.
+**API keys keep the crew's design:** one Unix account, one key and one workspace per role.
+
+### 11.3 The funding design
+
+**Recommended: a Console organization dedicated to the crew, linked to the Max plan, with no
+payment method and no purchased balance.**
+
+**Why a dedicated organization:**
+- The link is permanent.
+- Every covered use in the linked organization shares one balance.
+- The organization holding `nostromo-dallas` today has auto-reload on (WP-1: top up to $25 at $10)
+  and a purchased balance. There, running out of credits is not the end of spending.
+- In an organization with no payment method, exhaustion is structural: the balance is the limit.
+
+**Its shape:**
+
+| Setting | Value |
+|---|---|
+| Workspaces | `nostromo-dallas`, monthly spend limit $25. `nostromo-lambert`, $75. The default workspace holds no key. |
+| Organization spend cap | $100 |
+| Payment method | None |
+| Purchased balance | None |
+| Auto-reload | Off |
+| Keys | One per workspace, kept in the role's own account (mode 0600), as today |
+
+- **Dallas's key moves** into the new organization. His current workspace is disabled, not deleted,
+  once §11.5 passes, so it stays as his fallback (§11.6).
+- **Lambert's key doesn't exist** until D-N12 is ruled.
+- **What is preserved:**
+  - the independent identities (Unix account, Buzz key, GitHub App);
+  - the credentials, one per role;
+  - each workspace's spend limit;
+  - the role boundaries;
+  - the review requirements.
+
+**Two timing gaps:**
+1. **Calendar month versus billing cycle.**
+   - Workspace limits reset on the 1st, and the credits refresh on the billing date. One cycle's
+     $100 can be drawn across two calendar windows.
+   - So Lambert, at her full $75 in each window, could spend the balance Dallas needs. The
+     organization would then refuse Dallas until the refresh.
+   - It fails closed (gates park and merges wait). But it makes review availability depend on
+     Lambert's spending.
+   - The options:
+     - **(a)** if the billing date is near the 1st, the gap is small;
+     - **(b)** a Lambert limit of $37.50 guarantees Dallas's $25 in any alignment;
+     - **(c)** keep Lambert at $75, with a crew-side cycle guard: she takes no new item once the
+       cycle's measured crew spend reaches $75.
+   - **Recommended: read (a) first, then (c).** (c) needs the crew to measure its own Claude spend,
+     which is already §2.10's gap ("Dallas's spend is not measured on our side").
+2. **`budget-watch` resumes a credit-exhausted role on the 1st.**
+   - It already recognizes both exhaustion messages, "credit balance is too low" and "reached your
+     specified workspace API usage limits".
+   - A workspace-limit refusal states its own reset.
+   - Credit exhaustion should resume at the refresh date. That takes a refresh day on the budget
+     profile, which is a small change.
+
+### 11.4 Lambert as release and engineering engineer
+
+**Recommended:** bring Lambert back on Claude Sonnet 5.5, through the Claude ACP harness Dallas
+already uses, as **release engineer and bounded engineer**. She isn't a new member: she has been on
+the roster, deferred, since 2026-10-03.
+
+**Her work:**
+- **Release engineering.** This fills §2.12, which is missing today.
+  - She runs cut steps 1–4 and 7 on her branch: the maintainer scripts, the CHANGELOG, the release
+    records and the package preview.
+  - She never does step 5 (SIP promotion) or step 6 (the tag). The owner publishes.
+  - Ripley stays accountable for the cut record's content.
+  - She takes over "Parker runs the scripts" from D-N4.
+- **Bounded engineering, on a Task Card, for the L+ work types** (`maintainer-work-archetypes.md`):
+  - tests and guards;
+  - CI and dependencies, including matrix row 25's weekly refresh pull request;
+  - moving the engineering rules and runbooks into the repository (2.11 §5);
+  - sweeps and extractions with a written map;
+  - configuration and migrations that move no hash or compose file.
+- **Frontier (F) work stays with Parker and Ripley:**
+  - diagnosis across layers;
+  - recovery paths;
+  - new gates;
+  - architecture;
+  - plans.
+- **She never:**
+  - merges;
+  - approves a review;
+  - tags or promotes;
+  - touches a guarded path;
+  - reads held-out material.
+
+| | Parker | Lambert | Brett |
+|---|---|---|---|
+| Model and funding | GPT-5.6 Sol, $70 metered | Claude Sonnet 5.5, $75 of plan credits | Local Qwen 27B, $0 |
+| Work | Frontier diagnosis, primary implementation | Release engineering, L+ cards | Bounded cards, evidence |
+| Concludes on own work | Yes, then reviewed | Yes, for an L+ card with Change Evidence, then reviewed | Never |
+
+**Review independence.**
+- **Dallas (Opus) stays the reviewing identity on every merge,** bound to the exact commit.
+- Lambert and Dallas are the same model family. So for Lambert's code changes (anything beyond
+  documents and release records), **Parker (Sol) also reads the change,** as he reads Brett's
+  (Operating Model §19.1).
+- The contrast of model families holds at the challenge step.
+
+**Identity.**
+- A `nostromo-lambert` GitHub App (contents and pull requests write, issues read) is installed on
+  squad-ops.
+- The existing `nostromo-lambert-branches` ruleset, whose only bypass today is an organization
+  admin, gains the App as its actor.
+- The operator branch policy (an administrator's variable) gains her role and its allowed paths.
+- **Only after squad-ops `main` is structural (§2.6).** Today, one more App with `contents: write`
+  is one more identity that could merge a green pull request.
+
+**Harness.**
+- `harness: claude-acp`, `provider: anthropic`, `model: claude-sonnet-5-5`.
+- The launcher already exports `ANTHROPIC_API_KEY` and `ANTHROPIC_MODEL` for Dallas.
+- The model is verified from the API's own record, never from the flag. Dallas ran an older model
+  for two weeks in October because of the flag.
+
+**The "more crew" test.**
+- **What it buys:**
+  - release preparation exists at all;
+  - L+ work moves off the most expensive metered role;
+  - the crew can do 2.11's release candidate (G8) without a lane.
+- **What it costs:** one more writing identity, bounded by its App, its ruleset, the branch policy
+  and a structural `main`.
+- **Why it isn't "a second writing role" in D-N7's sense:** it fills the slot Lambert already holds.
+
+**Where it lands in §7:**
+- The funding move is foundation work at N2.
+- Lambert's return comes after N3, once `main` is structural.
+- She can take ladder rungs 1 and 2 at N4, and the 2.11.x release candidate at N10.
+
+### 11.5 Validation, before any role change
+
+These are paired controls. The owner runs the Console steps.
+1. **Set up.**
+   - Read the Max plan's billing date.
+   - Create the organization, and link it. **The link is irreversible.**
+   - Create the workspaces and their limits.
+   - Confirm there is no payment method, no purchased balance and no auto-reload.
+   - Record the promotional balance.
+2. **Allowed.** One Dallas turn through `claude-agent-acp` on the new organization's key. **The
+   promotional balance falls** by about that turn's cost, and the Cost page shows the
+   `nostromo-dallas` workspace. A successful request is not the evidence.
+3. **Refused.** An interactive Claude Code session, on a scratch key in the same organization, is
+   refused with "Credit balance too low · Add funds". That shows the line exists, and that the
+   crew's traffic is on the covered side of it. The scratch key is revoked afterwards.
+4. **The workspace limit.**
+   - A scratch workspace with a $1 limit is driven past its limit, and is refused with "workspace
+     API usage limits".
+   - `budget-watch --classify` is run first on both documented messages, and the pause is shown.
+5. **The model.** The API's record shows `claude-opus-5-5` for Dallas, and `claude-sonnet-5-5` for
+   a Lambert probe key.
+6. **Only then:** D-N12's changes, by pull request, reviewed by Dallas, merged by the owner.
+
+### 11.6 Capacity, and the change in incremental spend
+
+**The measured anchor is Ripley's review session of 2026-10-01:**
+- 10.3M input tokens, 96% cached;
+- about 41K characters of output.
+
+The table assumes about 60K output tokens with thinking, and uncached input at the cache-write rate.
+It uses today's list prices per million tokens:
+- Sonnet 5.5: $2 input, $0.10 cached, $10 output;
+- Opus 5.5: $4 input, $0.20 cached, $20 output;
+- Sol: $5 input, $0.50 cached, $30 output.
+
+| Model | One such session | At the role's monthly cap |
+|---|---|---|
+| Claude Sonnet 5.5 (Lambert, $75) | ~$2.60 | ~29 sessions |
+| Claude Opus 5.5 (Dallas, $25) | ~$5.20 | ~5 full sessions. A bounded Campaign review (one call, ~50 KB) is ~$0.20, so ~120 of those. |
+| GPT-5.6 Sol (Parker, $70) | ~$9.30 | ~7–8 sessions |
+
+- **These are estimates from one measured profile, not measurements.** A Claude Code session
+  caches differently from a Codex one.
+- The first month is measured from the Console's Cost page and from each role's session logs.
+  `token-report.sh` reads Codex sessions only today; reading Claude sessions is the same §2.10 gap.
+
+| Monthly, USD | Today | Proposed |
+|---|---:|---:|
+| Parker (metered) | 70 | 70 |
+| Ripley (metered) | 25 | 25 |
+| Dallas | 25 metered | 0 incremental (plan credits) |
+| Ash (ChatGPT Plus) | 20 | 20 |
+| Lambert | 0 (deferred) | 0 incremental (plan credits) |
+| **Incremental spend** | **140** | **115** |
+| Frontier capacity, USD at API prices (Ash's subscription at its price) | ~140 | ~215 |
+
+**What follows:**
+- Incremental spend falls by $25 (18%).
+- Frontier capacity at API prices rises by about half.
+- Per dollar, Sonnet buys roughly three times what Sol does on this profile. That is the case for
+  moving L+ work from Parker to Lambert.
+- **Parker's cap stays** until a measured month shows Lambert's cards landing. Then the owner may
+  lower it (D-N14).
+
+**Risks and conditions:**
+- **The credits exist only while the Max plan does.** A downgrade stops them. Dallas then falls back
+  to his current, funded workspace, which is why it is kept disabled and not deleted.
+- **They are use-it-or-lose-it.** Unspent credit expires at the end of each cycle.
+- **Anthropic changed its subscription terms more than once in 2026.** It announced Agent SDK
+  billing changes, then paused them on 2026-06-15. The monthly reading (§2.10) re-reads the credit
+  page each cycle.
+- **A dedicated organization means the owner's own API experiments can't use these credits.**
+
+### 11.7 Decisions
+
+- **D-N11, funding:** a dedicated, linked Console organization with no payment method, no purchased
+  balance and no auto-reload. Workspace limits $25 (Dallas) and $75 (Lambert), an organization cap of
+  $100, and option (c) of §11.3 once the billing date is read. **Recommended.** It is the only
+  design where running out of credits is enforced structurally, not by a setting.
+- **D-N12, Lambert's return:** as release engineer and bounded engineer, on Claude Sonnet 5.5, after
+  §11.5 passes and squad-ops `main` is structural. **Recommended.** It replaces D-N10, and narrows
+  D-N4 (Lambert runs the scripts; Ripley stays accountable).
+- **D-N13, review of Lambert's work:** Dallas's review binds every merge. Parker also reads her code
+  changes, for model-family contrast. **Recommended.**
+- **D-N14, Parker's cap:** unchanged until one measured month. **Recommended.**
