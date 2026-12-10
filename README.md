@@ -19,7 +19,7 @@ It is deliberately external to SquadOps. It composes existing tools into a role-
 
 - [Operating Model — Crew Operating Model and SquadOps 1.8 Commissioning Plan](docs/specs/crew-operating-model.md): how the crew works once it is live, and what must be true before it touches SquadOps 1.8 code. **Proposed, and partly in effect** — its §45 opens with which of its changes are running, as of 2026-09-23. The Platform Spec amendments it proposes have not been applied.
 
-- [Nostromo 1.0 Commissioning Plan](docs/specs/nostromo-1-0-commissioning-plan.md): what must be true before the crew leads SquadOps engineering from 3.0, coordinated with the SquadOps 2.11 plan and sharing its graduation gate. **Draft, not adopted.**
+- [Nostromo 1.0 Commissioning Plan](docs/specs/nostromo-1-0-commissioning-plan.md): what must be true before the crew leads SquadOps engineering from 3.0, coordinated with the SquadOps 2.11 plan, keyed to its commissioning matrix, with its graduation rows in the 2.11 handover record. **Draft, not adopted.**
 
 The plan governs execution. The specification governs architecture. Contradictions are logged in [docs/deviations.md](docs/deviations.md) rather than resolved silently.
 
