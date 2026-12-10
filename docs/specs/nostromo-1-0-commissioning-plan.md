@@ -8,7 +8,8 @@ has one recommendation.
   engineering and operational leadership of SquadOps from 3.0. Its commissioning plan runs in
   parallel with the SquadOps 2.11 plan (squad-ops PR #3523) and is coordinated with it.
 - **Revision 2** follows the 2.11 plan's revision 6 (`83178363`). The owner reviewed that plan on
-  2026-12-10 and ruled its D1 to D11. One answer, its R1, is still open. This revision takes on:
+  2026-12-10 and ruled its D1 to D11, then approved its R1 and adopted it, at revision 8
+  (`1b6a5602`). This revision takes on:
   - its three separate milestones;
   - its commissioning matrix, whose 25 row numbers are the key shared by both repositories;
   - its four stages of responsibility;
@@ -582,7 +583,7 @@ assessment's to fill, under the identity that will use each row.
 | 7 Gate rulings | **Done.** Ripley submits. The broker refuses any submission without Dallas's signed review bound by digest to the exact ruling. | review client; Ripley, Dallas | None | Guided |
 | 8 Retries and repairs | None. The crew observes SquadOps's rules. A failed crew review job is recovered on the owner's authorization. | — | None, if SquadOps's rules cover it | — |
 | 9 Pause, resume, abort | **Done.** Resume is refused unless the pause was the supervisor's own. A no-model deadline service aborts at the cutoff. | control client; Mother | None | Guided |
-| 10 Outcome evaluation | **None.** Ripley's analysis judges a Campaign; it is not an outcome evaluation. | — | D8 and R1: a play requested and read by Dallas's identity, out of the implementing roles' reach (§5) | Foundation |
+| 10 Outcome evaluation | **None.** Ripley's analysis judges a Campaign; it is not an outcome evaluation. | — | R1, approved 2026-12-10 (squad-ops #3535). A separately authorized reviewing identity requests a held-out play against an exact commit and reads its evidence, through the Studio worker as it is. **Which crew identity is the reviewing one, and how it is kept from the implementing ones, is this repository's half, and the owner's to rule.** The proposal is Dallas's, out of the implementing roles' reach, with #3534. | Foundation |
 | 11 Closing report and contribution | **Done** for the report: the watcher's closing record, plus Ripley's signed analysis, after a cutoff too. `materialize` is `POST /package`. The contribution routes are not called. | control, read; Mother, Ripley | A contribution command, with squad-ops #3137 | Guided |
 | 12 Failure → issue | Capability only. Ripley's App has `issues: write`, and has never filed. | Ripley | §2.4 | Foundation |
 | 13 Deploy and verify | None | — | §2.7 | Foundation |
@@ -693,6 +694,25 @@ The roles are as they stand. The two conditions it reads are both here:
 - the operator branch policy (an administrator's variable);
 - the engineering rules moved into the repository;
 - the Studio worker following a deploy.
+
+**SquadOps's issues for its half** (placed at adoption, 2026-12-10):
+
+| Issue | Covers |
+|---|---|
+| #3531 | The commissioning matrix and its gate |
+| #3532 | The deploy and rollback route (D7) |
+| #3533 | The Studio worker following a deploy |
+| #3534 | Held-out custody (D8) |
+| #3535 | R1: the reviewing identity's held-out play |
+| #3536 | Evidence readable without a shell (rows 6, 23) |
+| #3537 | The rules in the repository |
+| #3538 | Review identities and `main`'s protection (gate item 3) |
+| #3539 | The ladder |
+| #3540 | The exercises |
+| #3541 | Counted isolation (row 22) |
+| #3542 | The executor's size ratchet (D6) |
+| #3543 | The 3.0 context |
+| #3544 | The handover record |
 
 **Joint (an interface on each side, proven together):**
 
