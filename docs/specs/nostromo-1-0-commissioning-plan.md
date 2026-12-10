@@ -104,6 +104,9 @@ It is not measured by the size or the capability of the crew.
   - SIP promotion, tagging and public release;
   - every owner-reserved act in Operating Model §13.
 - **Not a reliability claim.** The exercises show each capability once, under stated conditions.
+- **Not Nostromo development.** The crew engineers SquadOps. It reads Nostromo through the live
+  release, and has no clone of it and no App on it. Nostromo changes stay owner-directed, through
+  specialist sessions.
 - **Not more crew.** No member is added. Lambert is activated in the roster slot she has held, deferred,
   since 2026-10-03 (§2.14). Nothing the Operating Model defers is pulled forward. The test stays
   "does this make the crew more trustworthy, or is it just more crew?"
@@ -396,8 +399,9 @@ it. So the guarded set is computed, not hand-listed:
   - `CODEOWNERS` is generated from the guard manifest by one script, so it has one writer.
   - A required check fails when it is stale, or when a pull request adds an import into the closure
     that the generated file doesn't cover.
-- **The crew may propose a change to its own guardrails. It can't approve or merge one under
-  routine delegation.**
+- **The crew doesn't change Nostromo.** It can raise a concern about its own guardrails with the
+  owner in `#nostromo`. Any change is the owner's to direct, and is made in an owner-requested
+  specialist session (§8.2), never under routine delegation.
 
 **The merge executor (D-N5): built and tested before graduation, with its production delegation
 off.**
@@ -637,8 +641,10 @@ economics show one is necessary.
 - **1.0 work (N).**
   - **Durable private notes move into `docs/runbooks/` and a lessons section,** and what is dropped
     is named (G10).
-  - **The crew writes lessons by pull request,** as a change to the rule, prompt, test or runbook
-    the lesson corrects.
+  - **Lessons about SquadOps go into SquadOps** by pull request: the rule, test or runbook the
+    lesson corrects (squad-ops #3537).
+  - **Lessons about the crew's own operation** are raised with the owner in `#nostromo`. The crew
+    doesn't edit Nostromo.
   - **Ripley's analysis after a Campaign or an exercise** names any lesson, and its change becomes a
     tracked item.
 
