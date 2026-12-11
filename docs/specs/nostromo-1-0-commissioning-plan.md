@@ -5,7 +5,7 @@ reviewed revision 2: "Approve the plan subject to the amendments below, includin
 activation of Lambert and use of the Claude Max API credits ... Proceed with plan adoption following
 these amendments."
 - §9 tables each ruling and where it landed.
-- §9.2 lists the three decisions that still need the owner's judgment. Everything else is placed.
+- §9.2 records the last three decisions (D-N15 to D-N17), settled under the owner's delegation on merge. Everything is placed.
 
 **Purpose, in the owner's words:** "to commission a trustworthy, economically sustainable engineering
 organization that can independently operate and continuously improve SquadOps." Nostromo 1.0 is
@@ -358,7 +358,7 @@ these are verified on both repositories:
 
 | Control | squad-ops (the setting is SquadOps's, squad-ops #3538) | Nostromo (the owner's setting) |
 |---|---|---|
-| An independent non-author approval on the exact proposed revision | Required | Required |
+| An independent non-author approval on the exact proposed revision | Required | Required: the owner's, on pull requests authored by the Claude Code sessions' own identity (D-N17). Until it exists, the owner's merge is the approval |
 | Stale approvals invalidated by a later push | Required; the last push must be approved | The same |
 | Required CI checks | Required | Required: the suite and the guard check below |
 | Direct pushes and unauthorized merges restricted | Only the owner and, if granted, the delegation's executor | Only the owner |
@@ -1133,46 +1133,16 @@ never needed to build what the crew needs to use its delegated authority.
 - the economic measures (§2.10, G7);
 - Dallas as the held-out reviewing identity, subject to the gate's security design (§2.13 row 10).
 
-### 9.2 Remaining decisions that need the owner's judgment
+### 9.2 Settled under the owner's delegation, 2026-12-10
 
-Three decisions remain, each a security or credential boundary. Each is needed by the step named.
+On merging this plan the owner delegated the three remaining decisions ("figure out the rest on your
+own"). Each is settled on the most restrictive option, and each stays the owner's to reverse.
 
-- **D-N15, the implementing roles' execution boundary for SquadOps's integration suite** (before
-  N3).
-  - SquadOps's integration suite starts Postgres, Redis and RabbitMQ as containers
-    (`scripts/dev/ci_integration_services.sh`; `tests/integration/conftest.py`). On the Spark, the
-    `docker` group is root-equivalent (PR #17).
-  - **Recommended:**
-    - no crew account joins `docker`, or any other route to root;
-    - the suite runs through a constrained runner that SquadOps provides with its test environment
-      (squad-ops #3537/#3538's workspace), or the integration tier stays a lane's planned assistance
-      until one exists;
-    - DEV-010 stays as it is for editing and pushing, recorded as reconciled on that basis.
-  - **The alternative,** granting `docker`, would make every implementing role root on the box that
-    holds every key.
-- **D-N16, how the budget ledger reads actual spend** (before N2's ledger).
-  - Both providers' usage APIs need an organization-admin credential.
-  - **Recommended:**
-    - no admin credential on the Spark;
-    - the live ledger reads each role's own session logs (`token-report.sh`, extended to Claude) at
-      the price table's rates;
-    - the owner reconciles it monthly against the Console and the OpenAI dashboard;
-    - a log gap, or a month not reconciled, makes the state stale, and stale state refuses
-      discretionary work (§2.10).
-  - **The alternative,** a read-only usage credential, would remove the owner's monthly step if a
-    provider offers one scoped that narrowly. It is read before it is chosen.
-- **D-N17, who gives the non-author approval on Nostromo's own pull requests** (before N0b's
-  protection).
-  - Claude Code sessions author Nostromo pull requests under the owner's GitHub account, and GitHub
-    doesn't let an author approve their own pull request.
-  - **Recommended:**
-    - install Dallas's App on this repository, with `pull_requests: write` only, as the
-      independent reviewer 2.11 D3 already names;
-    - the owner keeps the merge;
-    - the isolated test repository first shows that his approval counts (§2.6).
-  - **The alternative,** a separate GitHub identity for Claude Code sessions, would make the
-    authorship attribution cleaner. It belongs with squad-ops #3538's decision on the lanes' shared
-    account.
+| | Settled | Why | Owner action it needs |
+|---|---|---|---|
+| D-N15, the implementing roles' execution boundary for SquadOps's integration suite (before N3) | **No crew account joins `docker`, or any other route to root.** The suite runs through a constrained runner that SquadOps provides with its test environment (squad-ops #3537/#3538's workspace). Until that runner exists, the integration tier stays a lane's planned assistance. DEV-010 stays as it is for editing and pushing, recorded as reconciled on that basis. | SquadOps's integration suite starts Postgres, Redis and RabbitMQ as containers (`scripts/dev/ci_integration_services.sh`). On the Spark, the `docker` group is root-equivalent (PR #17), so granting it would make every implementing role root on the box that holds every key. | None |
+| D-N16, how the budget ledger reads actual spend (before N2's ledger) | **No admin credential on the Spark.** The live ledger reads each role's own session logs (`token-report.sh`, extended to Claude) at the price table's rates. The owner reconciles it monthly against the Console and the OpenAI dashboard. A log gap, or a month not reconciled, makes the state stale, and stale state refuses discretionary work (§2.10). A read-only usage credential is taken up later only if a provider offers one scoped that narrowly, read before it is chosen. | Both providers' usage APIs need an organization-admin credential, which shouldn't sit on the box the crew runs on. | A monthly reconciliation, about 10 minutes |
+| D-N17, who gives the non-author approval on Nostromo's own pull requests (before N0b's protection) | **No crew App on this repository** (the scope in §0: the crew has no clone of Nostromo and no App on it). The approval is the owner's. The author is a separate identity for Claude Code sessions, so the owner isn't approving their own pull request. Dallas still reviews lane pull requests as 2.11 D3 names, by reading the public pull request; that review is advisory, not GitHub's approval. **Until the identity exists:** `main` requires the suite and forbids force-pushes and deletion, and the owner's merge is the approval. | The plan's earlier recommendation, Dallas's App with `pull_requests: write`, would give a crew role a GitHub hold on the repository that holds its own guardrails, which the owner's scope ruling rules out. | Creating the Claude Code sessions' identity: one org-owned App with `contents: write` and `pull_requests: write` on this repository only, excluded from any bypass. It's best decided together with squad-ops #3538's shared lane account, so one identity serves both. |
 
 **At the gap-assessment gate, with measurements, not now:**
 - whether a crew client is granted `box:operate` for the counted-window lease (squad-ops #3541;
