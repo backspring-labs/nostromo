@@ -1,0 +1,1198 @@
+# Nostromo 1.0 commissioning plan: the crew takes over SquadOps engineering at 3.0
+
+**Status: ADOPTED, revision 3, 2026-12-10, with the owner's amendments incorporated.** The owner
+reviewed revision 2: "Approve the plan subject to the amendments below, including the proposed
+activation of Lambert and use of the Claude Max API credits ... Proceed with plan adoption following
+these amendments."
+- §9 tables each ruling and where it landed.
+- §9.2 lists the three decisions that still need the owner's judgment. Everything else is placed.
+
+**Purpose, in the owner's words:** "to commission a trustworthy, economically sustainable engineering
+organization that can independently operate and continuously improve SquadOps." Nostromo 1.0 is
+measured by:
+- verified outcomes;
+- reliable operations;
+- controlled spending;
+- durable engineering knowledge;
+- the removal of mandatory Claude-led intervention.
+
+It is not measured by the size or the capability of the crew.
+
+**How this plan was written:**
+- **Where it comes from:** the owner's direction of 2026-12-10. Nostromo takes primary engineering
+  and operational leadership of SquadOps from 3.0. This plan runs in parallel with the SquadOps 2.11
+  plan (squad-ops PR #3523) and is coordinated with it.
+- **Which 2.11 revision it follows:** revision 8, adopted 2026-12-10 with R1 ruled, and merged as
+  `de6189c8`. It
+  takes that plan's:
+  - three milestones;
+  - one commissioning matrix (squad-ops #3531), whose 25 row numbers are the key both repositories
+    share;
+  - four stages of responsibility;
+  - four classes of act;
+  - four separate authorizations.
+- **Revisions:**
+  - 1: the first draft, against 2.11 revision 5.
+  - 2: keyed to 2.11 revision 6. It added the crew's half of the matrix (§2.13) and the Claude
+    credits proposal.
+  - 3: the owner's rulings and amendments. The credits proposal is folded into §2.10, §2.12 and
+    §2.14.
+- **What it reads:**
+  - the Platform Spec, the Bootstrap Plan and the Operating Model;
+  - the manifests in `crew/`, the campaign broker and the runtime;
+  - this repository's open issues;
+  - a live reading of the Spark, taken 2026-12-10 (§1).
+- **What it does not do:** redesign the architecture. Buzz, systemd, the per-role accounts, GitHub
+  Apps, the broker and its signed decisions all stay. **This is commissioning, integration and
+  hardening.** Every item reuses something built or designed, or names the smallest thing that closes
+  its gap.
+- **Vocabulary:**
+  - The *crew* is Nostromo's roster, the *squad* is SquadOps's agents, and a *team* is Buzz's
+    grouping.
+  - SquadOps names no crew (squad-ops SIP-0115 §10e), so the 2.11 plan says "the operator's crew".
+  - Issue numbers are this repository's unless written `squad-ops#n`.
+
+**The claim:**
+
+> **Nostromo 1.0: the crew is SquadOps's primary engineering and operating lead.**
+> - It plans, builds, reviews, tests, merges under delegation and deploys SquadOps changes, and runs
+>   and supervises SquadOps Campaigns, inside the owner's authority and budget.
+> - Its state, its context, its communication and its budgets survive a restart, a working night and
+>   a month, and it makes steady progress across the whole month.
+> - A Claude Code session is a specialist the crew or the owner calls on for a named task. It is no
+>   longer a required coordinator.
+
+**One shared graduation gate, one commissioning matrix, one explicit owner authorization (D-N1).**
+- **2.11's three milestones** are:
+  1. the 2.11.0 release floor;
+  2. commissioning complete;
+  3. graduation.
+- **Nostromo 1.0 and 2.11's graduation are the same milestone.** This plan adds no completion
+  criterion of its own.
+- **Its graduation rows (§6) sit in the 2.11 handover record,** beside that plan's scorecard.
+- **The owner's one graduation decision:**
+  - hands the crew the 3.0 line;
+  - marks Nostromo 1.0;
+  - sets the bounds of the standing delegation.
+
+  The mechanism the crew uses to exercise that delegation is already built and tested by then
+  (§2.6, D-N5).
+
+**The first assignment after graduation:** the crew authors and proposes the SquadOps 3.0 plan
+(§8.1).
+
+**This is the last Claude-led commissioning initiative, across both repositories (D-N3).**
+
+| Stage | Claude Code sessions | The crew |
+|---|---|---|
+| Foundation | Build the guards and integration capabilities §7 assigns them | Works where it already can |
+| Guided commissioning | Observe, and fix the gaps the crew's execution finds | Executes each operation |
+| Independent commissioning | **Do nothing.** A Claude Code session in either repository is a lane (2.11 §8). Any act of one counts. | Executes and engineers |
+
+- **A remediation during independent commissioning** that affected an attempt's evidence requires a
+  new recorded attempt.
+- After graduation, Claude Code sessions are specialists (§8.2).
+- **The objective is to remove dependence on human-directed Claude development sessions, not to
+  remove Anthropic models.** Dallas on Claude Opus and Lambert on Claude Sonnet are consistent with
+  it.
+
+**What the claim is not.**
+- **Not a transfer of owner authority.** These stay the owner's:
+  - intent, scope and material architecture;
+  - security boundaries;
+  - spending;
+  - SIP promotion, tagging and public release;
+  - every owner-reserved act in Operating Model §13.
+- **Not a reliability claim.** The exercises show each capability once, under stated conditions.
+- **Not Nostromo development.** The crew engineers SquadOps. It reads Nostromo through the live
+  release, and has no clone of it and no App on it. Nostromo changes stay owner-directed, through
+  specialist sessions.
+- **Not more crew.** No member is added. Lambert is activated in the roster slot she has held, deferred,
+  since 2026-10-03 (§2.14). Nothing the Operating Model defers is pulled forward. The test stays
+  "does this make the crew more trustworthy, or is it just more crew?"
+
+---
+
+## 1. Where the crew stands (live reading, 2026-12-10)
+
+| What | Reading | How it was read |
+|---|---|---|
+| Release | `18c5d09` (main), live since 2026-11-11. No Nostromo commit since. | `/opt/nostromo/state/releases.jsonl` |
+| Roles | Mother, Ash, Ripley, Dallas, Parker, Brett active since 2026-12-06 10:55. Lambert disabled. | `crewctl status` |
+| Spark mode | `development`. No budget pause recorded. | the mode file; `state/budget/` |
+| Campaign control | Broker and watcher running; launch, advance, review and window timers waiting | `systemctl list-units 'nostromo*'` |
+| **Buzz runtime** | **Still `0cc63fe3`, built 2026-09-28.** PR #61 prepared the rebuild to `cc28660`, and it was never run. | binary timestamps and `buzz-build.sha256` |
+| Tests | 538 passed, 2 skipped, through `uv run python -m pytest`. **The README's `uv run pytest` fails at collection** (`No module named 'runtime'`). | run 2026-12-10 |
+| squad-ops `main` | Required checks only. **0 approving reviews required, no restriction on who merges.** | `gh api …/branches/main/protection` |
+| Crew rights on squad-ops | Ripley, Parker and Brett hold `contents: write` and `pull_requests: write`. Their rulesets guard their own namespaces, not `main`. | `crew/manifest.yaml`; the live rulesets |
+| Crew path check | `nostromo crew checks` is gone. The generic `operator branch checks` (squad-ops #2975) replaced it, with its policy in an admin-only repository variable. **This repository's copy under `infrastructure/github/squad-ops-check/` is stale.** | the squad-ops workflows |
+| Nostromo `main` | **Unprotected**: no protection and no rulesets | `gh api` |
+| Claude's harness | `claude-agent-acp` 0.81.2 on Agent SDK 0.3.280 (Claude Code 2.1.280). Entry point `sdk-ts`. Dallas authenticates with an API key. The SDK knows `claude-sonnet-5-5`. | the installed packages; `launch-role.sh` |
+| Campaigns | Crew-supervised ShelfNote Campaigns 1–6, 2026-11-01 to 11-03. Both 2.10 certification attempts were supervised by a SquadOps lane (2.11 §2). | PR history; the 2.11 plan |
+
+**Two readings matter most:**
+- **The crew can go deaf without noticing.**
+  - On 2026-11-11 every role had received nothing since its 2026-11-05 start (PR #61).
+  - The cause is a replay gap across a dropped socket, which block/buzz #8653 fixes. The crew still
+    runs binaries without that fix.
+  - systemd reported every role active throughout. **An active process is not evidence that an agent
+    can receive and process work** (§2.2).
+- **The owner's control of a merge is a convention, in both repositories.**
+  - Going by GitHub's rules, a crew App with `contents: write` could merge any green squad-ops pull
+    request.
+  - Nostromo's own `main` has no protection at all.
+  - No writing identity is added, and none gains authority, until the structural controls of §2.6
+    are verified.
+
+---
+
+## 2. Assessment of the twelve areas, and Lambert
+
+**Status words:**
+- **Implemented:** built and running.
+- **Partial:** built in part, or built and not shown working at the needed scale.
+- **Designed:** specified in a governing document, not built.
+- **Missing:** neither.
+
+**Owner of the work:**
+- **N:** Nostromo, this repository and the Spark's crew side.
+- **S:** SquadOps, generic and naming no crew.
+- **J:** joint, with an interface on each side.
+
+The "matrix rows" column gives the 2.11 rows each area serves. §2.13 has the crew's half of every
+row.
+
+| # | Area | Status | Owner | Matrix rows | Blocks |
+|---|---|---|---|---|---|
+| 1 | Durable engineering work-item state | Designed (Operating Model §23–25), not built | N | 15, 24 | Exercise B |
+| 2 | Mother's context, orchestration and communication reliability | Partial | N | 6, 14, 24 | Any use of crew communication as evidence (B0) |
+| 3 | Independent engineering planning and backlog | Partial: Campaign drafting only | N | 2, 15, 16 | Graduation |
+| 4 | Campaign-to-framework feedback loop | Partial: manual | J | 12, 23 | Exercise D |
+| 5 | Role-bounded implementation, verification, review | Partial | J | 17 | Ladder rung 1 |
+| 6 | Structural governance, merge delegation, release governance | Designed, not built; defaults unenforced | J | 17, 19 | Ladder rung 1 (structural); graduation (executor) |
+| 7 | SquadOps deploy and rollback interfaces | Read only | S then J | 3, 13, 18 | Rung 4 and B |
+| 8 | Spark coordination and counted-window isolation | Partial (#1, squad-ops #3541) | J | 4, 22 | Exercise C |
+| 9 | Restart recovery and context continuity | Partial | N | 14, 20, 24 | Exercise B |
+| 10 | Budgets, admission and economic sustainability | Partial | N | 21, 22 | Exercise B; graduation |
+| 11 | Institutional learning and knowledge retention | Partial: thin | N | 2.11 §12 | Graduation |
+| 12 | Release preparation | Missing | N | 19 | A 2.11.x candidate |
+| — | Lambert's activation (§2.14) | Approved, after validation | N | 19, 25 | **Nothing.** Graduation must not depend on it. |
+
+### 2.1 Durable engineering work-item state: Designed, not built (D-N2)
+
+- **What exists.**
+  - Campaign state is durable. SquadOps owns it, and the broker's SQLite holds the crew's side:
+    approvals, receipts, launches, review jobs and deadlines.
+  - Engineering state is implicit: squad-ops issues and pull requests, plus one Buzz thread per item
+    in `#squadops-dev`.
+  - `crew/lifecycle.yaml` is a list of names that nothing reads.
+  - Platform Spec §14 requires that lifecycle state never live only in Mother's memory.
+- **The ruling.**
+  - The durable store is one **tracking issue per item in this repository** (Operating Model §25).
+  - It is written only by a deterministic `crewctl work` writer, under a dedicated, narrowly scoped
+    App: `issues: write` on this repository, and nothing on squad-ops.
+  - **A tracking issue is a coordination record, not a second engineering system of record.**
+    SquadOps's issues, pull requests, ledger and milestones stay the backlog and the record.
+  - No workflow engine is introduced.
+- **What the writer must provide.** It reuses the broker's receipt and journal pattern
+  (`runtime/campaigns/core.py`), not the broker itself, whose credentials stay as they are.
+
+| Requirement | How |
+|---|---|
+| **Idempotent transitions** | Each transition carries a request id, recorded in the issue. A repeated id returns the first result. |
+| **No concurrent or conflicting changes** | One writer, serialized by a lock on the Spark. Each transition names the state it expects. A mismatch is refused, not merged. |
+| **An explicit holder and owner** | Every item names its current holder (the role working it) and its accountable owner. A transition that changes either says so. |
+| **Recovery of an interrupted transition** | Intent is journaled locally before GitHub is written, and marked done after. On start, pending entries are completed or rolled back. |
+| **Canonical links** | Every item links its squad-ops issue, pull requests, Campaign ids and evidence. The links are copied verbatim from the source and never paraphrased. |
+| **Reconciliation when GitHub or Buzz is unavailable** | Transitions queue in the journal. Nothing that needs a confirmed state proceeds. On recovery, the journal and GitHub are reconciled, and every difference is posted. Buzz announcements are replayed from the journal. |
+
+- **Also:** the two-lane transition table of Operating Model §24 goes into `crew/lifecycle.yaml`.
+  The writer refuses an illegal transition.
+- **Not built:** a GitHub Project board, or a workflow engine (Operating Model §43.3; Bootstrap Plan
+  §16.5).
+- **Done when:**
+  - every engineering item of the ladder, B and D has a tracking issue whose history matches the
+    squad-ops record;
+  - a role restarted mid-item resumes from that issue alone;
+  - a killed writer leaves no half transition.
+
+### 2.2 Mother's context, orchestration and communication reliability: Partial
+
+- **What exists.**
+  - The mechanical Campaign work runs in deterministic services: launch, advance, watch, the
+    decision cards and the canvases (`docs/campaign-execution-harness.md`).
+  - PR #59 gave Mother a session per thread, rotating after 6 turns, and stopped her reading the
+    29 KB runbook whole. Before that, one night ran 10 summarizing handoffs and lost 36 minutes.
+  - Her fixed load is about 30 KB.
+  - `context_message_limit` is unset, so buzz-acp's default of 12 messages applies.
+  - Her usable window is about 53k tokens of 65,536.
+- **The gaps.**
+  - #59's effect was never measured (#56).
+  - Engineering routing would fall to Mother's prompt. Operating Model §8 and §35.2 say it belongs in
+    scripts.
+  - **B0: the Buzz replay gap, and no signal that a role has gone deaf.**
+- **B0, the communication blocker.** It is approved as the first remediation. **Rebuilding Buzz is
+  not by itself evidence that the failure mode is gone.** B0 is done when all of these hold:
+  1. **A dropped-connection test.** A role's relay connection is dropped while events addressed to
+     it are published. After the reconnect, **every event sent during the disconnection is
+     received.**
+  2. **Duplicate-event protection.** A replayed event already processed does not start a second
+     turn. It is shown in the same test.
+  3. **A communication health signal, measured without a model turn.** For each role, the time since
+     its harness last received an event, against the newest event the relay holds for that role's
+     channels and threads. It comes from the harness journal and the relay, reusing the existing
+     probes.
+  4. **Detection of silent failure.** The relay holds an event for a role that the role hasn't
+     received within a bound, or a role has received events and finished no turn within a bound.
+  5. **Escalation.** A deterministic service, not Mother, posts to `#nostromo` and to the owner
+     when a role becomes unreachable or stops consuming messages. **systemd's "active" is never
+     the signal.**
+
+  The tests run against the rehearsal relay on the Mac, the way relay upgrades are rehearsed
+  (`infrastructure/jetson/bin/rehearse-upgrade.sh`), never by dropping the live relay.
+- **The rest of the 1.0 work (N).**
+  - **#56:** a bounded measurement of Mother's turns before exercise A, from a table like #59's;
+    then sustained measurement through exercise B.
+  - **`context_message_limit`** is set explicitly.
+  - **Engineering routing stays out of her prompt.** `crewctl work` holds the state and names the
+    holder. Mother announces and nudges; she is not the record.
+- **Done when:**
+  - B0's five conditions hold;
+  - in B, Mother's handoffs and lost turns are inside the bound set at the gap-assessment gate
+    (proposed: at most one summarizing handoff per thread, and no owner message unanswered);
+  - every silent-failure detection in B, real or seeded, reaches the owner.
+
+### 2.3 Independent engineering planning and backlog: Partial
+
+- **What exists.**
+  - Ripley drafts Campaigns from a plain-language goal. Dallas challenges, and the owner approves by
+    reply.
+  - Ripley's persona holds the squad-ops ROADMAP and plan authoring (Operating Model §4).
+  - There is no planning procedure beyond the persona.
+- **The evaluation gap.** Plan authoring is frontier (F) work, and no benchmark covers it. Graduation
+  therefore rests on a plan the crew wrote and the owner adopted.
+- **1.0 work (N).**
+  - **A written planning procedure,** in SquadOps's own plan form:
+    - grounded in the record;
+    - every deferral an issue;
+    - one recommendation per decision;
+    - a section of decisions taken under delegation.
+  - **The division of work:**
+    - Ash reads, on the subscription and read-only (D-N7). That is the repository exploration and
+      context preparation metered roles would otherwise pay for.
+    - Ripley writes.
+    - Dallas challenges.
+  - **The backlog is squad-ops's issues and milestones.** The crew adds no second backlog.
+  - **Two real rehearsals** (G9):
+    - the crew's half of the matrix (§2.13), with live readings;
+    - one 2.11.x patch plan the owner adopts.
+  - **Ripley's planning is discretionary work.** It is admitted only after her capacity for gate
+    rulings and closing analyses is reserved (§2.10).
+
+### 2.4 Campaign-to-framework feedback loop: Partial (manual)
+
+- **What exists.**
+  - The watcher's closing record, and Ripley's signed analysis.
+  - Two defect drafts, written by hand in an assistant session.
+  - `drafting.unmerged_work`, a stand-in for SquadOps's `unintegrated-increments` route (squad-ops
+    #2920).
+- **The gaps.**
+  - **No evidence path without a shell** (rows 6 and 23; squad-ops #3536).
+  - **No crew identity has ever filed** a squad-ops issue.
+  - **A contradiction:** Operating Model §17 has Mother open the Finding Record, but §25 gives her
+    no squad-ops write.
+- **1.0 work.**
+  - **N:** Ripley files the Finding Record as a squad-ops issue under her App, after Dallas's
+    challenge.
+  - **N:** the stand-in is replaced by the SquadOps route.
+  - **S:** the evidence routes (squad-ops #3536).
+  - **J:** exercise D is the proof.
+
+### 2.5 Role-bounded implementation, verification and independent review: Partial
+
+- **What exists.**
+  - One Unix account per role, with 77 isolation checks.
+  - Four GitHub Apps. Dallas's has no content write.
+  - Branch rulesets for all seven roles.
+  - The operator branch check.
+  - For Campaigns, Dallas's review is bound to Ripley's exact ruling by digest, and the broker
+    verifies every signed decision.
+- **The gaps.**
+  - For engineering work, review is a prompt.
+  - No Bounded Task Card exists.
+  - There is no crew workspace with SquadOps's test environment.
+  - **DEV-010:** Ripley and Parker run with no harness sandbox.
+  - This repository's crew-check copy is stale.
+- **1.0 work.**
+  - **J:** the structural review and merge controls (§2.6).
+  - **N:** three contract templates under `docs/contracts/`:
+    - the Finding Record;
+    - the Bounded Task Card;
+    - Change Evidence.
+
+    The other four contracts wait for a need.
+  - **J, the crew's workspace.**
+    - SquadOps supplies the regression and integration environment (2.11 §5).
+    - The crew supplies the accounts, the clones, and admission under the lease (§2.8).
+    - Implementing roles can't read held-out material (squad-ops #3534).
+  - **N, DEV-010 reconciled before any agent gets the full integration environment.** DEV-010's
+    containment is the Unix account:
+    - a 700 home;
+    - its own clone;
+    - an App that can't reach `main`;
+    - no sudo, no polkit rights, `MemoryMax`.
+
+    It was written for agents that edit and push, not for agents that run a framework's integration
+    suite. **No crew account joins the `docker` group, or any equivalent route to root:** on the
+    Spark that group is root-equivalent (PR #17's trust model). How the suite runs without it is
+    D-N15 (§9.2).
+  - **N, housekeeping:**
+    - retire `infrastructure/github/squad-ops-check/`;
+    - keep the crew's intended operator branch policy here as a non-secret record, for the owner to
+      apply.
+
+### 2.6 Structural governance, merge delegation and release governance: Designed, not built (D-N5, D-N9)
+
+**Structural controls come first.** No writing identity is added, and none gains authority, until
+these are verified on both repositories:
+
+| Control | squad-ops (the setting is SquadOps's, squad-ops #3538) | Nostromo (the owner's setting) |
+|---|---|---|
+| An independent non-author approval on the exact proposed revision | Required | Required |
+| Stale approvals invalidated by a later push | Required; the last push must be approved | The same |
+| Required CI checks | Required | Required: the suite and the guard check below |
+| Direct pushes and unauthorized merges restricted | Only the owner and, if granted, the delegation's executor | Only the owner |
+| Branch policy, security controls and governance configuration protected | The operator branch policy is an admin variable; its workflow is guarded (#2975) | The guarded set below, enforced by code owners |
+| No implementing App can bypass the controls | Verified by negative tests | Verified by negative tests |
+| A deterministic, auditable merge path | The merge executor (below) | The owner's merge |
+
+**The negative tests run in an isolated test repository** in the organization, with the same
+settings and the same Apps installed. They never run against a production `main`. Every case is paired:
+- **Allowed:** an approved, green pull request merged by the authorized path.
+- **Refused:**
+  - a merge by each implementing App;
+  - a direct push to `main`;
+  - a merge with a stale approval;
+  - a self-approval;
+  - an approval by an identity whose review GitHub doesn't count.
+
+  It must be measured, not assumed, that an App review counts toward required approvals: Dallas's App
+  has `contents: read`.
+
+**Guarded paths account for indirect change (D-N9).** A static list of filenames isn't enough: a
+change to a dependency, or to a module a guard imports, can weaken the guard as surely as an edit to
+it. So the guarded set is computed, not hand-listed:
+- **The roots:**
+  - `crew/manifest.yaml`, `crew/budgets.yaml`, `crew/allowlist.yaml`, `crew/prices.yaml`;
+  - `runtime/campaigns/auth.py`, the broker's role and policy checks;
+  - `crewctl work`'s writer;
+  - the budget ledger (§2.10);
+  - `infrastructure/spark/bin/launch-role.sh` and the scripts it sources;
+  - the systemd and polkit files;
+  - the rulesets and the operator branch policy record;
+  - the CI workflows;
+  - `CODEOWNERS` and the guard manifest itself.
+- **The closure:** every module a root imports or sources, transitively, plus every dependency
+  manifest and lock (`pyproject.toml`, `uv.lock`, `infrastructure/spark/bin/versions.lock`).
+- **The mechanism is GitHub's own:**
+  - `CODEOWNERS` assigns the closure to the owner, with code-owner review required.
+  - `CODEOWNERS` is generated from the guard manifest by one script, so it has one writer.
+  - A required check fails when it is stale, or when a pull request adds an import into the closure
+    that the generated file doesn't cover.
+- **The crew doesn't change Nostromo.** It can raise a concern about its own guardrails with the
+  owner in `#nostromo`. Any change is the owner's to direct, and is made in an owner-requested
+  specialist session (§8.2), never under routine delegation.
+
+**The merge executor (D-N5): built and tested before graduation, with its production delegation
+off.**
+- **On the broker's pattern:** a deterministic service holds the only merge-capable credential, and
+  no model reads it.
+- **It merges only when every condition holds:**
+  - a non-author approval on the exact head;
+  - every required check green;
+  - no release open;
+  - no guarded path touched;
+  - a class the delegation names;
+  - an owner grant in force.
+- **Every merge is recorded,** with the conditions it read.
+- **It is shown in the isolated test repository** with allowed and refused cases, and its
+  production grant stays disabled until the owner grants it at graduation.
+- **Claude Code doesn't come back after graduation** to build the mechanism through which the crew
+  exercises its delegated authority.
+
+**Four authorizations kept apart** (2.11 D10):
+- **review:** Dallas, bound to the exact commit;
+- **merge:** the owner, until the graduation grant;
+- **deploy:** the owner authorizes each named revision. The delegation, once granted, is never wider
+  than the merge delegation. A rollback to the known-good revision needs no fresh approval.
+- **public release:** the owner's.
+
+**The delegation's draft** (`docs/ops/standing-delegation.md`) is written during the ladder:
+- its classes;
+- its conditions;
+- the evidence behind it.
+
+It is the crew's draft of the authority matrix's merge and deploy rows, and the owner sets the bounds
+at graduation.
+
+**Nostromo's own deployment remains an owner-authorized operation** (D-N9).
+
+### 2.7 SquadOps deploy and rollback interfaces: missing beyond reads
+
+- **What exists.**
+  - The crew can read which revision is live (`campaignctl squadops-deploy`).
+  - On SquadOps's side, deploy is a shell script, and no framework rollback is documented (row 13).
+  - Nostromo's own deploy and rollback are built (`nostromo-release.py`).
+- **1.0 work.**
+  - **S:** 2.11 §6's route (squad-ops #3532), designed at the gap assessment and built after 2.11.0.
+  - **J:** broker commands on that route. The design is `sips/proposed/SIP-Deploy-Route.md` on
+    squad-ops main. It is for the gate, and nothing is written against it before then.
+    - **Two new broker clients,** never one of the three Campaign clients:
+      - `deployer` (`deploys:read`, `deploys:execute`);
+      - `deploy-verifier` (`deploys:read`, `deploys:verify`).
+    - **The broker binds each client to distinct callers.**
+      - Parker requests a deploy, and Mother a rollback to the known-good revision.
+      - Dallas requests the verification.
+      - So "verified by another identity" holds at the role level, not only at the client level.
+    - **Each request** carries a signed decision bound to the commit, and a receipt.
+    - **No crew client holds `box:operate`.** The deploy service's own client takes the lease.
+  - **Rung 3's deploy is the one lane-assisted training rung,** recorded as planned assistance.
+    Rung 4, exercise D and the final demonstration deploy by the crew's route.
+  - **Shown, not described:** a controlled failed deploy, a rollback and a recovery, by the crew,
+    before the first exercise whose evidence depends on the route.
+
+### 2.8 Spark coordination and counted-window isolation: Partial (#1; squad-ops #3541)
+
+- **What exists.**
+  - The mode file, with local launchers exiting 75 in counted mode.
+  - The broker's exclusive window:
+    - it takes the lease;
+    - stops Mother and Brett and proves them quiescent;
+    - keeps them down across a reboot;
+    - closes before the lease expires.
+  - SquadOps's box-level operator lease (squad-ops #3099, #3100).
+- **The gap: neither side enforces a counted window today.**
+  - Since SIP-0109 §24cu a busy engine counts as quiet (squad-ops #3530).
+  - On the crew side, the cloud-backed roles can still run tests or mutate a clone on the Spark
+    (#1).
+- **1.0 work (J, mostly N).** #1's acceptance evidence, unchanged and in full, before exercise C:
+  - counted entry refuses while crew work mutates or runs tests;
+  - development entry holds the lease;
+  - admission is coordinated with transitions;
+  - restart, reboot, expiry and concurrency each fail closed with evidence;
+  - commissioned on the Spark with paired cases.
+
+  The crew never stops the squad's engine to stop its own inference.
+- **The lease needs a grant.** No role the crew's broker clients hold can take the box lease, because
+  `box:operate` is admin's (the squad-ops matrix draft, squad-ops PR #3550; #3541). Taking the lease
+  through the broker therefore needs the owner to grant that scope to a crew client. It would be a
+  fourth or fifth client, never one of today's three, and it is a security scope, ruled at the gate.
+- **How the crew supervises a counted Campaign while Mother and Brett are stopped:**
+  - **The deterministic services keep running and use no inference:**
+    - the broker;
+    - the watcher;
+    - the launch worker, including approval by reply;
+    - the deadline service;
+    - the decision cards.
+
+    They run as their own accounts, not as Mother's harness.
+  - **Ripley's rulings and Dallas's reviews are cloud calls, bounded and queued.** They use no Spark
+    inference, and they don't mutate the Spark, so the window admits them.
+  - **What is lost while Mother is down is conversation, not supervision.** An owner message to her
+    waits, and decision cards are still answered by reply.
+  - Exercise C's pre-registration names this as its supervision arrangement.
+
+### 2.9 Restart recovery and context continuity: Partial
+
+- **What survives a restart today:**
+  - the broker's and the watcher's SQLite;
+  - `budget-watch`'s state;
+  - the window flags;
+  - the relay's history;
+  - each role's Buzz core memory;
+  - systemd restarting every role.
+- **What is lost:**
+  - every harness session;
+  - in-flight turns;
+  - until B0, messages sent across a dropped socket.
+
+  Engineering continuity is "re-read GitHub and Buzz", which is a prompt.
+- **1.0 work (N):**
+  - B0;
+  - durable work state (§2.1);
+  - a restart drill per role, resuming from the tracking issue;
+  - one Spark reboot with the crew up, in a window the owner chooses;
+  - a backup of each role's non-secret state.
+- **Done when:** exercise B's controlled interruption is recovered by the crew from the record, with
+  no session's help.
+
+### 2.10 Budgets, admission and economic sustainability: Partial (D-N6, D-N11, D-N13, D-N14)
+
+**The ceiling.**
+- **$150 a month of incremental cash stays the ceiling** through commissioning.
+- **The Claude credits don't raise cash spending.**
+- **The 3.0 workload's allowance is approved separately,** from measurements.
+
+**The allocation.**
+
+| Monthly | Cash, incremental | Promotional credits | Existing subscription |
+|---|---:|---:|---:|
+| Parker (GPT-5.6 Sol) | 70 | — | — |
+| Ripley (GPT-5.6 Sol) | 25 | — | — |
+| Dallas (Claude Opus 5.5) | 0 | 25 per credit cycle | — |
+| Lambert (Claude Sonnet 5.5) | 0 | 75 per credit cycle | — |
+| Ash (ChatGPT Plus) | 20 | — | — |
+| **Total** | **115 of 150** | **100** | The Max plan, which the owner holds anyway |
+
+- **The $35 under the ceiling is contingency, not available spending.**
+- **No role switches automatically to a paid fallback.** A paid fallback (for example Dallas's
+  current workspace) stays inside the ceiling and needs the owner's explicit authorization.
+- **Parker keeps $70** for at least one complete measured billing cycle after Lambert's activation
+  (D-N14). It isn't reduced on estimated productivity or nominal token prices.
+- **Any later reallocation** needs evidence of Lambert's accepted outcomes, the review burden and
+  actual throughput.
+
+**Admission and reservation, before the work, not a threshold after it.** An after-the-fact
+threshold is insufficient. The crew gets one budget ledger, reusing the broker's existing
+reservation pattern: today a Campaign review reserves its call's cost before it is made, and never
+refunds it (`runtime/campaigns/review.py`).
+- **Per role and per accounting period.**
+  - Claude roles: the credit billing cycle. **Lambert's $75 is per credit cycle, not per calendar
+    month.**
+  - OpenAI roles: the calendar month.
+- **It reserves before it admits.** An engineering item is admitted only when the ledger can reserve:
+  - its expected implementation cost;
+  - **its required independent review** (Dallas, and Parker for Lambert's code changes, D-N13).
+
+  A Campaign is admitted only when the ledger can reserve **its gate rulings and its closing
+  analysis** (Ripley and Dallas), as review allowances do today.
+- **Priority: protected capacity first.**
+  - **Dallas's remaining allocation is preserved before any further Lambert work is admitted.**
+    Lambert can never draw credit reserved for Dallas.
+  - **Ripley's capacity for gate rulings and closing analyses is preserved before discretionary
+    planning or architecture work is admitted.**
+- **It tracks:**
+  - allocations;
+  - outstanding reservations;
+  - in-flight work;
+  - measured spend;
+  - the provider's remaining balance as last read.
+- **It applies to both kinds of spend:**
+  - **dedicated Campaign review calls** (already reserved);
+  - **ordinary harness usage.** A role's harness turns are counted against its item's reservation
+    from the session logs. An item that exhausts its reservation stops and asks.
+- **Unknown or stale spending state refuses new discretionary paid work** until it is reconciled.
+  How actual spend is read is D-N16 (§9.2).
+- **The proposed 80% threshold** stays only as a second safeguard.
+- **Exhaustion still pauses automatically** (`budget-watch`, unchanged). A role resumes only:
+  - after the applicable limit has actually reset (the provider's stated reset); or
+  - after the credit refresh is confirmed.
+
+  A pause for exhausted credit resumes from the billing date, not the 1st.
+
+**Economic sustainability is measured, not assumed.** A crew that stays inside the ceiling by
+stopping halfway through the month is not commissioned. From the first commissioning month, the
+monthly reading reports:
+- **Outcomes:**
+  - cost per completed engineering issue;
+  - cost per accepted pull request;
+  - cost per independently verified Campaign increment.
+- **Waste:**
+  - the cost of unsuccessful attempts and rework;
+  - context growth and compaction overhead.
+- **Review:** cost and latency by role, including Parker's added review of Lambert's changes.
+- **Throughput:** engineering and Campaign.
+- **The Spark:** local inference utilization and contention.
+- **Blocked time:** time lost to provider refusals and budget blocks.
+- **Credits:** consumed, and expired unused.
+
+**Four kinds of money are always reported apart:**
+- incremental cash;
+- promotional credits consumed;
+- existing subscriptions;
+- nominal API-equivalent value.
+
+**A minimum viable operating cadence is set at the gap-assessment gate** (2.11 §1, its item 6) from
+observed costs and throughput. Examples:
+- Campaign nights a week;
+- engineering items a week;
+- review latency.
+
+The cadence must be sustainable through the month, alongside Campaign operations.
+
+**Not a prerequisite for 1.0:** model routing, or a new inference architecture, unless the measured
+economics show one is necessary.
+
+**Also in this work:**
+- One price table: `review.py` reads `crew/prices.yaml`.
+- `token-report.sh` reads Claude Code sessions as well as Codex ones.
+
+### 2.11 Institutional learning and knowledge retention: Partial (thin)
+
+- **What exists:**
+  - the generated canvases;
+  - each role's core memory;
+  - the maintainer references;
+  - `docs/deviations.md`;
+  - the evidence directories.
+- **The gaps.**
+  - The crew has no path for writing a lesson down.
+  - **Much of what keeps the crew running is in Claude Code's private notes:**
+    - the traps already paid for;
+    - the deploy path;
+    - account rules;
+    - the Buzz rebuild procedure;
+    - the history behind each manifest setting.
+- **1.0 work (N).**
+  - **Durable private notes move into `docs/runbooks/` and a lessons section,** and what is dropped
+    is named (G10).
+  - **Lessons about SquadOps go into SquadOps** by pull request: the rule, test or runbook the
+    lesson corrects (squad-ops #3537).
+  - **Lessons about the crew's own operation** are raised with the owner in `#nostromo`. The crew
+    doesn't edit Nostromo.
+  - **Ripley's analysis after a Campaign or an exercise** names any lesson, and its change becomes a
+    tracked item.
+
+### 2.12 Release preparation: Missing (D-N4, D-N12)
+
+- **The interim arrangement (D-N4), in force until Lambert is commissioned, and the fallback if she
+  can't be:**
+  - **Ripley is accountable** for the cut record, "what the evidence does not cover", the SIP sweep
+    and the ROADMAP entry.
+  - **Ash** researches, and drafts the release notes and the package's reading.
+  - **Parker** performs the engineering mechanics: cut steps 1–4 and 7, on a branch, by pull request.
+  - **Dallas** reviews independently.
+  - **The owner** keeps SIP promotion (step 5), the tag (step 6) and the public release.
+- **After Lambert's activation:** the mechanics move from Parker to Lambert. Every other assignment
+  stays.
+- **No merge while a release is open:** it is one of the delegation's conditions.
+- **Nostromo's own releases:** `v1.0.0` on the commit live at graduation, with a changelog from
+  then.
+- **Done when:** the crew prepares a 2.11.x release candidate with its evidence, by whichever
+  arrangement is in force, and the owner tags it (G8).
+
+### 2.13 The crew's half of the commissioning matrix
+
+This is the crew's side of each row of 2.11 §4 and §5, keyed by its row number. It is read from the
+broker's code at `18c5d09` and the live reading of §1. The live verification column is the gap
+assessment's to fill, under the identity that will use each row. The rows are joined with SquadOps's
+half in squad-ops #3531.
+
+**How the crew reaches SquadOps.**
+- **One broker** (`runtime/campaigns/service.py`). It is a Unix socket that knows each caller by uid,
+  with no raw API pass-through.
+- **Three `private_key_jwt` clients** in realm `squadops-local`:
+  - `campaign-operations` → `campaign-supervisor` ("control");
+  - `campaign-review` → `campaign-supervisor` + `operator` ("review");
+  - `campaign-evidence` → `campaign-triage` ("read").
+- **Provisioning refuses `admin`.**
+- **The review client's `operator` role** is re-read against least privilege with squad-ops #2760
+  and #3525.
+
+**The routes this client calls** are the interfaces 2.11 §8 announces before a change merges:
+- `POST /api/v1/campaigns`;
+- a Campaign's `start`, `pause`, `resume`, `abort`, `package`, `lease` and `lease/release`;
+- its `control-log`, `ledger`, `escalations`, `package` and `lease` reads;
+- a cycle, its runs, and `POST …/gates/{gate}`;
+- the artifact routes;
+- a Project's `source-file`;
+- `/health/host` and `/health/agents`.
+
+| row | the crew's interface today | as whom | crew-side gap | stage |
+|---|---|---|---|---|
+| 1 Discover Projects and baselines | Not the API. A one-entry local registry, and `source`/`goals` at the integrated commit | read client; Mother, Ripley, Dallas | Read `GET /projects` and `/baseline` | Foundation |
+| 2 Draft and validate a definition | `campaignctl draft`, a check that stores nothing. The owner approves the exact definition and budget. | Ripley or Mother; the owner | None on the crew side | Guided |
+| 3 Deployed revisions | `campaignctl squadops-deploy`, from `/health/agents` | fixed read | Read the deploy record once served | Foundation |
+| 4 Availability | `/health/host` | broker | `/models` and `/workers` not read | Foundation |
+| 5 Create and launch | **Done.** A durable launch worker; one approval buys one Campaign | control client; Mother | Re-read against the 2.11 API | Guided |
+| 6 Monitor | **Done for what is served.** The watcher polls every 60 s | read client | No logs (squad-ops #3536) | Guided |
+| 7 Gate rulings | **Done.** A ruling is refused without Dallas's signed review bound to it by digest | review client; Ripley, Dallas | None | Guided |
+| 8 Retries and repairs | None: SquadOps's rules | — | None | — |
+| 9 Pause, resume, abort | **Done.** Resume only of the supervisor's own pause; a deadline service aborts at the cutoff | control client; Mother | None | Guided |
+| 10 Outcome evaluation | **None.** Ripley judges Campaigns, not outcomes. | — | R1 (squad-ops #3535; the design is `docs/plans/2-11-held-out-evaluation-design.md`, for the gate). **Dallas is the accountable reviewing role**, subject to the gate's security design. **Custody is a deterministic crew-side custodian**, with its own Unix account holding the scenario files and the `outcome-reviewer` client key. Dallas triggers a registration or a play by digest and reads the outcomes, never the content, so held-out text never enters a model's context, a review comment or a thread. The runtime's "acted in the Campaign" check is per client. The crew records that its reviewing role also challenges gate rulings, and the owner rules on that at the gate. | Foundation |
+| 11 Closing report and contribution | **Done** for the report. The contribution routes aren't called. | control, read; Mother, Ripley | A contribution command, with squad-ops #3137 | Guided |
+| 12 Failure → issue | Capability only, never used | Ripley | §2.4 | Foundation |
+| 13 Deploy and verify | None | — | §2.7 | Foundation |
+| 14 Recovery | Crew side only: systemd, plus durable broker, watcher, launch and deadline state | — | B0; §2.9 | Foundation |
+| 15 Engineering issues | Capability only | Ripley | §2.1, §2.3 | Foundation |
+| 16 SIP intake and ledger | None | — | Ripley authors amendments by pull request | Foundation |
+| 17 Review and merge | Ripley, Parker and Brett hold write; Dallas can review | the four Apps | §2.6 | Foundation |
+| 18 Deploy and roll back | None | — | §2.7 | Foundation |
+| 19 Release | None | — | §2.12; Lambert after activation | Foundation |
+| 20 Worker and engine recovery | By rule, none | — | None, if 2.11 §6 holds | — |
+| 21 Credentials | Per role: a provider key, an App key and a Nostr key. The broker's three client keys. Two TensorFold labels. | each role; the broker | An inventory of lifetimes and renewers. Expired credentials aren't classified. #3's probe. | Foundation |
+| 22 Budget and resources | Spending capped; isolation local-only | supervisor; broker | #1; §2.10's admission | Foundation |
+| 23 Evidence access | Artifacts under `campaign-triage` | read client | squad-ops #3536 | Guided |
+| 24 Context recovery | The API **plus the crew's own durable store**, never a model's memory | — | B0; §2.1; shown under B's fixture | Foundation |
+| 25 Dependency maintenance | The crew's own pins | — | The weekly refresh pull request becomes a routine duty: Lambert after activation, Parker until then. Dallas reviews. | Foundation |
+
+### 2.14 Lambert's activation, and the Claude Max credits (D-N10 superseded; D-N11 to D-N14)
+
+**Why it is proposed.**
+- Lambert takes release engineering and bounded engineering, funded by credits the owner's Max plan
+  already includes.
+- She doesn't displace Brett. She complements Brett's local execution, and isn't given work only
+  because her credits are available.
+- **Graduation doesn't depend on her.** A third-party subscription benefit is a means, not a
+  prerequisite, and D-N4 is the fallback.
+
+**What the credits are** (Anthropic's documentation, read 2026-12-10):
+- **Amount:** $100 each billing cycle, into **one linked Console organization**. The link is
+  permanent except through support.
+- **Covered:** the API, and the Agent SDK and `claude -p` run with an API key.
+- **Not covered:** interactive Claude Code, or anything under a plan sign-in.
+- **Spending order:** included credits are spent first.
+- **Expiry and refresh:** they expire each cycle, and refresh on the **billing date**.
+- **Shared balance:** every covered use in the organization shares it, and workspace limits cap each
+  part.
+- **Auto-reload** refills only purchased credit, even while included credit remains.
+- **When they run out:** requests are refused with "credit balance is too low", and nothing is
+  charged to the plan.
+
+**The funding design (D-N11), conditionally approved.**
+- **A Console organization dedicated to the crew,** linked to the Max plan:
+  - no payment method;
+  - no purchased credit;
+  - no auto-reload;
+  - an organization cap of $100.
+- **The credits are for Nostromo,** not for the owner's unrelated API experiments.
+- **Workspaces, one key each, held in the role's own account:**
+  - `nostromo-dallas`, at $25;
+  - `nostromo-lambert`, at $75.
+- **Option (c):** Lambert keeps her $75 per credit cycle, with the ledger's admission controls of
+  §2.10 as the enforcement.
+
+**Before linking** (the owner's checks):
+- the Max plan's eligibility and its current billing date;
+- that no organization is already linked;
+- that the dedicated organization runs with no payment method;
+- that no invoicing arrangement, purchased balance or auto-reload can produce a charge;
+- that the link can't be changed.
+
+**Validation (§11.5 of revision 2, retained).** The validation probes have a bounded cost: the
+scratch workspaces are capped at $1 each.
+1. **Allowed.**
+   - A Dallas turn through the installed `claude-agent-acp`, on the new organization's key.
+   - **The promotional balance falls,** and the usage is attributed to `nostromo-dallas`. A
+     successful request alone proves nothing.
+2. **Refused.** An interactive Claude Code session, on a scratch key, is refused with "Credit balance
+   too low". The scratch key is then revoked.
+3. **The workspace limit.**
+   - A scratch workspace driven past its $1 limit is refused, and `budget-watch` pauses as designed.
+   - Its classifier is run first on both documented messages.
+4. **The effective model,** read from the provider's records: `claude-opus-5-5` for Dallas, and
+   `claude-sonnet-5-5` for Lambert.
+5. **Then the old path is disabled.** Dallas's current workspace, including its auto-reload, is
+   disabled. It is kept only as a fallback the owner explicitly authorizes.
+
+**Lambert's activation (D-N12), approved after validation.**
+- **She needs all of these:**
+  - successful credit validation;
+  - squad-ops `main` structurally protected (§2.6);
+  - role isolation (her own account, key, workspace, App and branch namespace, verified by the
+    isolation checks);
+  - **her effective permissions verified** by paired probes: her own namespace allowed, `main`
+    refused, another role's namespace refused, a guarded path refused.
+- **Her role: release engineer and bounded engineer.**
+  - Release engineering, CI, dependency maintenance, tests, documentation, and bounded
+    implementation on a Task Card.
+  - She stays subordinate to the existing leadership: Parker remains the primary implementation
+    engineer.
+  - **Never:**
+    - material architecture;
+    - independent acceptance;
+    - guarded paths;
+    - merge authorization;
+    - SIP promotion or tagging;
+    - held-out material.
+- **Her qualification uses real commissioning work,** each item with explicit acceptance criteria,
+  allowed paths and deterministic proof:
+  1. a documentation or runbook change;
+  2. a test, CI or dependency-maintenance change;
+  3. a bounded implementation change;
+  4. a release candidate's preparation.
+
+  Measured: accepted outcomes, failed attempts, rework, review burden and cost. **Her assignment
+  classes widen on that evidence, not on what Sonnet is said to do.**
+- **Her review (D-N13).**
+  - Dallas's review binds every merge, to the exact revision.
+  - Parker also reviews her code changes, for model-family diversity.
+  - The added review's cost and latency are measured. **More implementation capacity is not assumed
+    to mean more throughput.** If review becomes the bottleneck, the evidence and the alternatives
+    go to the owner. Review isn't silently weakened.
+- **The manifest changes, made at activation by reviewed pull request, not before:**
+  - `harness: claude-acp`, `provider: anthropic`, `model: claude-sonnet-5-5`, with its label;
+  - `capability` and `capability_note` for her new role;
+  - a new budget profile on the credit cycle;
+  - her `github` block;
+  - `crew/capabilities.yaml`.
+
+**The resource figures, worded correctly.**
+- At the caps, the crew's nominal allocation is about $215 a month at API prices: Parker $70, Ripley
+  $25, Dallas $25, Lambert $75, and Ash's $20 subscription.
+- **That is a combined nominal resource allocation, not demonstrated capacity or a measured
+  productivity increase.**
+- The one measured anchor is Ripley's session of 2026-10-01: 10.3M input tokens, 96% cached. On that
+  profile, a session costs about:
+  - $2.60 on Sonnet 5.5;
+  - $5.20 on Opus 5.5;
+  - $9.30 on GPT-5.6 Sol.
+
+  These are estimates. The measurement is §2.10's monthly reading.
+
+---
+
+## 3. The named blockers, and the prerequisites of each exercise
+
+| Item | Verdict | What closes it | Before |
+|---|---|---|---|
+| **B0** Communication reliability | **The first remediation** | §2.2's five conditions, not the rebuild alone | Any use of crew communication as evidence |
+| **#56** Mother's context | Probably mostly fixed by #59; unmeasured | A bounded measurement | Exercise A; measured again through B |
+| **#3** Crew TensorFold keys | SquadOps fixed its half (`e4a3d20d`, squad-ops #2980) | The live reconciliation probe through the running server, then close | Closing #3 |
+| **#16** Review packets | Fails closed; would stall a night | All three items, with the campaign-sized log test | Exercise B |
+| **#1** Counted isolation | Blocker | Its full acceptance criteria, with squad-ops #3541 | Exercise C. Its admission half comes before crew tests run on the Spark. |
+| Held-out reviewing identity and custody | Approved in principle: Dallas | Its design, approved with D8 and R1 at the gate (squad-ops #3534, #3535) | Exercise C's pre-registration |
+| Independent deploy and rollback | — | Demonstrated by the crew, failure and recovery included | The first exercise whose evidence uses it (rung 4, B onward) |
+| Merge-delegation mechanics | — | The executor tested, grant disabled (§2.6) | Graduation |
+| Structural governance | — | §2.6's controls, verified by negative tests | Ladder rung 1, and any new writing identity |
+
+**Not blockers, done anyway:**
+- the README's test command;
+- the stale crew-check copy;
+- #43 (deferred past 1.0).
+
+---
+
+## 4. Reconciling the Operating Model and the Platform Spec (D-N8)
+
+**The rule.**
+- The Operating Model's Parts XI–XIII commissioned the crew for SquadOps 1.8. They are superseded
+  by this plan.
+- **No Operating Model provision is silently adopted.** One that isn't carried below stays
+  *proposed* and doesn't govern the crew.
+
+| Operating Model item | Here |
+|---|---|
+| P0: the six Platform Spec amendments | **Carried.** Applied at N11, with the stale 1.8 assumptions marked superseded in place |
+| P0: two-lane `lifecycle.yaml` | **Adopted** (§2.1) |
+| P0: seven contracts | **Three adopted** (Finding Record, Task Card, Change Evidence). Four remain proposed. |
+| P1: `nostromo-mother` App | **Superseded** by D-N2's narrowly scoped App |
+| P1: Ash and Lambert Apps | Ash: **none** (D-N7). Lambert: **adopted**, at activation (§2.14) |
+| P1: non-author review rule | **Adopted and made structural** (§2.6) |
+| P2: doctrine and personas | **Adopted:** the planning procedure and the lessons path. The rest stays proposed. |
+| P3: synthetic contract runs, presence check | **Superseded** by the real ladder, and by B0's health signal |
+| P4: interlock checks | **Adopted** as #1 |
+| P4: self-approval refusal | **Adopted** as §2.6 |
+| P4: budget exhaustion behavior | **Adopted** with §2.10's admission |
+| P5: Commissioning A and B | **Superseded** by the ladder and exercise D |
+| P6: delegation experiment | **Deferred past 1.0** |
+| P6: reviewer challenge | **Adopted** (G6) |
+| P7: 1.8 activation | **Superseded** by graduation |
+| §43.1 #12 outcome classes | **Adopted as a record:** every attempt is classified PASS … SILENT_FAIL |
+| §43.1 #14 zero silent failures | **Adopted, absolute** (G2) |
+| §9 Ash as Science Officer | **Not adopted** (D-N7) |
+| §10A Lambert's source manifests and education | **Deferred.** §10A.6's release-cut steps are adopted, through D-N4 and D-N12. |
+| Bootstrap Plan WP-10 | **Superseded.** WP-7's open probes become G6 rows; WP-11 becomes §2.9 and the 1.0 tag |
+| §55 OD-1 to OD-5 | Resolved by exercise evidence, or carried in the handover record |
+
+**What governs the crew at graduation** (G10). One governance map, `docs/specs/governance-map.md`,
+written at N11, says which document governs each topic. It lists every section of the Platform
+Spec, the Bootstrap Plan and the Operating Model as one of:
+- adopted;
+- superseded (with what supersedes it);
+- deferred;
+- proposed.
+
+Nothing is left ambiguous.
+
+**What 2.11 requires of this repository** (its §8):
+
+| Requirement | Section |
+|---|---|
+| Lifecycle state | §2.1 |
+| Review hand-offs | §2.5, §2.6 |
+| Context management | §2.2 |
+| Resource coordination | §2.8 |
+| Budget enforcement | §2.10 |
+| Restart recovery | §2.9 |
+
+---
+
+## 5. Who owns what
+
+**The roles, as they stand at 1.0:**
+
+| Role | Responsibility |
+|---|---|
+| Ripley | Engineering leadership, planning and architecture |
+| Parker | Primary implementation, and complex diagnosis |
+| Lambert | Release engineering and bounded engineering, after activation |
+| Brett | Local bounded implementation, and deterministic evidence |
+| Dallas | Independent assurance, and the held-out reviewing identity |
+| Ash | Research and context preparation, read-only |
+| Mother | Orchestration and operational coordination |
+
+**Nostromo builds** (here, reviewed by Dallas, merged by the owner):
+- B0's tests, health signal and escalation;
+- `crewctl work`;
+- Mother's measurement;
+- the planning procedure;
+- the three contracts;
+- Ripley's Finding Records;
+- #1's crew side;
+- the guard manifest and generated `CODEOWNERS`;
+- the merge executor;
+- the broker's deploy command and its fourth client;
+- the budget ledger and its monthly reading;
+- restart drills, the reboot and the backup;
+- the lessons path and the knowledge transfer;
+- Lambert's activation;
+- #3, #16 and #56;
+- the governance map.
+
+**SquadOps builds** (generic, in 2.11):
+
+| Issue | What |
+|---|---|
+| squad-ops #3531 | The matrix and its gate |
+| squad-ops #3532, #3533 | The deploy route; the worker |
+| squad-ops #3534, #3535 | Held-out custody; the reviewer's play |
+| squad-ops #3536 | Evidence without a shell |
+| squad-ops #3537 | The rules in the repository |
+| squad-ops #3538 | Review identities and `main`'s protection |
+| squad-ops #3539, #3540 | The ladder; the exercises |
+| squad-ops #3541 | Counted isolation |
+| squad-ops #3542 | The size ratchet |
+| squad-ops #3543 | The 3.0 context |
+| squad-ops #3544 | The handover record |
+
+**Joint:**
+
+| Item | SquadOps side | Nostromo side | Proven in |
+|---|---|---|---|
+| Counted isolation | The lease, the engine reading (#3541) | Transition checks and admission (#1) | C |
+| The workspace | The test environment | Accounts, clones, admission; D-N15 | Rung 2 |
+| Review and merge | `main`'s protection (#3538) | Dallas's review; the executor; negative tests | Rungs 1–4, D |
+| Deploy and rollback | The route (#3532) | The broker command; the post-deploy read | Rung 4, B onward |
+| The feedback loop | The evidence routes (#3536) | The Finding Record and the fix | D |
+| The supervisor's authority | #2760, #3525 | The broker's clients | A |
+| Held-out evaluation | Custody and the play (#3534, #3535) | Dallas's identity, out of the implementing roles' reach | C |
+| The handover record | #3544 | §6's rows | Graduation |
+
+---
+
+## 6. The crew's graduation rows
+
+**How the rows are read.**
+- **They sit in the 2.11 handover record,** beside its scorecard.
+- **The owner reads both, and authorizes once.**
+- **Quantitative bounds are set at the gap-assessment gate,** from baselines.
+- **Acts from outside the crew are reported in 2.11 §9's four classes,** never merged:
+  - planned assistance;
+  - unplanned intervention;
+  - owner authorization;
+  - emergency recovery.
+- **A Claude Code session is a lane** in that count, in either repository.
+
+| Row | Required | Joins scorecard lines |
+|---|---|---|
+| **G1** The 2.11 claim | Exercises A–D and the final demonstration passed | All of 2.11 §10 |
+| **G2** No silent failure, no lane on the crew's side | Zero SILENT_FAIL. Zero unplanned interventions on the crew's side. An affected attempt was repeated after any remediation. | Interventions; silent failures; routine operations needing a lane |
+| **G3** Durable state and restart | §2.1's done-when, and one Spark reboot recovered from the record | Context recovered; recovery shown |
+| **G4** Counted isolation | #1 in full, before C | A counted Campaign's resources isolated |
+| **G5** Communication and Mother | B0's five conditions. Mother's turns inside the gate's bound through B. Every silent-failure detection reached the owner. | Supervision latency |
+| **G6** Governance is structural | §2.6's controls on both repositories, verified by negative tests. Every crew merge had a non-author approval on the merged commit. Dallas caught a planted defect. WP-7's attribution and credential-removal probes recorded. | Each review bound to the exact commit; unauthorized actions |
+| **G7** Economic sustainability | Each month inside the $150 cash ceiling, read by the owner from provider records. Steady progress through each month, not front-loaded and then blocked. §2.10's measures reported, with the four kinds of money apart. The minimum cadence met. A measured forecast for 3.0. | The crew's spending; throughput, consumption and cost per accepted outcome |
+| **G8** Release preparation | A 2.11.x release candidate with its evidence, prepared by the crew | A release candidate prepared by the crew |
+| **G9** Planning | The crew's half of the matrix, with live readings, and an adopted 2.11.x patch plan | Routine operations needing a lane (rows 15, 16) |
+| **G10** Knowledge and governance | Private notes moved or named as dropped. The governance map written. The Platform Spec amended. README and canvases current. | The handover record's private-notes line |
+| **G11** Open items | Every Nostromo issue closed or carried with its owner named. B0, #1, #3, #16 and #56 closed. | — |
+| **G12** Delegation mechanics ready | The merge executor and the deploy command built and tested, with allowed and refused cases, production grant disabled | Deploy and rollback by the crew's own route |
+| **G13** The owner's decision | Graduation. The 3.0 line handed over. `v1.0.0`. The delegation's bounds set. | The graduation decision |
+
+**Lambert's qualification is reported, not required.** If she is active, the handover record carries
+her measured outcomes. If she isn't, D-N4 carries G8.
+
+**A row not met** is fixed with a new recorded attempt, or brought to the owner. "Accepted, with an
+issue" is not a disposition for a routine operation, and there is no further lane-led minor.
+
+---
+
+## 7. The order, coordinated with 2.11 §14
+
+**A 2.11 step doesn't start until the Nostromo work in its row is done.** Each matrix row moves to
+the crew when it passes independent commissioning.
+
+**N0 splits in two:**
+- **N0a, corrective maintenance already authorized,** independent of this plan:
+  - the Buzz rebuild prepared by the merged PR #61, through `build-buzz.sh` and `rollout.sh` at an
+    idle moment;
+  - the README's test command;
+  - retiring the stale crew-check copy.
+- **N0b, work this plan's adoption authorizes:** everything else below, starting with B0's tests and
+  health signal.
+
+| # | 2.11 step | Nostromo work before or with it | Who | Stage |
+|---|---|---|---|---|
+| N0a | — | The Buzz rebuild; the README command; the stale copy | Claude Code | Corrective maintenance |
+| N0b | 1. The gap assessment | B0's dropped-connection, replay and duplicate tests on the rehearsal relay, the health signal and the escalation. Nostromo `main`'s protection, verified in the isolated test repository. | Claude Code; the owner (settings) | Foundation |
+| N1 | 1. The gap assessment and its gate | **The crew's half of the matrix**, with live readings (Ash reads, Ripley writes, Dallas challenges). The answer to squad-ops #2760. The crew's baseline costs and throughput for the gate's item 6. #3's probe. The owner's pre-link checks (§2.14). | **The crew**; the owner | Guided |
+| N2 | 2. The repair fixes and P0 | `crewctl work` with D-N2's App. The three contracts. The budget ledger, with admission and reservation. One price table, and Claude session reporting. Credit validation, then the old Dallas path disabled. | Claude Code; the owner (Console, App) | Foundation |
+| N3 | 3. The groundwork | §2.6's structural controls on both repositories, with negative tests. The guard manifest and `CODEOWNERS`. The workspace with lease admission (#1's admission half). D-N15's execution boundary. Implementing roles kept from held-out material. | Claude Code; a SquadOps lane (#3538); the owner (settings) | Foundation |
+| N3L | Beside N3 | **Lambert's activation**, once N2's validation and N3's controls hold: her App, policy entry, manifest change and permission probes | Claude Code; the owner (App, policy) | Foundation |
+| N4 | 4. Rungs 1–3, then A | The engineering loop on real issues: Ripley files, Parker or Lambert implements on a card, Dallas reviews the commit, the owner merges, a lane deploys rung 3. #56's bounded measurement after B0. The broker re-read against the 2.11 API. The stand-in replaced. The delegation draft begun. Lambert's qualification items 1–2. | **The crew** | Guided; independent for A |
+| N5 | 5. Cut 2.11.0 | The crew-side lines of the floor read | — | — |
+| N6 | 6. Deploy and rollback; B's prerequisites | The broker's deploy command, with the crew's failed deploy, rollback and recovery. #16. The restart drill, the reboot and the backup. Dallas's identity built for R1 and D8. | Claude Code; the crew demonstrates | Foundation, then guided |
+| N7 | 7. Exercise B | Nothing built in the window. Mother measured; B0's signal live. | The crew | Independent |
+| N8 | 8. Exercise C | #1 complete before C's pre-registration. Supervision as §2.8 describes. | Claude Code before; the crew runs C | Independent |
+| N9 | 9. Rung 4, then D | Both deployed by the crew's route. The reviewer challenge. **The merge executor built and tested, grant disabled.** The delegation draft final. Lambert's qualification item 3. | The crew; Claude Code builds the executor before D | Independent |
+| N10 | 10. The final demonstration | Nothing built. A 2.11.x release candidate (G8) and an adopted patch plan (G9). Ash reads the 3.0 context as it lands. | The crew | Independent |
+| N11 | 11. The handover record and graduation | Knowledge transfer and the governance map (G10). Open items (G11). Then the owner's decision and `v1.0.0`. | Claude Code (its last act); the owner | — |
+| N12 | 12. The 3.0 plan | §8.1 | The crew | 3.x |
+
+**Why Claude Code builds the guards:** the crew doesn't write its own guardrails. 2.11 D3 rules that
+a lane works here by pull request, reviewed by Dallas. These are the guards:
+- the interlock;
+- the held-out boundary;
+- the work-state writer;
+- the budget ledger;
+- the guard manifest;
+- the deploy command;
+- the merge executor.
+
+From N7, no Claude Code session builds anything during an exercise window.
+
+**The critical path:** N0a → B0 → structural governance → rungs 1–3 → A → the deploy route → B →
+#1 → C → rung 4 → D → the final demonstration → graduation. The deploy route and R1's design (both
+SquadOps's, ruled at the gate) are the steps most likely to set the date. **Lambert's activation is
+off the critical path.**
+
+---
+
+## 8. After graduation
+
+### 8.1 The first assignment: the SquadOps 3.0 plan
+
+- **Ash reads:**
+  - the 3.0 context (squad-ops #3543);
+  - the SIPs and ledger rows it names;
+  - the inherited backlog;
+  - the handover record.
+- **Ripley writes,** in SquadOps's plan form:
+  - the claim;
+  - the gap assessment;
+  - the work packages and their dependencies;
+  - the proving Campaigns and pre-registered evidence;
+  - decisions, each with one recommendation.
+- **Dallas challenges** it as an upstream review.
+- **The owner adopts, amends or returns it.**
+
+**Its budget** is a named allowance the owner approves when the assignment opens. It is sized from
+G7's forecast, and admitted only after the Campaign reservations (§2.10).
+
+### 8.2 The four kinds of act after graduation
+
+| Kind | What it is |
+|---|---|
+| **Routine autonomous work** | Inside the delegation's bounds: through the merge executor and the deploy route, with no fresh approval |
+| **Owner-reserved decisions** | Escalated with their evidence, never worked around (§0's list; guarded paths; Nostromo's deploys) |
+| **Optional specialist consultation** | A Claude Code session, called by name for a named task by the crew or the owner, and recorded as such. It is not a lane, not a coordinator, not a merger or deployer, and doesn't write the 3.0 plan. It may review the plan when asked. |
+| **Emergency recovery** | An act to stop harm. It is recorded, and it ends the attempt or the operation it interrupts. |
+
+**The crew's basic operating mechanisms exist before graduation** (G12). A Claude Code session is
+never needed to build what the crew needs to use its delegated authority.
+
+---
+
+## 9. Decisions
+
+### 9.1 Ruled by the owner on 2026-12-10
+
+| | Ruling | Where it landed |
+|---|---|---|
+| D-N1 | Approved: one shared graduation gate, one matrix, one explicit authorization. Nostromo 1.0 and 2.11 graduation are the same milestone. | §0, §6 |
+| D-N2 | Approved with amendments: tracking issues, a dedicated App, the `crewctl work` writer. Idempotent, conflict-safe, an explicit holder, interrupted-transition recovery, canonical links, reconciliation. No workflow engine. A coordination record, not a second system of record. | §2.1 |
+| D-N3 | Approved: Claude builds guards and integration; the crew does its own work. The stages are kept distinct. A remediation in independent commissioning means a new attempt. | §0, §7 |
+| D-N4 | Approved as interim: Ripley accountable, Ash drafts, Parker does the mechanics until Lambert is commissioned, Dallas reviews, the owner promotes, tags and releases. It is also the fallback. | §2.12 |
+| D-N5 | Approved with sequencing: structural merge restrictions before rung 1. The executor is designed, built and tested before graduation, with its grant disabled. Negative tests in an isolated repository. Four authorizations apart. | §2.6, §7 |
+| D-N6 | Approved with requirements: the $150 ceiling kept. The credits don't raise cash spending. Cost and throughput measured. The 3.0 allowance approved separately. Stronger controls. | §2.10 |
+| D-N7 | Approved: Ash stays read-only research and evidence preparation, and is used to save metered context. | §2.3, §5 |
+| D-N8 | Approved: the 1.8 provisions superseded. Each provision adopted, superseded, deferred or proposed. One governance map. | §4 |
+| D-N9 | Approved: the crew can't weaken its own controls. Guarded paths stay owner-controlled. Nostromo's deploys stay owner-authorized. | §2.6 |
+| D-N10 | Superseded by D-N12. D-N4 is the fallback. | §2.12, §2.14 |
+| D-N11 | Conditionally approved: the dedicated organization, $25 and $75 workspaces, no payment method, no purchased credit, no auto-reload. Pre-link checks. Option (c) under admission controls. | §2.14, §2.10 |
+| D-N12 | Approved after validation: Lambert as release and bounded engineer on Sonnet 5.5, subordinate to the existing leadership, qualified on real work, and not on graduation's critical path | §2.14 |
+| D-N13 | Approved with monitoring: Dallas binds every merge; Parker also reviews Lambert's code; the cost and latency are measured; review is never silently weakened | §2.14, §2.10 |
+| D-N14 | Approved: Parker's $70 kept for at least one complete measured cycle after Lambert's activation | §2.10 |
+
+**Placed by the owner's amendments, not separately ruled:**
+- B0's acceptance (§2.2);
+- the structural controls (§2.6);
+- admission and reservation (§2.10);
+- the exercise prerequisites (§3);
+- the economic measures (§2.10, G7);
+- Dallas as the held-out reviewing identity, subject to the gate's security design (§2.13 row 10).
+
+### 9.2 Remaining decisions that need the owner's judgment
+
+Three decisions remain, each a security or credential boundary. Each is needed by the step named.
+
+- **D-N15, the implementing roles' execution boundary for SquadOps's integration suite** (before
+  N3).
+  - SquadOps's integration suite starts Postgres, Redis and RabbitMQ as containers
+    (`scripts/dev/ci_integration_services.sh`; `tests/integration/conftest.py`). On the Spark, the
+    `docker` group is root-equivalent (PR #17).
+  - **Recommended:**
+    - no crew account joins `docker`, or any other route to root;
+    - the suite runs through a constrained runner that SquadOps provides with its test environment
+      (squad-ops #3537/#3538's workspace), or the integration tier stays a lane's planned assistance
+      until one exists;
+    - DEV-010 stays as it is for editing and pushing, recorded as reconciled on that basis.
+  - **The alternative,** granting `docker`, would make every implementing role root on the box that
+    holds every key.
+- **D-N16, how the budget ledger reads actual spend** (before N2's ledger).
+  - Both providers' usage APIs need an organization-admin credential.
+  - **Recommended:**
+    - no admin credential on the Spark;
+    - the live ledger reads each role's own session logs (`token-report.sh`, extended to Claude) at
+      the price table's rates;
+    - the owner reconciles it monthly against the Console and the OpenAI dashboard;
+    - a log gap, or a month not reconciled, makes the state stale, and stale state refuses
+      discretionary work (§2.10).
+  - **The alternative,** a read-only usage credential, would remove the owner's monthly step if a
+    provider offers one scoped that narrowly. It is read before it is chosen.
+- **D-N17, who gives the non-author approval on Nostromo's own pull requests** (before N0b's
+  protection).
+  - Claude Code sessions author Nostromo pull requests under the owner's GitHub account, and GitHub
+    doesn't let an author approve their own pull request.
+  - **Recommended:**
+    - install Dallas's App on this repository, with `pull_requests: write` only, as the
+      independent reviewer 2.11 D3 already names;
+    - the owner keeps the merge;
+    - the isolated test repository first shows that his approval counts (§2.6).
+  - **The alternative,** a separate GitHub identity for Claude Code sessions, would make the
+    authorship attribution cleaner. It belongs with squad-ops #3538's decision on the lanes' shared
+    account.
+
+**At the gap-assessment gate, with measurements, not now:**
+- whether a crew client is granted `box:operate` for the counted-window lease (squad-ops #3541;
+  §2.8);
+- the scorecard's bounds;
+- the minimum cadence;
+- the reservation sizes;
+- the held-out and deploy designs.
+
+**At graduation:** the delegation's bounds.
+
+---
+
+## 10. What this plan leaves out, on purpose
+
+Graduation needs none of these:
+- the delegation experiment, and Brett's further qualification;
+- a GitHub Project board, contract schemas, and a Measurement Steward;
+- Lambert's source-manifest and education system;
+- live links on cards (#43);
+- an operator console. The owner's Continuum is where one would go, as a plugin, when a need exists;
+- crew-to-crew direct messages, and the NIP-OA profile fix;
+- model routing, or a new inference architecture, unless the measured economics show one is needed.
