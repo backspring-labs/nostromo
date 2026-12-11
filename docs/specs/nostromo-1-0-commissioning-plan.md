@@ -121,8 +121,8 @@ It is not measured by the size or the capability of the crew.
 | Roles | Mother, Ash, Ripley, Dallas, Parker, Brett active since 2026-12-06 10:55. Lambert disabled. | `crewctl status` |
 | Spark mode | `development`. No budget pause recorded. | the mode file; `state/budget/` |
 | Campaign control | Broker and watcher running; launch, advance, review and window timers waiting | `systemctl list-units 'nostromo*'` |
-| **Buzz runtime** | **Still `0cc63fe3`, built 2026-09-28.** PR #61 prepared the rebuild to `cc28660`, and it was never run. | binary timestamps and `buzz-build.sha256` |
-| Tests | 538 passed, 2 skipped, through `uv run python -m pytest`. **The README's `uv run pytest` fails at collection** (`No module named 'runtime'`). | run 2026-12-10 |
+| **Buzz runtime** | Was `0cc63fe3` (built 2026-09-28) at this reading. **Rebuilt to `cc28660` and rolled out 2026-12-10 20:25 ET** (N0a). | binary timestamps and `buzz-build.sha256` |
+| Tests | 538 passed, 2 skipped, through `uv run python -m pytest`. The README's `uv run pytest` failed at collection (`No module named 'runtime'`); fixed in N0a with pytest's `pythonpath`. | run 2026-12-10 |
 | squad-ops `main` | Required checks only. **0 approving reviews required, no restriction on who merges.** | `gh api …/branches/main/protection` |
 | Crew rights on squad-ops | Ripley, Parker and Brett hold `contents: write` and `pull_requests: write`. Their rulesets guard their own namespaces, not `main`. | `crew/manifest.yaml`; the live rulesets |
 | Crew path check | `nostromo crew checks` is gone. The generic `operator branch checks` (squad-ops #2975) replaced it, with its policy in an admin-only repository variable. **This repository's copy under `infrastructure/github/squad-ops-check/` is stale.** | the squad-ops workflows |

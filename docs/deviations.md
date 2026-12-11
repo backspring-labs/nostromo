@@ -128,6 +128,8 @@ Owner approval:        Recorded for review. The recommended remedy needs the own
                        for every non-crew pull request.
 Revisit trigger:       The CI check landing; or squad-ops ceasing to be a public source repository; or
                        GitHub permitting push rules on public source repositories.
+Status (2026-12-10):   The CI check landed, then was replaced by SquadOps's generic operator branch
+                       checks (squad-ops #2975). The copy this repository staged is retired.
 ```
 
 ```text
