@@ -101,10 +101,11 @@ and recorded memory conditions still need integration. See Operating Model §36.
 Recorded here until resolved; each will move into the specification, the plan, or `docs/deviations.md`.
 
 Per-agent GitHub identities use organization-owned GitHub Apps. Branch rulesets constrain who can
-push to crew namespaces; the required `nostromo crew checks` status check enforces path and commit
-attribution boundaries before merge. GitHub refused path-restricting push rules on the public
-repository, so path limits are not push-time restrictions (DEV-006). See
-`infrastructure/github/squad-ops-check/README.md` and the plan, WP-1 §§8.7–8.9.
+push to crew namespaces. GitHub refused path-restricting push rules on the public repository, so path
+limits are not push-time restrictions (DEV-006). On squad-ops, SquadOps's own generic operator branch
+checks (squad-ops #2975) enforce path and attribution boundaries, with their policy in an admin-only
+repository variable; this repository no longer carries a copy of that check. Structural merge
+controls are the 1.0 Commissioning Plan's §2.6.
 
 - **Lifecycle state store.** The specification defers where durable work-item state lives. Candidate: GitHub Issues on squad-ops with lifecycle labels.
 - **Spark coordination.** The full transition checks and SquadOps lease integration remain to be
