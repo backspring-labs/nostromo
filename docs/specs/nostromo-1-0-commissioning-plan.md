@@ -1,6 +1,7 @@
 # Nostromo 1.0 commissioning plan: the crew takes over SquadOps engineering at 3.0
 
-**Status: ADOPTED, revision 3, 2026-12-10, with the owner's amendments incorporated.** The owner
+**Status: ADOPTED, revision 4, 2026-12-15.** Revision 3 incorporated the owner's amendments of
+2026-12-10; revision 4 adds the governance amendment (D-N18, D-N19). The owner
 reviewed revision 2: "Approve the plan subject to the amendments below, including the proposed
 activation of Lambert and use of the Claude Max API credits ... Proceed with plan adoption following
 these amendments."
@@ -37,6 +38,9 @@ It is not measured by the size or the capability of the crew.
     credits proposal.
   - 3: the owner's rulings and amendments. The credits proposal is folded into §2.10, §2.12 and
     §2.14.
+  - 4 (2026-12-15): the governance amendment. A root `GOVERNANCE.md` now, with decision rights and
+    each rule's maturity; work classes; the Constitution's 1.0 version; and 1.0 kept to SquadOps
+    (D-N18, D-N19).
 - **What it reads:**
   - the Platform Spec, the Bootstrap Plan and the Operating Model;
   - the manifests in `crew/`, the campaign broker and the runtime;
@@ -107,6 +111,8 @@ It is not measured by the size or the capability of the crew.
 - **Not Nostromo development.** The crew engineers SquadOps. It reads Nostromo through the live
   release, and has no clone of it and no App on it. Nostromo changes stay owner-directed, through
   specialist sessions.
+- **Not other projects (D-N18).** 1.0 is SquadOps only. Authority over SquadOps implies none over
+  any other project, and extending the mandate needs the owner's explicit authorization.
 - **Not more crew.** No member is added. Lambert is activated in the roster slot she has held, deferred,
   since 2026-10-03 (§2.14). Nothing the Operating Model defers is pulled forward. The test stays
   "does this make the crew more trustworthy, or is it just more crew?"
@@ -206,6 +212,18 @@ row.
 | **Canonical links** | Every item links its squad-ops issue, pull requests, Campaign ids and evidence. The links are copied verbatim from the source and never paraphrased. |
 | **Reconciliation when GitHub or Buzz is unavailable** | Transitions queue in the journal. Nothing that needs a confirmed state proceeds. On recovery, the journal and GitHub are reconciled, and every difference is posted. Buzz announcements are replayed from the journal. |
 
+- **What every item carries (D-N19)** is listed in `GOVERNANCE.md` §4, and the writer refuses an
+  item that lacks any of it:
+  - who authorized it;
+  - its objective, scope and exclusions;
+  - acceptance criteria and required validation, which the holder can't change;
+  - the evidence it must produce;
+  - its reviewer and acceptor;
+  - its work class and its reservation;
+  - what would make it escalate.
+
+  The tracking issue is the contract. No separate contract file or schema is added; the writer's
+  validation is the schema.
 - **Also:** the two-lane transition table of Operating Model §24 goes into `crew/lifecycle.yaml`.
   The writer refuses an illegal transition.
 - **Not built:** a GitHub Project board, or a workflow engine (Operating Model §43.3; Bootstrap Plan
@@ -583,6 +601,11 @@ refunds it (`runtime/campaigns/review.py`).
     from the session logs. An item that exhausts its reservation stops and asks.
 - **Unknown or stale spending state refuses new discretionary paid work** until it is reconciled.
   How actual spend is read is D-N16 (§9.2).
+- **Work classes (D-N19, `GOVERNANCE.md` §4).** The ledger reports spending by class. Technical
+  debt, research and process proposals are discretionary: they are admitted only after the protected
+  capacity and the planned work are reserved. Their monthly share is set at the gap-assessment gate,
+  with the cadence. An item's holder never admits new items; whatever it finds goes to Ripley's
+  backlog.
 - **The proposed 80% threshold** stays only as a second safeguard.
 - **Exhaustion still pauses automatically** (`budget-watch`, unchanged). A role resumes only:
   - after the applicable limit has actually reset (the provider's stated reset); or
@@ -650,6 +673,9 @@ economics show one is necessary.
     lesson corrects (squad-ops #3537).
   - **Lessons about the crew's own operation** are raised with the owner in `#nostromo`. The crew
     doesn't edit Nostromo.
+  - **Learning isn't self-modification.** No role edits its own prompts, persona, limits, budgets or
+    manifest; those are guardrails (D-N9). Capability work, such as research, is a discretionary
+    work class under §2.10's admission.
   - **Ripley's analysis after a Campaign or an exercise** names any lesson, and its change becomes a
     tracked item.
 
@@ -895,9 +921,19 @@ scratch workspaces are capped at $1 each.
 | Bootstrap Plan WP-10 | **Superseded.** WP-7's open probes become G6 rows; WP-11 becomes §2.9 and the 1.0 tag |
 | §55 OD-1 to OD-5 | Resolved by exercise evidence, or carried in the handover record |
 
-**What governs the crew at graduation** (G10). One governance map, `docs/specs/governance-map.md`,
-written at N11, says which document governs each topic. It lists every section of the Platform
-Spec, the Bootstrap Plan and the Operating Model as one of:
+**What governs the crew** (G10, D-N19). The root `GOVERNANCE.md` is the governance map. It exists
+from N0b, not only at graduation, so the crew works under it through the exercises. It holds:
+- the documents and which one wins;
+- the decision rights;
+- the escalation rule and its record;
+- the **maturity of each rule**: documented, adopted, enforced or verified. No rule is claimed above
+  its evidence.
+
+The Constitution (`instructions.md`) reaches version 1.0 beside it: the crew's stable values and
+fundamental limits, with the mission set to SquadOps.
+
+By N11, `GOVERNANCE.md` also lists every section of the Platform Spec, the Bootstrap Plan and the
+Operating Model as one of:
 - adopted;
 - superseded (with what supersedes it);
 - deferred;
@@ -948,7 +984,7 @@ Nothing is left ambiguous.
 - the lessons path and the knowledge transfer;
 - Lambert's activation;
 - #3, #16 and #56;
-- the governance map.
+- `GOVERNANCE.md` and the Constitution's 1.0 version.
 
 **SquadOps builds** (generic, in 2.11):
 
@@ -1005,7 +1041,7 @@ Nothing is left ambiguous.
 | **G7** Economic sustainability | Each month inside the $150 cash ceiling, read by the owner from provider records. Steady progress through each month, not front-loaded and then blocked. §2.10's measures reported, with the four kinds of money apart. The minimum cadence met. A measured forecast for 3.0. | The crew's spending; throughput, consumption and cost per accepted outcome |
 | **G8** Release preparation | A 2.11.x release candidate with its evidence, prepared by the crew | A release candidate prepared by the crew |
 | **G9** Planning | The crew's half of the matrix, with live readings, and an adopted 2.11.x patch plan | Routine operations needing a lane (rows 15, 16) |
-| **G10** Knowledge and governance | Private notes moved or named as dropped. The governance map written. The Platform Spec amended. README and canvases current. | The handover record's private-notes line |
+| **G10** Knowledge and governance | Private notes moved or named as dropped. `GOVERNANCE.md` complete, with every rule at its evidenced maturity and each gap below *enforced* either closed or accepted by the owner. The Constitution at 1.0. The Platform Spec amended. README and canvases current. | The handover record's private-notes line |
 | **G11** Open items | Every Nostromo issue closed or carried with its owner named. B0, #1, #3, #16 and #56 closed. | — |
 | **G12** Delegation mechanics ready | The merge executor and the deploy command built and tested, with allowed and refused cases, production grant disabled | Deploy and rollback by the crew's own route |
 | **G13** The owner's decision | Graduation. The 3.0 line handed over. `v1.0.0`. The delegation's bounds set. | The graduation decision |
@@ -1035,7 +1071,7 @@ the crew when it passes independent commissioning.
 | # | 2.11 step | Nostromo work before or with it | Who | Stage |
 |---|---|---|---|---|
 | N0a | — | The Buzz rebuild; the README command; the stale copy | Claude Code | Corrective maintenance |
-| N0b | 1. The gap assessment | B0's dropped-connection, replay and duplicate tests on the rehearsal relay, the health signal and the escalation. Nostromo `main`'s protection, verified in the isolated test repository. | Claude Code; the owner (settings) | Foundation |
+| N0b | 1. The gap assessment | B0's dropped-connection, replay and duplicate tests on the rehearsal relay, the health signal and the escalation. Nostromo `main`'s protection, verified in the isolated test repository. CI for the suite. `GOVERNANCE.md` and `AGENTS.md`; the Constitution's 1.0 version, for the owner (D-N19). | Claude Code; the owner (settings) | Foundation |
 | N1 | 1. The gap assessment and its gate | **The crew's half of the matrix**, with live readings (Ash reads, Ripley writes, Dallas challenges). The answer to squad-ops #2760. The crew's baseline costs and throughput for the gate's item 6. #3's probe. The owner's pre-link checks (§2.14). | **The crew**; the owner | Guided |
 | N2 | 2. The repair fixes and P0 | `crewctl work` with D-N2's App. The three contracts. The budget ledger, with admission and reservation. One price table, and Claude session reporting. Credit validation, then the old Dallas path disabled. | Claude Code; the owner (Console, App) | Foundation |
 | N3 | 3. The groundwork | §2.6's structural controls on both repositories, with negative tests. The guard manifest and `CODEOWNERS`. The workspace with lease admission (#1's admission half). D-N15's execution boundary. Implementing roles kept from held-out material. | Claude Code; a SquadOps lane (#3538); the owner (settings) | Foundation |
@@ -1047,7 +1083,7 @@ the crew when it passes independent commissioning.
 | N8 | 8. Exercise C | #1 complete before C's pre-registration. Supervision as §2.8 describes. | Claude Code before; the crew runs C | Independent |
 | N9 | 9. Rung 4, then D | Both deployed by the crew's route. The reviewer challenge. **The merge executor built and tested, grant disabled.** The delegation draft final. Lambert's qualification item 3. | The crew; Claude Code builds the executor before D | Independent |
 | N10 | 10. The final demonstration | Nothing built. A 2.11.x release candidate (G8) and an adopted patch plan (G9). Ash reads the 3.0 context as it lands. | The crew | Independent |
-| N11 | 11. The handover record and graduation | Knowledge transfer and the governance map (G10). Open items (G11). Then the owner's decision and `v1.0.0`. | Claude Code (its last act); the owner | — |
+| N11 | 11. The handover record and graduation | Knowledge transfer, and `GOVERNANCE.md` completed (G10). Open items (G11). Then the owner's decision and `v1.0.0`. | Claude Code (its last act); the owner | — |
 | N12 | 12. The 3.0 plan | §8.1 | The crew | 3.x |
 
 **Why Claude Code builds the guards:** the crew doesn't write its own guardrails. 2.11 D3 rules that
@@ -1124,6 +1160,8 @@ never needed to build what the crew needs to use its delegated authority.
 | D-N12 | Approved after validation: Lambert as release and bounded engineer on Sonnet 5.5, subordinate to the existing leadership, qualified on real work, and not on graduation's critical path | §2.14 |
 | D-N13 | Approved with monitoring: Dallas binds every merge; Parker also reviews Lambert's code; the cost and latency are measured; review is never silently weakened | §2.14, §2.10 |
 | D-N14 | Approved: Parker's $70 kept for at least one complete measured cycle after Lambert's activation | §2.10 |
+| D-N18 | 2026-12-15: 1.0 is SquadOps only. Other Backspring projects are set aside for now; authority over SquadOps implies none over another project. | §0, `GOVERNANCE.md` §1 |
+| D-N19 | 2026-12-15: the governance amendment, from the owner's governance and hygiene guidance as reviewed. Adopted: a root `GOVERNANCE.md` now, with decision rights and each rule's maturity (documented, adopted, enforced, verified); the Constitution at 1.0; the item fields and work classes in `crewctl work` and the ledger; a check on self-generated work; learning that isn't self-modification; an `AGENTS.md` for the sessions that change this repository. Not adopted: separate policy and contract files and schemas (the tracking issue and the writer's validation serve), and cross-project governance (D-N18). | §2.1, §2.10, §2.11, §4, G10 |
 
 **Placed by the owner's amendments, not separately ruled:**
 - B0's acceptance (§2.2);
