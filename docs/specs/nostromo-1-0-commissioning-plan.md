@@ -882,10 +882,11 @@ scratch workspaces are capped at $1 each.
 | Merge-delegation mechanics | — | The executor tested, grant disabled (§2.6) | Graduation |
 | Structural governance | — | §2.6's controls, verified by negative tests | Ladder rung 1, and any new writing identity |
 
-**Not blockers, done anyway:**
-- the README's test command;
-- the stale crew-check copy;
-- #43 (deferred past 1.0).
+**Not blockers:**
+- the README's test command and the stale crew-check copy, both done in #63 (N0a);
+- #43, live links on cards: deferred past 1.0. The owner deferred it on 2026-11-02, and it waits on
+  SquadOps recording each run's Prefect id or adding Campaign routes to its console. G11 carries
+  it, with the owner named.
 
 ---
 
