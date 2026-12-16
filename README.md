@@ -14,14 +14,16 @@ It is deliberately external to SquadOps. It composes existing tools into a role-
 
 ## Governing documents
 
+**Start with [GOVERNANCE.md](GOVERNANCE.md):** who decides what, which document wins, and how far each rule actually holds. AI coding sessions working here also read [AGENTS.md](AGENTS.md).
+
 - [Platform Spec — Development Crew Platform Specification](docs/specs/platform-spec.md): what Nostromo is and what it must guarantee.
 - [Bootstrap Plan — Initial Crew and Infrastructure Bootstrap Plan](docs/specs/bootstrap-plan.md): how to bootstrap it, as probe-gated work packages.
 
 - [Operating Model — Crew Operating Model and SquadOps 1.8 Commissioning Plan](docs/specs/crew-operating-model.md): how the crew works once it is live, and what must be true before it touches SquadOps 1.8 code. **Proposed, and partly in effect** — its §45 opens with which of its changes are running, as of 2026-09-23. The Platform Spec amendments it proposes have not been applied.
 
-- [Nostromo 1.0 Commissioning Plan](docs/specs/nostromo-1-0-commissioning-plan.md): what must be true before the crew leads SquadOps engineering from 3.0. It shares the SquadOps 2.11 plan's commissioning matrix and graduation gate, and supersedes the Operating Model's 1.8 commissioning parts. **Adopted 2026-12-10, revision 3.**
+- [Nostromo 1.0 Commissioning Plan](docs/specs/nostromo-1-0-commissioning-plan.md): what must be true before the crew leads SquadOps engineering from 3.0. It shares the SquadOps 2.11 plan's commissioning matrix and graduation gate, and supersedes the Operating Model's 1.8 commissioning parts. **Adopted 2026-12-10; revision 4, 2026-12-15.**
 
-The plan governs execution. The specification governs architecture. Contradictions are logged in [docs/deviations.md](docs/deviations.md) rather than resolved silently.
+Which source governs which subject is set out in [GOVERNANCE.md](GOVERNANCE.md) §2. In short, the commissioning plan governs commissioning, and the specifications govern architecture except where an adopted decision supersedes them. A contradiction is escalated, and is logged in [docs/deviations.md](docs/deviations.md) rather than resolved silently.
 
 ## Crew
 
