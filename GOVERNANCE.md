@@ -1,9 +1,9 @@
 # Nostromo governance
 
-This is the entry point for how the Nostromo crew is governed. It says who decides what, what
-governs a disagreement, and how sure we are that each rule actually holds. It summarizes and
-points to sources; it doesn't repeat them. Where this file and a source disagree, the source governs
-and this file is fixed.
+This is the entry point for how the Nostromo crew is governed. It says who decides what, which
+source governs each subject, and how sure we are that each rule actually holds. It summarizes and
+points to sources; it doesn't repeat them, and it never overrides an adopted decision. Where this
+file misstates a source, the source governs and this file is fixed.
 
 Adopted with revision 4 of the [1.0 Commissioning Plan](docs/specs/nostromo-1-0-commissioning-plan.md)
 (owner, 2026-12-15). It is completed at the plan's N11, as graduation row G10.
@@ -16,9 +16,14 @@ Adopted with revision 4 of the [1.0 Commissioning Plan](docs/specs/nostromo-1-0-
 - **SquadOps only, for 1.0.** Authority over SquadOps implies no authority over any other project.
   Extending the mandate to another project is the owner's decision, and needs its own explicit
   authorization.
-- **Not Nostromo.** The crew reads Nostromo through the live release. It has no clone of this
-  repository and no App on it. Nostromo changes are owner-directed, made by Claude Code or Codex
-  sessions working under [AGENTS.md](AGENTS.md).
+- **Not Nostromo.** The crew reads Nostromo through the live release. No crew role, and no identity a
+  model controls, can change this repository's content: no clone, no push, no approval, no workflow
+  change. Nostromo changes are owner-directed, made by Claude Code or Codex sessions working under
+  [AGENTS.md](AGENTS.md).
+  - **The one exception is not a role.** `crewctl work`'s deterministic writer (plan §2.1, D-N2) holds
+    a dedicated App with `issues: write` on this repository and nothing else. Its credential stays
+    outside every model session. It performs only the writer's defined transitions, and it is never a
+    general GitHub proxy.
 - **Nostromo doesn't reimplement SquadOps.** A capability that belongs in SquadOps is proposed to
   SquadOps, through its own issues, pull requests and review. It isn't built here because that is
   more convenient. Work in SquadOps follows SquadOps's own rules, conventions and protections.
@@ -26,49 +31,65 @@ Adopted with revision 4 of the [1.0 Commissioning Plan](docs/specs/nostromo-1-0-
 **Vocabulary.** The *owner* holds final authority. The *crew* is Nostromo's roster of seven roles.
 The *squad* is SquadOps's agents. A *team* is Buzz's grouping. The three are never mixed.
 
-## 2. Documents, and which one wins
+## 2. Which source governs
 
-| Rank | Document | What it governs | Who amends it |
-|---|---|---|---|
-| 1 | The owner's explicit decision | Anything, case by case | The owner |
-| 2 | [The Constitution](instructions.md) | The crew's values, fundamental limits and obligations to the owner. It overrides any persona or role prompt. | The owner |
-| 3 | This file | Decision rights, escalation and the maturity of each rule | The owner |
-| 4 | [The 1.0 Commissioning Plan](docs/specs/nostromo-1-0-commissioning-plan.md) | Commissioning, and the rulings D-N1 to D-N19 | The owner |
-| 5 | [Platform Spec](docs/specs/platform-spec.md), [Operating Model](docs/specs/crew-operating-model.md), [Bootstrap Plan](docs/specs/bootstrap-plan.md) | System behavior and roles, **as reconciled by the plan's §4**. A provision the plan doesn't adopt stays *proposed* and doesn't govern. | The owner |
-| 6 | `crew/` manifests, personas and prompts | Each role's configuration and instructions. They can't grant what ranks 1 to 5 withhold. | The owner, by pull request |
-| 7 | [Runbooks](docs/runbooks/) | Repeatable procedures. A runbook grants no authority of its own. | The owner, by pull request |
-| 8 | Records: issues, pull requests, Buzz decisions, [deviations](docs/deviations.md), evidence | What happened, and why. A record never sets or overrides policy. | Whoever made the record |
+**Authority is by subject, not by a single ranking.** Each source governs its own subject, within
+the limits of the sources above it in this list.
 
-A conflict between documents that this table doesn't settle is escalated (§5), not resolved by the
-role that found it.
+1. **The owner's explicit decisions,** including adopted amendments, govern everything they address.
+2. **[The Constitution](instructions.md)** governs the crew's values, fundamental limits and
+   obligations to the owner. It overrides any persona or role prompt.
+3. **This file** governs the decision-rights framework, escalation and the maturity of each rule,
+   and says which source governs what. It summarizes adopted decisions and never overrides them.
+4. **[The 1.0 Commissioning Plan](docs/specs/nostromo-1-0-commissioning-plan.md)** and its rulings
+   (D-N1 to D-N19) govern commissioning: its scope, sequence and acceptance.
+5. **[The Platform Spec](docs/specs/platform-spec.md), [the Operating
+   Model](docs/specs/crew-operating-model.md) and [the Bootstrap Plan](docs/specs/bootstrap-plan.md)**
+   govern architecture and system behavior in their domains, except where an adopted decision
+   supersedes them. The plan's §4 records which of their provisions are adopted, superseded, deferred
+   or proposed; a provision it doesn't adopt stays *proposed* and doesn't govern.
+6. **`crew/` manifests, personas and prompts, and the [runbooks](docs/runbooks/),** work inside
+   everything above. They grant no authority of their own.
+7. **Records** (issues, pull requests, Buzz decisions, [deviations](docs/deviations.md), evidence)
+   show what happened. A record never sets or overrides policy.
+
+**While the Constitution is at version 0, D-N18 governs the mandate.** Its "target applications"
+mission is superseded. Its 1.0 version, and that version being deployed to every active role, are
+completion conditions of N0b (plan §7).
+
+**When sources conflict and this list doesn't settle it, stop and escalate (§5).** The role that
+found the conflict doesn't resolve it.
 
 ## 3. Decision rights
 
 **Doing work and accepting it are different rights.** Being technically able to act is never
 authority to act.
 
-The maturity column uses §6's four levels, and says how far each rule is actually held today.
+Each row is one control. Its maturity uses §6's levels and covers only what the evidence covers.
+Where a row's maturity is below *enforced*, the plan step that raises it is named.
 
-| Decision | Who, today | Maturity | Source |
-|---|---|---|---|
-| Propose engineering work | Any role, or the owner | Adopted | Plan §2.3 |
-| Prioritize it, and set its scope and acceptance criteria | Ripley, inside an adopted plan. The holder can't change them. | Documented | Plan §2.1, §2.3 |
-| Admit it against the budget | The budget ledger, after reserving its cost and its review | Documented (the ledger isn't built) | Plan §2.10 |
-| Implement it | Parker; Brett, for bounded work; Lambert, once activated | Verified for Ripley's and Parker's branch namespaces (paired probes) | DEV-006; plan §2.5 |
-| Review it, independently, on the exact commit | Dallas, who isn't the author. Parker also reviews Lambert's code changes. | Adopted (squad-ops `main` requires no approval yet) | Plan §2.6; squad-ops #3538 |
-| Evaluate it against held-out scenarios | A deterministic custodian holds the scenarios. Dallas is the reviewing identity. No implementing role sees them. | Adopted (designed, not built) | Plan §2.13 row 10; squad-ops #3534, #3535 |
-| Accept a deliverable | The owner, until graduation sets the delegation's bounds | Adopted | Plan §8.2 |
-| Merge to squad-ops `main` | The owner. From graduation, the merge executor, for the delegated classes. | Adopted (merging is by convention; three Apps hold `contents: write`) | Plan §2.6, D-N5; Operating Model §13.11 |
-| Merge to Nostromo `main` | The owner, or a session the owner approves for that merge | Adopted (`main` is unprotected) | Plan D-N17 |
-| Deploy SquadOps | A lane today. Then the crew, through the broker's deploy command. | Documented | Plan §2.7 |
-| Deploy Nostromo | The owner, or a session on the owner's request | Adopted | Plan D-N9 |
-| Rule a Campaign's plan and increment gates | Ripley rules; Dallas independently reviews Ripley's exact decision. The owner approves each Campaign's definition and budget, and any exceptional recovery, by signed Buzz reply. | Enforced: the broker requires signed evidence of each, and no crew client holds `campaigns:control` | [Campaign harness](docs/campaign-execution-harness.md) |
-| Prepare a SquadOps release | Ripley is accountable; Ash drafts; Parker, then Lambert, does the mechanics; Dallas reviews | Adopted | Plan §2.12, D-N4 |
-| Promote a SIP; tag and publish a release | The owner | Adopted | Plan §2.12; Operating Model §13.6 |
-| Spend: allocations, reallocations, provider or model changes | The owner | Enforced at exhaustion (`budget-watch`); admission is documented | Plan §2.10; `crew/budgets.yaml` |
-| Change a crew guardrail: manifest, budget, persona, prompt, launcher, rulesets | The owner. The crew can't. | Adopted: no crew App is meant to have access here, but that isn't yet read from the installations | Plan D-N9 |
-| Amend governance | The owner | Adopted | This file, §7 |
-| Grant an exception | The owner, recorded in `docs/deviations.md` or the item's record | Adopted | §5 |
+| Decision | Who, today | Control | Maturity | Evidence, limits, and what raises it |
+|---|---|---|---|---|
+| Propose engineering work | Any role, or the owner | Procedure | Adopted | Plan §2.3 |
+| Prioritize it, and set its scope and acceptance criteria | Ripley, inside an adopted plan. The holder can't change them. | `crewctl work` (N2) | Documented | Plan §2.1. Raised at N2, with authority checks and negative tests. |
+| Admit it against the budget | The budget ledger, after reserving its cost and its review | The ledger (N2) | Documented | Plan §2.10. Not built. |
+| Implement it: who may push which branch | Ripley and Parker, each to their own namespace | Branch rulesets | Verified | DEV-006's paired probes. Brett's and Lambert's namespaces aren't probed here; Lambert's App comes at N3L. |
+| Implement it: what a branch may change | Each role inside its path boundary | squad-ops's operator branch checks (#2975) | Enforced at merge, not at push | Their policy is a SquadOps admin variable. Not probed from this side. |
+| Review it, independently, on the exact commit | Dallas, who isn't the author. Parker also reviews Lambert's code changes. | Convention | Adopted | squad-ops `main` requires no approval yet. Raised at N3 (squad-ops #3538, plan §2.6). |
+| Evaluate it against held-out scenarios | A deterministic custodian holds the scenarios; Dallas is the reviewing identity; no implementing role sees them | Custodian (designed) | Adopted | Plan §2.13 row 10; squad-ops #3534, #3535. Raised before exercise C. |
+| Accept a deliverable | The owner, until graduation sets the delegation's bounds | Owner act | Adopted | Plan §8.2 |
+| Merge to squad-ops `main` | The owner. From graduation, the merge executor, for the delegated classes. | Convention | Adopted | Ripley, Parker and Brett hold `contents: write`, and nothing restricts merging. Raised at N3 (#3538); the executor at N9. |
+| Merge to Nostromo `main` | The owner, or a session the owner approves for that merge | Owner approval in the conversation | Adopted, **interim** | `main` is unprotected, and no separate non-author approval is recorded (D-N17). Not equivalent to a structural control. |
+| Deploy SquadOps | A lane today; then the crew, through the broker's deploy command | Deploy route (N6) | Documented | Plan §2.7 |
+| Deploy Nostromo | The owner, or a session on the owner's request | Owner act | Adopted | Plan D-N9 |
+| Rule a Campaign's plan and increment gates | Ripley rules; Dallas independently reviews Ripley's exact decision. The owner approves each Campaign's definition and budget, and any exceptional recovery, by signed Buzz reply. | The broker | Verified for role refusals | Live probes on 2026-10-24: Mother couldn't submit a gate; Ripley, Dallas and Brett couldn't issue Campaign operations; Ripley couldn't submit an unsigned gate decision (`infrastructure/spark/evidence/campaign-control-2026-10-24.md`). Caller spoofing and wrong-role writes are also covered by `tests/test_campaign_broker.py` and `tests/test_campaign_socket.py`. No crew client holds `campaigns:control`. |
+| Prepare a SquadOps release | Ripley is accountable; Ash drafts; Parker, then Lambert, does the mechanics; Dallas reviews | Procedure | Adopted | Plan §2.12, D-N4 |
+| Promote a SIP; tag and publish a release | The owner | Owner act | Adopted | Plan §2.12; Operating Model §13.6 |
+| Stop spending at exhaustion | Automatic | `budget-watch` | Enforced | `tests/test_budget_watch.py`. It pauses a role after the provider refuses; it doesn't prevent the spend before it. |
+| Change allocations, providers or models | The owner | Owner act | Adopted | Plan §2.10; `crew/budgets.yaml` |
+| Change a crew guardrail: manifest, budget, persona, prompt, launcher, rulesets | The owner. The crew can't. | Repository access | Adopted | The crew's Apps are installed on selected repositories. Which ones isn't yet read back (plan §2.6's production readback). |
+| Amend governance | The owner | Owner act | Adopted | §7 |
+| Grant an exception | The owner, recorded in `docs/deviations.md` or the item's record | Owner act | Adopted | §5 |
 
 **Owner-reserved, unless explicitly delegated:**
 - the items in [Operating Model §13](docs/specs/crew-operating-model.md#13-owner-reserved-authority):
@@ -87,8 +108,10 @@ and breaking an item into tasks. Each is done inside the item's scope and reserv
 
 ## 4. Engineering work
 
-Every item of engineering work carries the fields below. They are validated by `crewctl work` (plan
-§2.1) once it is built. The tracking issue is the contract; there is no separate task system.
+Every item of engineering work carries the fields below. Once `crewctl work` is built (plan §2.1), it
+checks that each field is present and that the caller has the authority behind it: who may admit,
+assign or amend, and whether a reservation exists. Protected fields change only through it, with
+the old values kept. The tracking issue is the contract; there is no separate task system.
 - An id, who authorized it, and its holder and accountable owner.
 - The SquadOps issue it serves, and a link to any Campaign.
 - The objective, the scope and what is excluded.
@@ -108,8 +131,9 @@ Every item of engineering work carries the fields below. They are validated by `
 | Research | Discretionary |
 | Process proposal, to the owner | Discretionary |
 
-**Discretionary work comes last.** It is admitted only after the protected review and ruling
-capacity and the planned work are reserved (plan §2.10). Its monthly share is set at the
+**No class gets around admission.** Unknown or stale spending state admits no new metered work of
+any class (plan §2.10). **Discretionary work comes last.** It is admitted only after the protected
+review and ruling capacity and the planned work are reserved. Its monthly share is set at the
 gap-assessment gate, from measured cost and throughput. The ledger reports spending by class.
 
 **No work generates work by itself.** An item's holder doesn't admit new items. Anything found along
@@ -118,6 +142,8 @@ the way goes to Ripley's backlog, to be prioritized there.
 **Learning is welcome, but it isn't self-modification.**
 - A lesson about SquadOps goes to SquadOps, as the rule, test or runbook it corrects.
 - A concern about the crew's own operation goes to the owner, in `#nostromo`.
+- Other knowledge (research, failure patterns, review techniques) goes on the crew's knowledge canvas,
+  with its author and evidence, marked as an observation (plan §2.11).
 - No role edits its own prompts, persona, limits, budgets or manifest. Those are guardrails (D-N9).
 
 ## 5. Escalation
@@ -150,6 +176,12 @@ The work waits for the decision. It isn't worked around.
 | **Verified** | Recorded evidence shows that it holds, including that a breach is refused |
 
 **No rule is claimed above its evidence.** A document's existence is never evidence of compliance.
+A partial verification, such as one role's probe, verifies only that part.
+
+**A rule that the crew must follow isn't enforced until the crew has it.** Being adopted, merged into
+this repository, deployed to the Spark, and loaded by every active role at its restart are four
+different states. A role's launch log records the release commit and the constitution it loaded,
+and that log is the evidence.
 Where a rule the plan relies on is below *Enforced*, the plan names the work that raises it. Most of
 §3's gaps close in N3 (structural controls) and N6 (the deploy route).
 

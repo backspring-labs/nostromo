@@ -40,7 +40,17 @@ It is not measured by the size or the capability of the crew.
     §2.14.
   - 4 (2026-12-15): the governance amendment. A root `GOVERNANCE.md` now, with decision rights and
     each rule's maturity; work classes; the Constitution's 1.0 version; and 1.0 kept to SquadOps
-    (D-N18, D-N19).
+    (D-N18, D-N19). Amended the same day after an independent review of PR #65:
+    - precedence by subject;
+    - the Constitution's transition made a condition of N0b;
+    - the writer's App separated from crew identities;
+    - the writer checking authority as well as fields;
+    - spending that fails closed;
+    - graduation invariants that no exception waives;
+    - production readback of structural controls;
+    - the executor's binding and revocation;
+    - a durable path for lessons;
+    - a configuration record for each attempt.
 - **What it reads:**
   - the Platform Spec, the Bootstrap Plan and the Operating Model;
   - the manifests in `crew/`, the campaign broker and the runtime;
@@ -109,8 +119,9 @@ It is not measured by the size or the capability of the crew.
   - every owner-reserved act in Operating Model §13.
 - **Not a reliability claim.** The exercises show each capability once, under stated conditions.
 - **Not Nostromo development.** The crew engineers SquadOps. It reads Nostromo through the live
-  release, and has no clone of it and no App on it. Nostromo changes stay owner-directed, through
-  specialist sessions.
+  release. No crew role, and no identity a model controls, can change Nostromo's content. Its only
+  App here is `crewctl work`'s deterministic writer, with `issues: write` and nothing else (§2.1).
+  Nostromo changes stay owner-directed, through specialist sessions.
 - **Not other projects (D-N18).** 1.0 is SquadOps only. Authority over SquadOps implies none over
   any other project, and extending the mandate needs the owner's explicit authorization.
 - **Not more crew.** No member is added. Lambert is activated in the roster slot she has held, deferred,
@@ -224,6 +235,31 @@ row.
 
   The tracking issue is the contract. No separate contract file or schema is added; the writer's
   validation is the schema.
+- **The writer checks authority, not only that the fields are there.** A complete issue can still
+  describe unauthorized work. For each request, the writer checks:
+  - the caller, by uid on its socket, as the broker does;
+  - that the caller's role may make that transition, or may set or change that holder;
+  - that the SquadOps issue it names exists;
+  - that the authorizing reference is an adopted plan item or a recorded owner decision;
+  - that a valid reservation exists in the ledger for the item's class;
+  - that the reviewer and the acceptor aren't the holder, and meet the item's independence rule.
+- **The protected fields:** scope, exclusions, acceptance criteria, reviewer, acceptor, work class and
+  reservation. Only the authority that set them can amend them, through the writer. An amendment
+  keeps the old values, records why and who approved it, and marks any affected acceptance or
+  evaluation evidence as needing to be redone. No holder reaches a protected field by reassigning
+  itself, by changing the item's class, or through another interface.
+- **Out-of-band edits are caught.** The App holds the only crew write path, but the owner and GitHub's
+  own interface can also edit an issue. Reconciliation compares the issue with the journal, and
+  posts any difference to the owner. A protected field changed outside the writer blocks the item
+  until the owner rules.
+- **Negative tests, at N2,** each paired with an allowed case:
+  - an unauthorized admission;
+  - an unauthorized transition;
+  - a holder changing its acceptance criteria;
+  - an invalid or exhausted reservation;
+  - an unauthorized reviewer reassignment;
+  - a duplicate or replayed request;
+  - an edit to the tracking issue made outside the writer.
 - **Also:** the two-lane transition table of Operating Model §24 goes into `crew/lifecycle.yaml`.
   The writer refuses an illegal transition.
 - **Not built:** a GitHub Project board, or a workflow engine (Operating Model §43.3; Bootstrap Plan
@@ -397,6 +433,28 @@ settings and the same Apps installed. They never run against a production `main`
   It must be measured, not assumed, that an App review counts toward required approvals: Dallas's App
   has `contents: read`.
 
+**The isolated repository proves the mechanism. A production readback proves the configuration.**
+For each production repository, the effective settings are read back and recorded as evidence:
+- branch protection and rulesets, including organization-level rules;
+- required checks and review requirements, stale-approval dismissal and code-owner review;
+- push and merge restrictions, and every bypass identity;
+- each App's installation, its repository access and its permissions;
+- protected tags, where they apply.
+
+The isolated repository's settings and Apps are compared against that readback, so the tests stand
+for production.
+- **Production probes are safe ones:** reading settings back, plus refusals that change nothing.
+  Nothing tries a merge against a production `main`.
+- **The installations need the owner's eyes.** A session can't read the crew Apps' repository access
+  without minting their tokens, which it doesn't do. The owner reads the organization's installed-App
+  page once, and the record links that reading.
+- **Nostromo's interim control (D-N17) is named as interim.** Today, the owner approving each merge in
+  the conversation stands in for a structural non-author approval. It's recorded as *adopted,
+  interim* and never reported as equivalent to an enforced control. It isn't a commissioning
+  invariant, because no crew identity can write to Nostromo. At graduation the owner either replaces
+  it with the Claude Code identity, or accepts it in the handover record as a stated residual risk
+  (§6).
+
 **Guarded paths account for indirect change (D-N9).** A static list of filenames isn't enough: a
 change to a dependency, or to a module a guard imports, can weaken the guard as surely as an edit to
 it. So the guarded set is computed, not hand-listed:
@@ -417,6 +475,19 @@ it. So the guarded set is computed, not hand-listed:
   - `CODEOWNERS` is generated from the guard manifest by one script, so it has one writer.
   - A required check fails when it is stale, or when a pull request adds an import into the closure
     that the generated file doesn't cover.
+- **Static imports aren't the whole boundary.** The closure also takes in:
+  - shell scripts and the files they source;
+  - environment files and the configuration the launcher reads;
+  - packaging and build files;
+  - the systemd units and their environment.
+
+  The check **fails closed** where it can't resolve a dependency, such as a dynamic import or a
+  computed path. That file is then guarded by name, or the change is refused.
+- **Host-side state isn't in Git:** file ownership and modes, `/etc/nostromo`, and credentials. It is
+  covered by the owner-authorized deploy (D-N9), and by a read-only check after each deploy that the
+  guarded files on the Spark match the release.
+- **Representative negative tests** cover an indirect change: a dependency bump, an import added
+  into the closure, and an edit to a sourced script.
 - **The crew doesn't change Nostromo.** It can raise a concern about its own guardrails with the
   owner in `#nostromo`. Any change is the owner's to direct, and is made in an owner-requested
   specialist session (§8.2), never under routine delegation.
@@ -432,6 +503,12 @@ off.**
   - no guarded path touched;
   - a class the delegation names;
   - an owner grant in force.
+- **It binds the exact revision.** It merges only the head SHA that was approved and checked, through
+  GitHub's expected-head condition, so a push between the check and the merge makes the merge fail.
+  It records the reviewed head, the resulting merge commit and, later, the deployed revision.
+- **The owner can revoke it without the crew.** The grant is a setting the owner controls: removing
+  the executor's App permission, or switching off its grant. Either stops every merge at once, with
+  no crew role's cooperation. If the executor can't verify a grant in force, it refuses.
 - **Every merge is recorded,** with the conditions it read.
 - **It is shown in the isolated test repository** with allowed and refused cases, and its
   production grant stays disabled until the owner grants it at graduation.
@@ -445,10 +522,19 @@ off.**
   than the merge delegation. A rollback to the known-good revision needs no fresh approval.
 - **public release:** the owner's.
 
-**The delegation's draft** (`docs/ops/standing-delegation.md`) is written during the ladder:
-- its classes;
-- its conditions;
+**The delegation's draft** (`docs/ops/standing-delegation.md`) is written during the ladder. It
+names:
+- the owner who grants it, the executing identity, and the repository and environment;
+- its classes, its exclusions, and the guarded paths it never covers;
+- its required review and checks, and its budget and operational conditions;
+- who accepts a routine deliverable under it. A merge isn't acceptance, independent evaluation or
+  a release;
+- how long it lasts, how it is revoked, what it does when it can't verify the grant, and its audit
+  record;
 - the evidence behind it.
+
+**At graduation,** the owner switches the production grant on. One safe, allowed merge then proves
+the grant works before the crew relies on it.
 
 It is the crew's draft of the authority matrix's merge and deploy rows, and the owner sets the bounds
 at graduation.
@@ -599,8 +685,26 @@ refunds it (`runtime/campaigns/review.py`).
   - **dedicated Campaign review calls** (already reserved);
   - **ordinary harness usage.** A role's harness turns are counted against its item's reservation
     from the session logs. An item that exhausts its reservation stops and asks.
-- **Unknown or stale spending state refuses new discretionary paid work** until it is reconciled.
-  How actual spend is read is D-N16 (§9.2).
+- **Spending fails closed.** How actual spend is read is D-N16 (§9.2).
+  - **New metered work of any class** needs a trustworthy available allocation and a valid
+    reservation. Unknown or stale spending state admits none. Classing an item as planned, a defect
+    fix or maintenance never gets around admission.
+  - **Admitted work continues** only inside a remaining reservation the ledger can show is valid.
+  - **One protected allowance** covers supervision, a safe stop and recovery. It is explicitly bounded,
+    reserved separately, and usable for nothing else.
+  - **Expired, exhausted or unconfirmed credit isn't available.** Provider billing months and credit
+    cycles are tracked apart.
+  - **Concurrent reservations can't oversubscribe.** Every reservation goes through the ledger's
+    single serialized writer.
+  - **There's no automatic paid fallback,** and no role borrows another's allocation or credential.
+- **Each metered turn is bounded before it runs, not detected after.** The harnesses don't take a
+  per-turn dollar limit, so at N2 the ledger works out each role's maximum exposure per turn:
+  - the turn limits it already has (rounds, wall clock, idle timeout);
+  - its context size;
+  - its price rates.
+
+  The ledger reserves at least that much before admitting a turn. Any exposure left over is stated,
+  and taken to the owner to accept.
 - **Work classes (D-N19, `GOVERNANCE.md` §4).** The ledger reports spending by class. Technical
   debt, research and process proposals are discretionary: they are admitted only after the protected
   capacity and the planned work are reserved. Their monthly share is set at the gap-assessment gate,
@@ -643,6 +747,13 @@ observed costs and throughput. Examples:
 
 The cadence must be sustainable through the month, alongside Campaign operations.
 
+**The same gate sets the observation period** that the monthly claim (G7) needs. It is a
+representative stretch of operation, with real accepted outcomes, Campaign supervision, review
+latency, rework, blocked time, contention and both kinds of spending. If commissioning doesn't span
+enough of it, a short successful exercise isn't extrapolated into a monthly claim. The uncertainty
+goes to the owner, and neither the budget nor Parker's allocation is changed on expected
+productivity.
+
 **Not a prerequisite for 1.0:** model routing, or a new inference architecture, unless the measured
 economics show one is necessary.
 
@@ -676,6 +787,22 @@ economics show one is necessary.
   - **Learning isn't self-modification.** No role edits its own prompts, persona, limits, budgets or
     manifest; those are guardrails (D-N9). Capability work, such as research, is a discretionary
     work class under §2.10's admission.
+- **Three kinds of learning, three paths:**
+  1. **Acquiring and curating knowledge** is allowed within each role's existing authority and
+     budget. This covers research findings, engineering lessons, failure patterns, review techniques,
+     domain knowledge and recommendations backed by evidence.
+  2. **A proposed engineering or process improvement** enters the governed backlog, through Ripley.
+  3. **A change to operating instructions, authority or guardrails** stays the owner's.
+- **A durable destination that already exists:** one crew-curated canvas on the relay, in a channel
+  of its own, written by the crew and never generated over.
+  - Each entry names its author, its date and its evidence, and is marked as an *observation*, never
+    as adopted policy.
+  - It survives restarts, as the relay's canvases already do, and every role can read it.
+  - No new knowledge platform is added for 1.0.
+- **Shown before graduation (G10):**
+  - a lesson captured by one role;
+  - found and used by another role;
+  - reused after a restart, without being rewritten and without the original session.
   - **Ripley's analysis after a Campaign or an exercise** names any lesson, and its change becomes a
     tracked item.
 
@@ -712,8 +839,9 @@ half in squad-ops #3531.
   - `campaign-review` → `campaign-supervisor` + `operator` ("review");
   - `campaign-evidence` → `campaign-triage` ("read").
 - **Provisioning refuses `admin`.**
-- **The review client's `operator` role** is re-read against least privilege with squad-ops #2760
-  and #3525.
+- **The review client's `operator` role is no longer needed.** It was granted before squad-ops
+  #2837, which lets `campaigns:supervise` rule a Campaign cycle's plan gate. The answer on squad-ops
+  #2760 recommends the owner remove it in the realm.
 
 **The routes this client calls** are the interfaces 2.11 §8 announces before a change merges:
 - `POST /api/v1/campaigns`;
@@ -1042,7 +1170,7 @@ Nothing is left ambiguous.
 | **G7** Economic sustainability | Each month inside the $150 cash ceiling, read by the owner from provider records. Steady progress through each month, not front-loaded and then blocked. §2.10's measures reported, with the four kinds of money apart. The minimum cadence met. A measured forecast for 3.0. | The crew's spending; throughput, consumption and cost per accepted outcome |
 | **G8** Release preparation | A 2.11.x release candidate with its evidence, prepared by the crew | A release candidate prepared by the crew |
 | **G9** Planning | The crew's half of the matrix, with live readings, and an adopted 2.11.x patch plan | Routine operations needing a lane (rows 15, 16) |
-| **G10** Knowledge and governance | Private notes moved or named as dropped. `GOVERNANCE.md` complete, with every rule at its evidenced maturity and each gap below *enforced* either closed or accepted by the owner. The Constitution at 1.0. The Platform Spec amended. README and canvases current. | The handover record's private-notes line |
+| **G10** Knowledge and governance | Private notes moved or named as dropped. `GOVERNANCE.md` complete, with every rule at its evidenced maturity. Each non-blocking gap below *enforced* is closed or accepted by the owner; no invariant below can be accepted this way. The Constitution at 1.0, deployed and loaded by every active role. The lessons path shown (§2.11). The Platform Spec amended. README and canvases current. | The handover record's private-notes line |
 | **G11** Open items | Every Nostromo issue closed or carried with its owner named. B0, #1, #3, #16 and #56 closed. | — |
 | **G12** Delegation mechanics ready | The merge executor and the deploy command built and tested, with allowed and refused cases, production grant disabled | Deploy and rollback by the crew's own route |
 | **G13** The owner's decision | Graduation. The 3.0 line handed over. `v1.0.0`. The delegation's bounds set. | The graduation decision |
@@ -1052,6 +1180,40 @@ her measured outcomes. If she isn't, D-N4 carries G8.
 
 **A row not met** is fixed with a new recorded attempt, or brought to the owner. "Accepted, with an
 issue" is not a disposition for a routine operation, and there is no further lane-led minor.
+
+**Four kinds of finding, kept apart at graduation:**
+1. **Commissioning invariants.** An unmet invariant blocks graduation. The owner can change one only
+   by explicitly amending the commissioning claim, recorded in both repositories through the shared
+   matrix and handover record, never through an acceptance under G10. The invariants are:
+   - independent evaluation kept separate from the work;
+   - a non-author review of every crew merge;
+   - approval bound to the exact revision;
+   - structural merge protection on squad-ops;
+   - counted-window isolation;
+   - budget admission;
+   - durable work-state recovery;
+   - the crew's deploy and rollback;
+   - the delegation's mechanics;
+   - no routine operation that needed a lane.
+2. **Quantitative thresholds,** set at the gap-assessment gate.
+3. **Non-blocking governance gaps,** which the owner may accept under G10.
+4. **Accepted residual risks,** each stated in the handover record. One example is Nostromo's
+   interim merge control (D-N17), which isn't an invariant because no crew identity writes to
+   Nostromo.
+
+**Each attempt records its configuration,** in the handover record's attempt entry:
+- the Nostromo release commit and the SquadOps revision deployed;
+- the Buzz build;
+- the model and provider pins;
+- the guard manifest's digest and the effective governance settings;
+- the role and identity configuration;
+- the held-out scenario ids and digests;
+- the budget state.
+
+When a later change materially affects evidence already accepted, the affected claims are named and
+only those tests or exercise parts are repeated; unrelated evidence stands. **The final
+demonstration (N10) runs on the configuration proposed for handover,** so the integrated whole is
+shown, not only its parts.
 
 ---
 
@@ -1072,10 +1234,10 @@ the crew when it passes independent commissioning.
 | # | 2.11 step | Nostromo work before or with it | Who | Stage |
 |---|---|---|---|---|
 | N0a | — | The Buzz rebuild; the README command; the stale copy | Claude Code | Corrective maintenance |
-| N0b | 1. The gap assessment | B0's dropped-connection, replay and duplicate tests on the rehearsal relay, the health signal and the escalation. Nostromo `main`'s protection, verified in the isolated test repository. CI for the suite. `GOVERNANCE.md` and `AGENTS.md`; the Constitution's 1.0 version, for the owner (D-N19). | Claude Code; the owner (settings) | Foundation |
+| N0b | 1. The gap assessment | B0's dropped-connection, replay and duplicate tests on the rehearsal relay, the health signal and the escalation. Nostromo `main`'s protection, verified in the isolated test repository. CI for the suite. `GOVERNANCE.md` and `AGENTS.md` (D-N19). **Done only when:** the Constitution's 1.0 version is merged, deployed and loaded by every active role, each role's launch log showing the release commit; and the conflicts that matter during commissioning are resolved or explicitly superseded. Those are the Constitution's version 0 mission, Lambert's Navigator persona and Mother's roster line (both inactive until N3L), the review client's `operator` role, and D-N17's interim control. The full document reconciliation stays at N11. | Claude Code; the owner (settings) | Foundation |
 | N1 | 1. The gap assessment and its gate | **The crew's half of the matrix**, with live readings (Ash reads, Ripley writes, Dallas challenges). The answer to squad-ops #2760. The crew's baseline costs and throughput for the gate's item 6. #3's probe. The owner's pre-link checks (§2.14). | **The crew**; the owner | Guided |
-| N2 | 2. The repair fixes and P0 | `crewctl work` with D-N2's App. The three contracts. The budget ledger, with admission and reservation. One price table, and Claude session reporting. Credit validation, then the old Dallas path disabled. | Claude Code; the owner (Console, App) | Foundation |
-| N3 | 3. The groundwork | §2.6's structural controls on both repositories, with negative tests. The guard manifest and `CODEOWNERS`. The workspace with lease admission (#1's admission half). D-N15's execution boundary. Implementing roles kept from held-out material. | Claude Code; a SquadOps lane (#3538); the owner (settings) | Foundation |
+| N2 | 2. The repair fixes and P0 | `crewctl work` with D-N2's App, with its authority checks and negative tests (§2.1). The three contracts. The budget ledger, with admission, reservation, failing closed and each turn's exposure bounded (§2.10). One price table, and Claude session reporting. Credit validation, then the old Dallas path disabled. | Claude Code; the owner (Console, App) | Foundation |
+| N3 | 3. The groundwork | §2.6's structural controls on both repositories, with negative tests and a production readback. The guard manifest and `CODEOWNERS`. The workspace with lease admission (#1's admission half). D-N15's execution boundary. Implementing roles kept from held-out material. | Claude Code; a SquadOps lane (#3538); the owner (settings) | Foundation |
 | N3L | Beside N3 | **Lambert's activation**, once N2's validation and N3's controls hold: her App, policy entry, manifest change and permission probes | Claude Code; the owner (App, policy) | Foundation |
 | N4 | 4. Rungs 1–3, then A | The engineering loop on real issues: Ripley files, Parker or Lambert implements on a card, Dallas reviews the commit, the owner merges, a lane deploys rung 3. #56's bounded measurement after B0. The broker re-read against the 2.11 API. The stand-in replaced. The delegation draft begun. Lambert's qualification items 1–2. | **The crew** | Guided; independent for A |
 | N5 | 5. Cut 2.11.0 | The crew-side lines of the floor read | — | — |
@@ -1083,7 +1245,7 @@ the crew when it passes independent commissioning.
 | N7 | 7. Exercise B | Nothing built in the window. Mother measured; B0's signal live. | The crew | Independent |
 | N8 | 8. Exercise C | #1 complete before C's pre-registration. Supervision as §2.8 describes. | Claude Code before; the crew runs C | Independent |
 | N9 | 9. Rung 4, then D | Both deployed by the crew's route. The reviewer challenge. **The merge executor built and tested, grant disabled.** The delegation draft final. Lambert's qualification item 3. | The crew; Claude Code builds the executor before D | Independent |
-| N10 | 10. The final demonstration | Nothing built. A 2.11.x release candidate (G8) and an adopted patch plan (G9). Ash reads the 3.0 context as it lands. | The crew | Independent |
+| N10 | 10. The final demonstration | Nothing built. Run on the configuration proposed for handover. A 2.11.x release candidate (G8) and an adopted patch plan (G9). Ash reads the 3.0 context as it lands. | The crew | Independent |
 | N11 | 11. The handover record and graduation | Knowledge transfer, and `GOVERNANCE.md` completed (G10). Open items (G11). Then the owner's decision and `v1.0.0`. | Claude Code (its last act); the owner | — |
 | N12 | 12. The 3.0 plan | §8.1 | The crew | 3.x |
 
@@ -1181,7 +1343,7 @@ own"). Each is settled on the most restrictive option, and each stays the owner'
 |---|---|---|---|
 | D-N15, the implementing roles' execution boundary for SquadOps's integration suite (before N3) | **No crew account joins `docker`, or any other route to root.** The suite runs through a constrained runner that SquadOps provides with its test environment (squad-ops #3537/#3538's workspace). Until that runner exists, the integration tier stays a lane's planned assistance. DEV-010 stays as it is for editing and pushing, recorded as reconciled on that basis. | SquadOps's integration suite starts Postgres, Redis and RabbitMQ as containers (`scripts/dev/ci_integration_services.sh`). On the Spark, the `docker` group is root-equivalent (PR #17), so granting it would make every implementing role root on the box that holds every key. | None |
 | D-N16, how the budget ledger reads actual spend (before N2's ledger) | **No admin credential on the Spark.** The live ledger reads each role's own session logs (`token-report.sh`, extended to Claude) at the price table's rates. The owner reconciles it monthly against the Console and the OpenAI dashboard. A log gap, or a month not reconciled, makes the state stale, and stale state refuses discretionary work (§2.10). A read-only usage credential is taken up later only if a provider offers one scoped that narrowly, read before it is chosen. | Both providers' usage APIs need an organization-admin credential, which shouldn't sit on the box the crew runs on. | A monthly reconciliation, about 10 minutes |
-| D-N17, who gives the non-author approval on Nostromo's own pull requests (before N0b's protection) | **No crew App on this repository** (the scope in §0: the crew has no clone of Nostromo and no App on it). The approval is the owner's. The author is a separate identity for Claude Code sessions, so the owner isn't approving their own pull request. Dallas still reviews lane pull requests as 2.11 D3 names, by reading the public pull request; that review is advisory, not GitHub's approval. **Until the identity exists:** `main` requires the suite and forbids force-pushes and deletion, and the owner's merge is the approval. | The plan's earlier recommendation, Dallas's App with `pull_requests: write`, would give a crew role a GitHub hold on the repository that holds its own guardrails, which the owner's scope ruling rules out. | Creating the Claude Code sessions' identity: one org-owned App with `contents: write` and `pull_requests: write` on this repository only, excluded from any bypass. It's best decided together with squad-ops #3538's shared lane account, so one identity serves both. |
+| D-N17, who gives the non-author approval on Nostromo's own pull requests (before N0b's protection) | **No crew App on this repository** (the scope in §0: the crew has no clone of Nostromo and no App on it). The approval is the owner's. The author is a separate identity for Claude Code sessions, so the owner isn't approving their own pull request. Dallas still reviews lane pull requests as 2.11 D3 names, by reading the public pull request; that review is advisory, not GitHub's approval. **Until the identity exists:** `main` requires the suite and forbids force-pushes and deletion, and the owner's approval of each merge stands in for the non-author approval. That control is **interim**, and never reported as equivalent to an enforced one (§2.6). At graduation it is replaced, or accepted as a stated residual risk (§6). | The plan's earlier recommendation, Dallas's App with `pull_requests: write`, would give a crew role a GitHub hold on the repository that holds its own guardrails, which the owner's scope ruling rules out. | Creating the Claude Code sessions' identity: one org-owned App with `contents: write` and `pull_requests: write` on this repository only, excluded from any bypass. **Scoped to Nostromo only.** Any identity for the squad-ops lanes is squad-ops #3538's separate decision, and no credential spans both repositories. |
 
 **At the gap-assessment gate, with measurements, not now:**
 - whether a crew client is granted `box:operate` for the counted-window lease (squad-ops #3541;
