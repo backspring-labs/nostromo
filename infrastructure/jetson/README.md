@@ -20,6 +20,7 @@ Repo (`infrastructure/jetson/`):
 | `bin/resolve-pin.sh` | Mac side: resolve an image (`main` or a digest) to the `upstream.lock` it implies |
 | `bin/rehearse-upgrade.sh` | Mac side, Docker: restore a backup set and rehearse the pinned migration on it |
 | `bin/upgrade.sh` | Mac side: backup, off-host copy, rehearsal, install, probe, in that order |
+| `bin/rehearse-b0.sh`, `rehearsal/b0/` | Mac side, Docker: B0's dropped-connection and duplicate tests (1.0 plan §2.2) against a fresh relay at the pin, with the crew's own `buzz-acp` and a stub agent |
 | `evidence/` | Captured WP-2 evidence (plan §9.10), no secrets |
 
 Jetson (`/mnt/ssd/buzz/`, NVMe, mode 700):
@@ -55,6 +56,7 @@ infrastructure/jetson/bin/upgrade.sh                    # backup -> off-host cop
 - **`resolve-pin.sh`** reads the commit an image was built from out of its OCI revision label; ghcr publishes no per-commit tags. Track `main`: on 2026-09-23 `latest` pointed at a build from 2026-08-08. Given a digest instead of `main`, it re-verifies an existing pin, and it reproduces the current `upstream.lock` exactly.
 - **`upgrade.sh`** refuses uncommitted changes, backs up on the Jetson, copies the set to `~/.nostromo/backups/jetson/` and checks its hashes, then runs `rehearse-upgrade.sh` on that copy before `install.sh`. Each step gates the next.
 - **`rehearse-upgrade.sh <set>`** runs on the Mac in Docker and never touches the Jetson. It restores the set into the pinned Postgres (a restore test), checks that the old relay accepts it, migrates it with the new image and compares row counts, then asks whether the old relay would start on the result. Run it alone on any set to prove the set restores.
+- **`rehearse-b0.sh [--cut drop|blackhole] [--handling steer|queue]`** runs on the Mac in Docker and never touches the Jetson or a crew unit. It starts a fresh, closed relay at the pinned image with keys generated for the run, copies `buzz-acp` from the Spark and checks it against the Spark's build record, and runs it with a stub agent in place of a model. It cuts the harness's link while five events are published to it, restores it, cuts it again with nothing new sent, and judges the stub's turn log: every event sent during the cut received exactly once (condition 1), and no event in a second completed turn (condition 2). Evidence: `evidence/b0-rehearsal-2026-12-16.md`.
 
 **Migrations are one-way.** A relay refuses to start on a schema with migrations it does not know (sqlx: `migration 45 was previously applied but is missing in the resolved migrations`, measured 2026-09-23). Starting the old relay with `BUZZ_AUTO_MIGRATE=false` gets past that, but it cannot verify audit entries the new relay hashed, so don't. Rolling back means the old pin plus that upgrade's backup, and **anything written after the upgrade is lost**:
 
