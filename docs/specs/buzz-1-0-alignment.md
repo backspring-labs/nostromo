@@ -120,6 +120,12 @@ the link adds over it. No configuration is chosen as the destination until all s
 | Reconnection and restart | A relay restart and a harness restart each recover, with B0's conditions 1–2 passing (`rehearse-b0.sh`) | The B0 verdict |
 | Rollback | C5 compared with C1: what persists | The full measure set, diffed against C1 |
 
+**Relay-side results, 2026-12-20:** C1–C6 were measured on fresh, closed rehearsal relays, with
+synthetic identities and the crew's own harness. The results matrix, and what each result means for
+§2's mechanisms, are in
+[owner-link-rehearsal-2026-12-20.md](../../infrastructure/jetson/evidence/owner-link-rehearsal-2026-12-20.md).
+This note's recommendation is unchanged by them. The Desktop half is still to run.
+
 ## 5. The undo, stated plainly
 
 The link is first-write-wins, and nothing in relay 0.3.0 clears it (READ: no `SET … NULL` exists in
