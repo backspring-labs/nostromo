@@ -207,3 +207,18 @@ configuration, as a throwaway Compose project on an internal network:
   image can't be pulled.
 - A 0.3.0 relay *server* started on the migrated production database, and its NIP-11 read with the
   production host: not run. Only the migration was rehearsed.
+
+## 7. After the second review (12:02 ET)
+
+- **`install.sh` proves the host's state before guarding.** Its probe answers `fresh`,
+  `deployed <commit>`, or a named fault: `no-ssd`, `unreadable`. An ssh failure, or any other answer,
+  refuses. Read against the Jetson at 11:58 ET, it answered `deployed fccc07ebe34361cdd4d8939c71340ab347902b04`.
+  A named rollback set is now validated whether or not the revision changes.
+- **The media list comes from `media-partition.sh`.** For it, `grep`'s no-match is an empty result,
+  not a failure, so a set with no orphans completes. The old inline code exited 1 on such a set.
+- **`rehearse-rollback.sh` re-run against set `20261220T161309Z`:** passed from 12:02:00 to 12:02:40
+  ET.
+  - The relay `fccc07eb` was healthy on Silo after 17.0 s, and the A3 conformance probe passed.
+  - Through `GET /media` it read 24 of 24 objects: 12 sidecars, and the same one orphan blob with its
+    thumbnail, reported apart.
+  - No containers were left behind.
