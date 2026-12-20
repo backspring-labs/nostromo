@@ -1,10 +1,12 @@
 # The crew in the Buzz 1.0 world: owner-linked, remotely represented, Spark-executed
 
-**Status: PROPOSED, revision 2, 2026-12-20.** It decides nothing, adds no graduation requirement to
+**Status: PROPOSED, revision 3, 2026-12-20.** It decides nothing, adds no graduation requirement to
 the [1.0 commissioning plan](nostromo-1-0-commissioning-plan.md), and authorizes no live change.
 
 - **Revision 2** answers the outside review of PR #75 at `60eefea`. That review approved A, the
   logging change, and asked for the strategy and the rehearsal to be revised before B runs.
+- **Revision 3** follows the re-review at `d118d35`, which supported the direction. It bounds the live
+  canary (no destructive owner-level test outside isolation), and adds configuration C6.
 - **The evidence** is [the per-turn 403 record](../../infrastructure/jetson/evidence/turn-metric-403-2026-12-20.md).
 - **The sources read** are block/buzz `relay-v0.3.0`, the crew's harness at `cc28660`, and
   block/buzz-app `v1.0.21`, read on 2026-12-20.
@@ -94,6 +96,10 @@ be confirmed in rehearsal.
 | C3 | C2, plus profiles signed with the tag |
 | C4 | C3, plus an owner-signed `30177` per agent, with a non-installable `runtime` |
 | C5 | C4, then direct membership restored: the state a "rollback" actually leaves |
+| C6 | C1, plus an owner-signed `30177` per agent with the non-installable `runtime`: direct membership, untagged profiles, **no owner link**. Can Desktop representation be had with no permanent relay change? |
+
+**Comparisons.** C6 is read against C1, for what the record alone adds, and against C4, for what
+the link adds over it. No configuration is chosen as the destination until all six are measured.
 
 **Measurements.** Each one is run in every configuration.
 
@@ -110,7 +116,7 @@ be confirmed in rehearsal.
 | No local credentials | No identity in Desktop's store, no Keychain item for the agent, no key file | Desktop's `identities.json`; `security find-generic-password`; a file search |
 | No key migration | The agent's private key exists only in its own environment | A file and Keychain search on the Desktop host |
 | Delete/Remove | What Desktop's Delete does to an `elsewhere` agent: the record only, or a NIP-IA archive of the identity | Relay archive state; the agent's admission after |
-| Revocation | Owner roster removal, and an owner ban: are sockets closed, is reconnection refused, does the process keep running, does an in-flight turn finish its non-relay tool calls | The relay log; the harness journal; process state; the stub's tool log |
+| Revocation (**isolated, synthetic owners only; never on the live relay**) | Owner roster removal, and an owner ban: are sockets closed, is reconnection refused, does the process keep running, does an in-flight turn finish its non-relay tool calls | The relay log; the harness journal; process state; the stub's tool log |
 | Reconnection and restart | A relay restart and a harness restart each recover, with B0's conditions 1–2 passing (`rehearse-b0.sh`) | The B0 verdict |
 | Rollback | C5 compared with C1: what persists | The full measure set, diffed against C1 |
 
@@ -133,10 +139,25 @@ complete undo.
 ## 6. The live sequence, if the rehearsal passes
 
 Each step is separately approved, and none is authorized by the review:
-1. **A disposable synthetic identity, on the live relay.** It's made a member, linked through
-   `ViaOwner`, given a tagged profile and a `30177`, and measured with the same set in the owner's
-   real Desktop. It runs only a stub, never a model. It is then archived. That tests the real relay
-   and the real Desktop without touching a crew identity.
+1. **A disposable synthetic identity, on the live relay.** It's made a member, and set up as the
+   chosen configuration requires: for example, linked through `ViaOwner`, given a tagged profile and
+   a `30177`. It runs only a stub, never a model, and is measured in the owner's real Desktop. It is
+   then archived. That tests the real relay and the real Desktop without touching a crew identity.
+
+   **The canary's measurement set is bounded.** It covers mentionability, channel delivery, DMs,
+   siblings, usage accounting, observation, inventory, the no-duplicate, no-credential and
+   no-migration checks, Delete/Remove **on the synthetic agent only**, and reconnection and restart
+   of the synthetic agent.
+
+   **Prohibited in the live canary, and in every live step:**
+   - removing the production owner from the roster;
+   - banning the production owner;
+   - archiving the production owner;
+   - any other destructive or owner-level action against the production owner.
+
+   A disposable agent does not isolate the consequences of revoking the production owner: those reach
+   every one of the owner's agents and the owner's own access. **Revocation is tested only with
+   synthetic owners, in the isolated rehearsal.**
 2. **Then Brett,** local and cheap, as the first crew identity. It's one-way, per §5.
 3. **Then the other five,** one at a time.
 
@@ -158,12 +179,12 @@ needs the owner's approval.
 ## 9. Recommendation
 
 1. **Merge A now,** as approved.
-2. **Approve the isolated rehearsal, C1–C5.** First decide its Desktop host: another macOS user
-   account, or another machine. The relay-side measurements can run without Desktop, and could go
-   first.
-3. **Expect the likely end state to be C4,** without observation: owner-linked through supported
-   admission, tagged profiles, and represented as `elsewhere`. **But the decision to link is
-   one-way**, so it waits for C5's measurements and for two answers in particular:
+2. **Approve the isolated rehearsal, C1–C6.** The relay-side synthetic rehearsals run first,
+   independently of preparing the Desktop host: another macOS user account, or another machine.
+3. **Choose no destination before all six are measured.** C6 tests whether Desktop representation can
+   be had with no permanent relay change. If it can, it is the reversible option, and C4's added value
+   (accounting, the revocation hook) is weighed separately against C4 being one-way. Any choice that
+   links waits for C5's measurements and for two answers in particular:
    - whether Desktop's Delete on an `elsewhere` agent archives the live identity;
    - whether owner revocation is acceptable as a whole-crew switch, given that it also depends on the
      owner's own membership.
