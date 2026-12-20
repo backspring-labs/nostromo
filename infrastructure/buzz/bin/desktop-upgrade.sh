@@ -89,9 +89,13 @@ verify_app() {  # app [expected-version]
 
 quit_buzz() {
   buzz_running || return 0
-  local pid i
-  pid="$(pgrep -f "${BUZZ_RUNNING_RE}${BUZZ_MAIN_EXE}( |\$)" | head -1 || true)"
-  [[ -n "$pid" ]] || die "Buzz processes are running but no $BUZZ_MAIN_EXE to ask: $(pgrep -fl "$BUZZ_RUNNING_RE")"
+  local pid i rc=0
+  pid="$(pgrep -f "${BUZZ_RUNNING_RE}${BUZZ_MAIN_EXE}( |\$)")" || rc=$?
+  case $rc in
+    0) pid="$(head -1 <<<"$pid")" ;;
+    1) die "Buzz processes are running but no $BUZZ_MAIN_EXE to ask: $(pgrep -fl "$BUZZ_RUNNING_RE")" ;;
+    *) die "cannot inspect processes (pgrep exited $rc); not quitting anything" ;;
+  esac
   say "quitting $BUZZ_APP (pid $pid) — anything unsent in the app is lost"
   kill -TERM "$pid"
   for i in $(seq 1 30); do buzz_running || { echo "   exited after ${i}s"; return 0; }; sleep 1; done
@@ -175,9 +179,14 @@ cmd_install() {
 # its own data. So look for any saved identity, and for harness processes from the bundle or its data.
 # The Mac runs no agents (Operating Model §35.4); the crew's identities live only on the Spark.
 verify_no_agents_1_0() {
-  local fail=0 procs
-  procs="$(pgrep -fl "$BUZZ_RUNNING_RE|$BUZZ_BUNDLE_ID" | grep -E 'buzz-acp|buzz-agent|goose|codex|claude|acp' || true)"
-  if [[ -n "$procs" ]]; then echo "   FAIL agent processes running:"; sed 's/^/     /' <<<"$procs"; fail=1; fi
+  local fail=0 out procs rc=0
+  out="$(proc_list "$BUZZ_RUNNING_RE|$BUZZ_BUNDLE_ID")" || rc=$?
+  if (( rc == 2 )); then
+    echo "   FAIL cannot inspect processes, so agents can't be ruled out"; fail=1
+  elif (( rc == 0 )); then
+    procs="$(grep -E 'buzz-acp|buzz-agent|goose|codex|claude|acp' <<<"$out")" || procs=""
+    if [[ -n "$procs" ]]; then echo "   FAIL agent processes running:"; sed 's/^/     /' <<<"$procs"; fail=1; fi
+  fi
   python3 - "$BUZZ_SUPPORT" <<'PY' || fail=1
 import json, pathlib, sys
 root = pathlib.Path(sys.argv[1])
@@ -212,8 +221,12 @@ PY
 # keeps them hidden, so check the flags, not only the identities. A persona active that was not
 # before may also be a new starter the release added: look before deciding it is harmless.
 verify_no_agents_legacy() {
-  local fail=0
-  if pgrep -fl "${BUZZ_RUNNING_RE}(buzz-acp|buzz-agent)"; then echo "   FAIL agent processes running"; fail=1; fi
+  local fail=0 rc=0
+  proc_list "${BUZZ_RUNNING_RE}(buzz-acp|buzz-agent)" || rc=$?
+  case $rc in
+    0) echo "   FAIL agent processes running"; fail=1 ;;
+    2) echo "   FAIL cannot inspect processes, so agents can't be ruled out"; fail=1 ;;
+  esac
   python3 - "$BUZZ_SUPPORT/agents" <<'PY' || fail=1
 import json, pathlib, sys
 d = pathlib.Path(sys.argv[1])
@@ -241,11 +254,16 @@ cmd_verify() {
   local fail=0
   say "installed app"
   verify_app "$BUZZ_APP"
-  if ! buzz_running; then
-    echo "   Buzz is not running: checking its files only. Launch it and run verify again to see what it does on start."
-  elif [[ "${1:-}" == "--just-launched" ]]; then
+  if [[ "${1:-}" == "--just-launched" ]]; then
+    # After an install or a rollback the point is what the app does on start, so it must be up before
+    # the settle and still up after it. A file-only pass here would be a pass for an app that died.
+    buzz_running || die "$BUZZ_APP is not running after launch, so what it does on start wasn't checked. To go back: $0 rollback $BUZZ_LINE"
     say "waiting ${SETTLE}s for anything Buzz provisions on start"
     sleep "$SETTLE"
+    buzz_running || die "$BUZZ_APP exited during the ${SETTLE}s settle. To go back: $0 rollback $BUZZ_LINE"
+    echo "   still running after the settle"
+  elif ! buzz_running; then
+    echo "   Buzz is not running: checking its files only. Launch it and run verify again to see what it does on start."
   fi
   say "no agents on the Mac (Operating Model §35.4)"
   if [[ "$BUZZ_LINE" == 1.0 ]]; then verify_no_agents_1_0 || fail=1; else verify_no_agents_legacy || fail=1; fi
@@ -293,6 +311,7 @@ version_arg() {  # version command
   set_line "$(line_of "$1")"
 }
 
+main() {
 case "${1:-}" in
   prepare)  version_arg "${2:-}" prepare; cmd_prepare "$2" ;;
   install)  version_arg "${2:-}" install; cmd_install "$2" ;;
@@ -303,3 +322,9 @@ case "${1:-}" in
               "$BUZZ_LINE" "$REPO" "$(tag "$2")" "$BUZZ_BUNDLE_ID" "$BUZZ_APP" "$BUZZ_SUPPORT" "$BACKUPS" "$(asset_name "$2")" ;;
   *) sed -n '2,17p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
 esac
+}
+
+# Sourced by tests/test_desktop_upgrade.py to drive single functions with a stand-in pgrep.
+if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
+  main "$@"
+fi

@@ -46,4 +46,26 @@ buzz_line() {  # legacy | 1.0
 
 buzz_line legacy
 
-buzz_running() { pgrep -qf "$BUZZ_RUNNING_RE"; }
+# pgrep exits 0 for a match, 1 for none, and 2 or 3 when it couldn't look. A failure to look is
+# never read as "nothing is running": that would let a script touch an open app's files, or pass a
+# check it never made.
+proc_list() {  # extended regex -> prints matches; returns 0 some, 1 none, 2 could not inspect
+  local out rc=0
+  out="$(pgrep -fl "$1")" || rc=$?
+  case $rc in
+    0) printf '%s\n' "$out"; return 0 ;;
+    1) return 1 ;;
+    *) echo "cannot inspect processes: pgrep exited $rc" >&2; return 2 ;;
+  esac
+}
+
+# 0 running, 1 not. If it can't tell, it stops the whole script, so nothing proceeds on a guess.
+buzz_running() {
+  local rc=0
+  pgrep -qf "$BUZZ_RUNNING_RE" || rc=$?
+  case $rc in
+    0) return 0 ;;
+    1) return 1 ;;
+    *) echo "error: cannot tell whether $BUZZ_APP is running: pgrep exited $rc; stopping" >&2; exit 3 ;;
+  esac
+}
