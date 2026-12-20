@@ -150,13 +150,12 @@ say "read every media blob and thumbnail through GET /media"
 # the sidecar is authoritative. So the list is every blob and thumbnail with a sidecar, and a blob
 # without one is an orphan the relay refuses by design, reported apart.
 tar -tzf "$BK/minio.tgz" | sed 's|^\./||; s|/xl\.meta$||' > "$T/keys"
-grep -E '^[^/]+/[0-9a-f]{64}(\.[a-z0-9]+|\.thumb\.jpg)$' "$T/keys" | sed 's|^[^/]*/||' | sort > "$T/blobs"
-grep -E '^[^/]+/_meta/[0-9a-f-]{36}/[0-9a-f]{64}\.json$' "$T/keys" | sed -E 's|.*/([0-9a-f]{64})\.json$|\1|' | sort -u > "$T/sidecars"
-grep -F -f "$T/sidecars" "$T/blobs" > "$T/media.list" || true
-ORPHANS="$(grep -v -F -f "$T/sidecars" "$T/blobs" | tr '\n' ' ')"
+"$HERE/bin/media-partition.sh" "$T/keys" "$T/part" >/dev/null
+cp "$T/part/media.list" "$T/media.list"
+ORPHANS="$(tr '\n' ' ' < "$T/part/orphans")"
 TOTAL="$(wc -l < "$T/media.list" | tr -d ' ')"
 [[ "$TOTAL" -gt 0 ]] || die "the set holds no media blobs with a sidecar to read"
-echo "   $TOTAL objects with a sidecar ($(wc -l < "$T/sidecars" | tr -d ' ') sidecars); orphans without one: ${ORPHANS:-none}"
+echo "   $TOTAL objects with a sidecar ($(wc -l < "$T/part/sidecars" | tr -d ' ') sidecars); orphans without one: ${ORPHANS:-none}"
 OK=0; BAD=""
 while IFS= read -r name; do
   if docker run --rm --network "$NET" --env-file "$T/syn.env" -v "$T/bin:/b:ro" -v "$T/out:/out" "$PY_IMAGE" \
