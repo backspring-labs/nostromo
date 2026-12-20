@@ -46,6 +46,17 @@ These findings are for the crew's knowledge (plan §2.11). None of them is a mat
 - **Elapsed time:** from the brief to the accepted draft took about six minutes, 20:15 to 20:21 ET.
   The repost took one more minute.
 
+## Corrections after posting
+
+- **Row 25 was wrong** (caught by the SquadOps Spark lane, 2026-12-20). "Nine active workflows; none
+  was named or pathed as dependency maintenance" refers to squad-ops's nine registered workflows,
+  and `.github/workflows/deps-refresh.yml` is one of them. Neither Ripley nor Dallas caught it. It
+  is corrected on squad-ops #3531, and the crew was told on the thread.
+  - **The lesson:** a negative claim needs its list quoted beside it, so that a reviewer can check
+    it.
+- **Row 3's gap** reads "Read the deploy record once served". The record isn't served. squad-ops
+  #3504's fixes added fields to the record, not a route (#3532).
+
 ## The matrix, as Ripley posted it
 
 N1 revised after Dallas’s challenge — crew live-verification column, read 2026-12-16 EST. Campaign reads were made by the broker for Unix caller Ripley through its `campaign-evidence` client (`campaign-triage`), not a per-role client. GitHub reads used Ripley’s App. Mother is the caller for create/start/pause/resume/abort/package-generation/lease actions; Ripley’s evidence reads do not certify Mother’s allowlist. “Not exercised” means the interface may exist but N1’s read-only boundary forbade the proof; I do not call that working live.
