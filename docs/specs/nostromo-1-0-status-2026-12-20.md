@@ -39,8 +39,9 @@ route → B → #1 → C → rung 4 → D → the final demonstration → gradua
 owner.
 - **SquadOps's side** still owes gate item 1's worker-lifecycle design (squad-ops #3533) and
   matrix revision 6.
-- **The operator's side** owes the cost figures for gate item 6. The crew is deriving them now
-  (below).
+- **The operator's side has delivered its half,** including gate item 6's figures (squad-ops #3531,
+  two comments). What remains on that side is the owner's: merging PR #69, and removing `operator`
+  from the review client (#2760).
 - **Nothing in N2 or later starts its 2.11 step before the gate.**
 
 ## N0a to N12
@@ -55,9 +56,9 @@ owner.
 | **N0b**: `GOVERNANCE.md`, `AGENTS.md` | yes | PR #65 | yes (in the release) | yes: the outside review of #65 | yes | **Complete** as documents. Their rules are at the maturity each row states. |
 | **N0b**: Constitution 1.0 | yes | PR #66 | yes | no | yes | All six active roles' launch logs show `fcd4d457` and 14,636 bytes, at the 12-16 rollout and again on 12-20 (live reading 3). **The done-when holds.** Claude read the logs; no one else did. |
 | **N0b**: operative conflicts | yes | partly | — | no | no | **Resolved:** the Constitution's version 0 mission. **Open:** the review client's `operator` role (the owner, in the realm; squad-ops #2760); D-N17's interim (the owner hasn't created the identity); Lambert's persona and Mother's roster line (inactive until N3L, but not yet marked superseded). |
-| **N1**: the crew's half, live | yes | yes, by the crew | — | yes: Dallas's challenge, accepted | no | Relay event `d8245a5b`. Recorded in PR #69 (not merged). Posted to squad-ops #3531 on 2026-12-20. |
+| **N1**: the crew's half, live | yes | yes, by the crew | — | yes: Dallas's challenge, accepted | no | Relay event `d8245a5b`. Recorded in PR #69 (not merged). Posted to squad-ops #3531 on 2026-12-20 by role and interface. The Spark lane is folding it into matrix revision 6, and has corrected row 3 (the deploy record isn't served yet; squad-ops #3532). Row 4 is reconciled. |
 | **N1**: #2760 | yes | answered | — | — | no | Closes when the owner removes `operator` from `campaign-review`. |
-| **N1**: cost and throughput for gate item 6 | yes | partly | — | Dallas is challenging the follow-up | no | Usage and reservations only, $17.59 retained. Ruling latency, cost per ruling and per hour supervised, and an estimate for A were asked for on 12-20 and are being derived. |
+| **N1**: cost and throughput for gate item 6 | yes | yes, by the crew | — | yes: Dallas's two blocking objections, withdrawn at 10:34 ET | no | Ruling latency: 13 rulings, median 133 s, worst 44 min. A clean ruling costs $1.1264 reserved. **A: $2.82–$6.20 clean for the first attempt, $5.63–$12.39 with one rerun**, on matrix §7.4's 2–5 rulings and 0.7/1.7 h. Recorded in PR #69 and posted to squad-ops #3531. Reservations, not a bill. |
 | **N1**: #3's probe | yes | code evidence | — | yes: the Spark lane confirmed it at `credentials.py:89` | no | The plan (§3) asks for the live reconciliation probe through the running server before closing. It hasn't been run, because it writes. |
 | **N1**: the owner's pre-link checks (§2.14) | yes | — | — | — | no | The owner's. Not recorded. |
 | **N1**: the gate | yes (2.11 §14) | — | — | — | no | Not scheduled. |
@@ -115,7 +116,7 @@ means the plan keeps it with a specialist, and it isn't counted against G2.
 | 1 | Briefing the crew on each step, from the owner's key | No work item names a holder; Mother doesn't route engineering | N2's `crewctl work`; N4's loop | no |
 | 2 | Catching a "done" on an artifact never read back (N1) | The crew reported completion on an edit that had written `-` | A crew lesson (read back before done) and the knowledge canvas (§2.11); counted under G2 if it recurs in an exercise | no |
 | 3 | Recording crew results in Nostromo | The crew doesn't write to Nostromo (GOVERNANCE §1) | — | **yes** |
-| 4 | Posting the operator's half to squad-ops #3531 | The crew has issue write by its App grant, but write proof isn't commissioned (rows 12, 15) | N4: the crew posts its own SquadOps records | no |
+| 4 | Posting the operator's half to squad-ops #3531 (done 2026-12-20, twice) | The crew has issue write by its App grant, but write proof isn't commissioned (rows 12, 15) | N4: the crew posts its own SquadOps records | no |
 | 5 | Coordinating with SquadOps's lanes (2.11 §8) | The crew holds no lane channel | Graduation: lanes become specialists, and the crew coordinates by issue and PR | no |
 | 6 | Nostromo deploys and rollouts | D-N9: Nostromo's deploys stay owner-authorized | — | **yes** |
 | 7 | Building guards (B0, the writer, the ledger, the executor, the deploy command) | D-N3: the crew doesn't write its own guardrails | — | **yes, until graduation** |
@@ -131,6 +132,15 @@ means the plan keeps it with a specialist, and it isn't counted against G2.
   running stack is fine, but a reinstall would fail (PR #68's finding; live reading 16).
 - **The squad-ops rulesets are named `nostromo-<role>-branches`.** That's a Nostromo name in
   squad-ops's settings, the known bleed. Rename them at N3, when the rulesets are reworked anyway.
+- **A relay 403 at the end of every turn.** Every active role's journal shows one `POST /events
+  returned non-retriable HTTP 403 Forbidden` as each turn ends: 4 for Dallas, 4 for Mother, 3 for
+  Ripley and 1 for Ash since 2026-12-16. That includes turns whose replies landed, so it's a harness
+  event the relay refuses, not a message. It is harmless today. B0's health signal (condition 3)
+  must tell it apart from a refused reply, or it will page on every turn.
+- **squad-ops #3626 changes the operator's ruling load.** A plan whose every proposal failed now
+  waits for a supervisor at the plan gate. The gate route's request is unchanged, and its response
+  only gained an always-empty field (the Spark lane's reading). That belongs in A's scope, not in a
+  client change.
 - **The role clones are behind main.** Ash's clone was at `12cc508e` against origin's `e07f8251`.
   Ash read through `origin/main`, so the readings stand, but the clones' freshness should be a
   workspace check at N3.
