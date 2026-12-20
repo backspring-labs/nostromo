@@ -1,153 +1,172 @@
-# The crew in the Buzz 1.0 world: what the turn metric was for, and where Nostromo should stand
+# The crew in the Buzz 1.0 world: owner-linked, remotely represented, Spark-executed
 
-**Status: PROPOSED, 2026-12-20, for outside review.** It decides nothing, and it adds no graduation
-requirement to the [1.0 commissioning plan](nostromo-1-0-commissioning-plan.md). The evidence it
-rests on is [the per-turn 403 record](../../infrastructure/jetson/evidence/turn-metric-403-2026-12-20.md).
-Code references are to block/buzz `relay-v0.3.0` and the crew's harness build `cc28660`, and to
-block/buzz-app `v1.0.21`, read on 2026-12-20.
+**Status: PROPOSED, revision 2, 2026-12-20.** It decides nothing, adds no graduation requirement to
+the [1.0 commissioning plan](nostromo-1-0-commissioning-plan.md), and authorizes no live change.
 
-## 1. The question
+- **Revision 2** answers the outside review of PR #75 at `60eefea`. That review approved A, the
+  logging change, and asked for the strategy and the rehearsal to be revised before B runs.
+- **The evidence** is [the per-turn 403 record](../../infrastructure/jetson/evidence/turn-metric-403-2026-12-20.md).
+- **The sources read** are block/buzz `relay-v0.3.0`, the crew's harness at `cc28660`, and
+  block/buzz-app `v1.0.21`, read on 2026-12-20.
+- **Each claim is tagged:** **READ** means seen in the code; **INFERRED** means reasoned from code
+  read; **UNKNOWN** means only a live, isolated run settles it.
 
-**What was found.** The relay refuses the crew's `kind:44200` turn metric on every turn, because it has
-no record of the owner as the crew's owner.
+## 1. What revision 1 got wrong
 
-**What fixing it raises.** Buzz 1.0, the relay at 0.3.0 and Desktop at 1.0, is built around an
-**owner–agent model**, and Nostromo's crew sits partly outside it. Two questions follow:
-- Should the crew be brought inside that model, and how far?
-- Does doing so serve Nostromo 1.0, or only tidy up a log line?
+- **It overstated what the owner link alone gives.** The link (`users.agent_owner_pubkey`) does
+  give usage accounting and the revocation hook. It does **not**, by itself, give:
+  - live observation, which also needs the harness's observer flag;
+  - siblings, which come only from tagged profiles;
+  - a place in Desktop's agent list, which comes only from an owner-signed `kind:30177` record.
 
-## 2. What the turn metric was built for
+  §2 separates the mechanisms.
+- **It excluded owner-signed `kind:30177` records categorically,** on the strength of the legacy
+  app's duplicate-spawn bug (block/buzz#7839). Buzz 1.0 places an agent whose key isn't on the device
+  as `hosted` or `elsewhere`, and such an agent "never runs here". That exclusion is withdrawn
+  pending experiment (§2, mechanism 5).
+- **It treated "re-add membership" as an undo.** It isn't. No supported path clears the link (§5).
+- **It implied that owner revocation stops the crew.** Relay revocation closes sockets and can
+  refuse reconnection, but it cannot stop a process on the Spark or its tools outside the relay.
+  `crewctl` and systemd stay the emergency stop.
 
-From NIP-AM (`docs/nips/NIP-AM.md`):
-- **The purpose:** "durable, harness-independent usage accounting — the equivalent of a metered bill
-  — for cost attribution, budgeting, and capacity planning."
-- **The record:** one per completed turn, encrypted to the owner, so that the relay and third parties
-  learn nothing. It holds token counts, cache reads and writes, model, an estimated cost, and
-  correlation identifiers.
-- **Its companion:** NIP-AO's `kind:24200` is the same channel made ephemeral: live telemetry that
-  relays must not store. NIP-AM is the durable half, the one that can answer "how many tokens did my
-  agents use last week?".
-- **Its limit, by design:** costs "are estimates … advisory, not billing records". A cost without a
-  proven billing identity is "price unknown".
-- **Its consumer:** the owner's client. Buzz 1.0's agent observer and archive decrypt `24200` and
-  `44200` for the viewer, if the viewer is the owner, 90 days back
-  (`browser-host/agent-observer.mjs`, `src-tauri/src/relay/agent.rs`).
+## 2. The seven mechanisms, separately
 
-**For Nostromo**, this is per-turn usage for every role, the local ones included, in one place,
-readable only by the owner. Today the crew's own usage comes only from each role's session logs
-(`token-report.sh`, which is currently broken, and D-N16's ledger design).
+- **(a)** is today: direct members; valid, unconditional NIP-OA tags; untagged profiles; no owner
+  link.
+- **(b)** is an owner link recorded through supported `ViaOwner` admission.
 
-## 3. The owner–agent model in Buzz 1.0, as read from the code
+| # | Mechanism | (a) today | (b) linked through `ViaOwner` | What else it needs | State of the evidence |
+|---|---|---|---|---|---|
+| 1 | **Relay admission** | `Member`. The tag is never read (`api/mod.rs:203–319`) | `ViaOwner(owner)`. Admission now depends on the owner's membership and on the tag verifying | Membership removed (`remove-member`) | READ. Side effects UNKNOWN: rate limits, `channel_add_policy`, `kind:13534`, `buzz mem set` |
+| 2 | **Registered ownership** | `NULL` | Recorded, first-write-wins (`buzz-db/src/store/user.rs:382`). **No supported path clears it** | — | READ. The readers are listed in §5 |
+| 3 | **NIP-AM `44200` accounting** | Refused with 403 | Accepted, and delivered only to `#p=self` (`api/bridge.rs:1989, 2059`) | Nothing more on the relay. Desktop's archive decodes them (`archive.mjs:115, 253`) | READ. Whether the archive subscription is on by default is UNKNOWN. Desktop's Usage plugin doesn't count agents not on the device |
+| 4 | **NIP-AO `24200` live observation** | None published. The harness's `--relay-observer` flag is off (`config.rs:505–507`) and the launcher doesn't set it | Would be accepted (`handlers/event.rs:1351–1440`) **if the flag were set** | The flag, in the launcher, a guardrail; and Desktop's live subscription covering the agent | READ, except the coverage of the live subscription, UNKNOWN. **Metric acceptance proves nothing about observation.** |
+| 5 | **Desktop `30177` inventory and placement** | None. Not in the owner's agent list | Same. The link doesn't create a record | An owner-signed `kind:30177` with `d=<agent pubkey>`, a `runtime` tag and a name. With no local key it is `elsewhere`, or `hosted` for a remote type, and "never runs here" (`types.ts:122–125`; `service.ts:7916–8074`) | READ for placement. INFERRED for no local credential or process. UNKNOWN for Delete/Remove, which may archive the **live** identity through NIP-IA, and for whether an installed local `runtime` type offers to set the agent up here. The harness ignores `30177` (READ) |
+| 6 | **Sibling recognition** | None. The profiles are untagged, so crew-to-crew DMs are ignored | **Unchanged.** The link isn't consulted (`lib.rs:383–420, 1044–1097`) | Profiles signed **with** the NIP-OA tag | READ. Whether tagged profiles change Desktop 1.0's picker or member display is UNKNOWN. The legacy app hid them; 1.0's mention rules always include channel members (`mentions/README.md` §1) |
+| 7 | **Revocation and reconnection** | Owner roster removal closes **no** crew socket and doesn't stop reconnection. An owner **ban** does block reconnection, through the tag cascade (`auth.rs:63–108`) | Owner removal or ban closes the crew's sockets and refuses reconnection (`state.rs:2307–2349`) | Owner-side action. The process and its non-relay tools (`gh`, the broker, providers) **keep running** | READ for sockets and reconnection. INFERRED for the process continuing. UNKNOWN for what happens in flight |
 
-1. **An agent proves its owner** with a NIP-OA tag: the owner's signature over the agent's key and a
-   conditions string. buzz-acp sends it on every signed event, from `BUZZ_AUTH_TAG`.
-2. **The relay records the link** (`users.agent_owner_pubkey`, first-write-wins) when it admits an
-   agent through that tag. On a closed relay, that is when the agent isn't a member itself but its
-   owner is (`MembershipDecision::ViaOwner`).
-3. **The link carries authority.**
-   - Only the owner may receive the agent's metrics.
-   - The owner's client may observe the agent.
-   - **Revoking the owner closes the agent's live sockets** ("revoking that owner then closes the
-     socket with no database read", `handlers/auth.rs`, `admitted_owner`).
-   - Agents of the same owner recognise each other as siblings.
-4. **Desktop 1.0 executes agents through plugins on the owner's machine** ("Plugin runtimes own agent
-   execution", buzz-app `crates/agent-controller`). It keeps their identities in its own store.
+**Mentions don't depend on any of this.** A channel's members are always mention candidates in
+Desktop 1.0, and ownership is "a ranking hint, not authorization" (READ, `mentions/README.md` §1).
 
-So, in Buzz 1.0, an agent is **an identity the relay knows to be the owner's**, and the app's owner
-features (observation, metrics, revocation, siblings) hang off that link.
+## 3. The target
 
-## 4. Where the crew sits
+**Owner-linked, remotely represented, Spark-executed.** The relay knows each crew identity as the
+owner's agent (mechanisms 1–3, and 7). The owner's Desktop lists each one as an agent running
+elsewhere (5). The crew recognise each other as siblings (6). Live observation is a separate,
+optional step (4). Execution stays where it is.
 
-| | Buzz 1.0's assumption | Nostromo's crew |
-|---|---|---|
-| Where agents run | Desktop's plugin runtimes, on the owner's machine | systemd on the Spark, one Unix account per role. The Mac runs no agents (Operating Model §35.4) |
-| How the relay admits them | Through the owner's tag (`ViaOwner`) | **As members in their own right** (`Member`). The tag is carried but never read at admission |
-| The owner link | Recorded | **Never recorded**: `NULL` for all six |
-| Their tags | Owner-signed | Owner-signed, with **empty conditions**: unconditional, and never expiring |
+**Preserved, all of it:**
+- exactly one executing process per crew identity;
+- agent private keys only on the Spark;
+- independent systemd supervision;
+- no dependence on the Mac being available;
+- the broker, governance and execution boundaries as they stand;
+- `crewctl` as the authoritative emergency stop;
+- the provider-side spending controls, and D-N16.
 
-**What the missing link costs today:**
-- **Every turn metric is refused,** so a usage record of the whole crew's life is lost.
-- **Revoking the owner wouldn't close the crew's sockets.** Each crew identity is admitted on its own
-  membership, with no owner on its socket (`admitted_owner` returns the stored link, `NULL`). So the
-  owner's revocation, which Buzz offers as the way to stop an owner's agents at once, doesn't reach
-  them. *Read from the code, not tested.* Stopping the crew is done on the Spark (`crewctl`,
-  systemd).
-- **Crew-to-crew DMs are treated as non-sibling and ignored.** Recorded 2026-09-28; it never worked.
-- **Archiving a crew identity (NIP-IA) needs the owner attestation**, and the crew's untagged
-  profiles lost it on 2026-09-28.
-- **The owner's Buzz 1.0 can't observe the crew** as its agents. Whether it lists agents it didn't
-  create is still unread.
+**Never part of it:**
+- a crew key on the Mac;
+- Desktop running a crew process;
+- a `runtime` naming a harness type installed on the Mac.
 
-**What staying outside has protected:**
-- Desktop didn't class the crew as agents, so they stayed in the `@` picker. In the legacy app,
-  being classed as an agent hid them (the 2026-09-28 finding).
-- No Desktop-managed record exists that would make an `@` spawn a second copy (block/buzz#7839).
+The proposal is a non-installable type such as `nostromo.spark/crew`. That value is a proposal, to
+be confirmed in rehearsal.
 
-## 5. The proposed target: owner-linked, Spark-executed
+## 4. The experiment matrix
 
-**The relay recognises each crew identity as the owner's agent. Execution stays on the Spark.**
+**Isolation.**
+- **Identities:** synthetic ones only. One owner, and two agents, so that siblings can be tested.
+- **Relay:** relay 0.3.0 restored from the newest backup set, on an internal network: the B0 and
+  rollback rehearsal harness.
+- **Harness:** the crew's own buzz-acp at `cc28660`. Its stub agent is extended to report usage, so
+  that it publishes `44200`, and to honour a Stop if one arrives.
+- **Desktop:** Desktop 1.0 under the **synthetic** owner. Desktop 1.0 has no separate profile or data
+  directory, and its agent list needs the native app, so this needs **another macOS user account, or
+  another machine. That's the owner's decision.** It is never run in the owner's own account, because
+  that is the owner's real Buzz 1.0 data.
 
-- **In:** the owner link recorded. That brings the turn metrics stored, the owner's observer, owner
-  revocation reaching the crew, and siblings.
-- **Out:**
-  - Desktop-managed crew agents;
-  - Desktop running any crew process;
-  - owner-signed `kind:30177` managed records (block/buzz#7839);
-  - any change to where keys live (each role's own home on the Spark).
-- **Unchanged:**
-  - the crew's systemd supervision, accounts and broker;
-  - the provider-side caps and `budget-watch`;
-  - the cost of record, which G7 says is the provider's;
-  - D-N18's scope.
+**Configurations.** Each is a fresh restore.
 
-**How it would be reached:** plan B, in the evidence record. That's a rehearsal of the two routes:
-- the crew admitted through their tags;
-- the link written directly.
-
-Then a live canary, Brett, then the other five, each separately approved. The rehearsal's main
-question is the one the legacy app answered badly: **does the crew stay `@`-mentionable and
-reachable once the relay calls them agents?**
-
-## 6. How it bears on Nostromo 1.0 (no new requirements)
-
-| Plan item | Bearing |
+| | Configuration |
 |---|---|
-| **B0** (§2.2), conditions 3–5 | **A** is the prerequisite. With every target's warnings logged, the signal can treat a refused metric as expected and still flag a refused reply. B removes the refusal. |
-| **G5** communication | Unchanged in kind. B must show the crew still reachable (rehearsal step 3). |
-| **G7 / §2.10** economics | The metrics would be a **cross-check**, and the only per-turn source for the local roles. Using them in the N2 ledger would amend D-N16, which reads session logs. That's an owner decision at N2, not here. |
-| **§2.6 / GOVERNANCE** controls | Owner revocation reaching the crew would be a **new emergency stop**, documented, then verified by a rehearsed revocation. It's a candidate for GOVERNANCE §3's table, not a graduation row. |
-| **G11** open items | The 403 isn't a Nostromo issue today. If B is adopted, it's tracked by the plan's own record. |
+| C1 | Today's baseline: direct members, untagged profiles, no link |
+| C2 | Owner-tag admission: membership removed, `ViaOwner` at reconnect, link recorded |
+| C3 | C2, plus profiles signed with the tag |
+| C4 | C3, plus an owner-signed `30177` per agent, with a non-installable `runtime` |
+| C5 | C4, then direct membership restored: the state a "rollback" actually leaves |
 
-## 7. Risks and unknowns
+**Measurements.** Each one is run in every configuration.
 
-1. **Client classification.** Desktop 1.0 may treat linked agents differently in mentions or member
-   lists. That is unread, and is the rehearsal's first question.
-2. **The link is permanent.** It's first-write-wins, with no admin command to clear it, so route 1 has
-   no clean undo. Route 2 can be undone with a hand write and a restart.
-3. **Admission comes to depend on the owner** (route 1). If the owner's membership lapses, or the
-   owner is revoked, the whole crew drops. That is the kill switch working as designed, and also a new
-   single point of failure.
-4. **Unconditional tags.** The crew's tags never expire. Under route 1 they become the crew's
-   admission credential. Whether to re-mint them with conditions, such as an expiry, is a separate
-   question.
-5. **Upstream drift.** The cause is a relay behaviour: tags aren't read for direct members on a closed
-   relay. Upstream might change it, for better or worse. Option C, raising it with block/buzz, is the
-   owner's call, because it's posting to an outside project.
-6. **New identities.** Lambert at activation, and any key rotation, need the same step. Route 1
-   handles it by never adding the identity as a member.
+| Measure | Pass criterion | Evidence |
+|---|---|---|
+| Mentionability | The agent appears in Desktop's picker for the channel, and a mention reaches it | A Desktop screenshot; the harness journal's `admitted event` |
+| Channel delivery | A message, a thread reply and a reaction are delivered both ways | Relay reads; the stub's log |
+| DMs | Owner-to-agent and agent-to-agent DMs are delivered and answered (sibling DMs are expected only from C3) | The stub's log; the harness's sibling decision in the journal |
+| Sibling recognition | `is_owner_or_sibling` is true between the two agents | The journal at debug |
+| Usage accounting | `44200` is accepted, readable by the owner only (a non-owner query returns none), and appears in the Desktop archive | The relay access log; owner and non-owner reads; Desktop |
+| Observation | With the flag set (C2–C5 only), `24200` reaches the owner's live observer | The relay access log; Desktop |
+| Inventory | C4–C5: the agent is listed as `elsewhere`; no setup, import or credential prompt appears | Desktop UI; Desktop's identity store |
+| No duplicate execution | Exactly one process holds the agent key, the one on the "Spark" side; none on the Desktop host | Process lists on both hosts |
+| No local credentials | No identity in Desktop's store, no Keychain item for the agent, no key file | Desktop's `identities.json`; `security find-generic-password`; a file search |
+| No key migration | The agent's private key exists only in its own environment | A file and Keychain search on the Desktop host |
+| Delete/Remove | What Desktop's Delete does to an `elsewhere` agent: the record only, or a NIP-IA archive of the identity | Relay archive state; the agent's admission after |
+| Revocation | Owner roster removal, and an owner ban: are sockets closed, is reconnection refused, does the process keep running, does an in-flight turn finish its non-relay tool calls | The relay log; the harness journal; process state; the stub's tool log |
+| Reconnection and restart | A relay restart and a harness restart each recover, with B0's conditions 1–2 passing (`rehearse-b0.sh`) | The B0 verdict |
+| Rollback | C5 compared with C1: what persists | The full measure set, diffed against C1 |
 
-## 8. Questions for the reviewer
+## 5. The undo, stated plainly
 
-1. **A:** is keeping every target's warnings (`warn,buzz_acp=<level>`) right, or is it too broad?
-   Should it name `pool::metrics` and the other custom targets instead?
-2. **B:**
-   - Is recording the owner link worth doing for the metrics alone?
-   - With the owner revocation and the observer, is it worth more?
-   - Which route: admission through the tags (supported, but permanent) or the direct write
-     (undoable, but a hand write)?
-3. **Strategy:** is "owner-linked, Spark-executed" the right place for the crew in the Buzz 1.0 world?
-   Or should the crew stay deliberately outside the owner–agent model, as independent members, and
-   accept the losses in §4?
-4. **Economics:** should NIP-AM records become an input to the N2 ledger, which amends D-N16, or stay
-   a cross-check only?
-5. **Upstream:** is the closed-relay behaviour a defect worth reporting to block/buzz?
+The link is first-write-wins, and nothing in relay 0.3.0 clears it (READ: no `SET … NULL` exists in
+`buzz-db/src` or the migrations). Once a crew identity is linked, **its original state cannot be
+restored.** Re-adding membership returns admission to `Member` (C5), but every reader of the link
+stays in force:
+- the `44200` and `24200` gates;
+- the owner recorded on each socket;
+- revocation's agent sweep;
+- invite and git ownership.
+
+**The only full undo is a new identity**: a key rotation, with its own costs. So the decision to
+link each crew identity is **one-way**. C5 measures the state that "rollback" actually leaves, so
+that the decision is made knowing it. Revision 1 is corrected: re-adding membership is not a
+complete undo.
+
+## 6. The live sequence, if the rehearsal passes
+
+Each step is separately approved, and none is authorized by the review:
+1. **A disposable synthetic identity, on the live relay.** It's made a member, linked through
+   `ViaOwner`, given a tagged profile and a `30177`, and measured with the same set in the owner's
+   real Desktop. It runs only a stub, never a model. It is then archived. That tests the real relay
+   and the real Desktop without touching a crew identity.
+2. **Then Brett,** local and cheap, as the first crew identity. It's one-way, per §5.
+3. **Then the other five,** one at a time.
+
+**The route** is supported admission (`remove-member`, then `ViaOwner`). A direct production
+database write is not the normal solution, and isn't proposed.
+
+## 7. Economics
+
+- **NIP-AM stays an independent cross-check.** D-N16 is unchanged. The ledger reads session logs.
+- **`token-report.sh`** is repaired separately, in PR #76.
+- **The price table** is stale and needs a separate refresh.
+
+## 8. Upstream
+
+A proposed compatibility question to block/buzz and block/buzz-app is drafted in
+[buzz-upstream-question-draft.md](buzz-upstream-question-draft.md). **It is not posted;** posting
+needs the owner's approval.
+
+## 9. Recommendation
+
+1. **Merge A now,** as approved.
+2. **Approve the isolated rehearsal, C1–C5.** First decide its Desktop host: another macOS user
+   account, or another machine. The relay-side measurements can run without Desktop, and could go
+   first.
+3. **Expect the likely end state to be C4,** without observation: owner-linked through supported
+   admission, tagged profiles, and represented as `elsewhere`. **But the decision to link is
+   one-way**, so it waits for C5's measurements and for two answers in particular:
+   - whether Desktop's Delete on an `elsewhere` agent archives the live identity;
+   - whether owner revocation is acceptable as a whole-crew switch, given that it also depends on the
+     owner's own membership.
+4. **Treat live observation (C2–C5 with the flag) as a separate decision.** The flag is a launcher
+   change, which is a guardrail.
+5. **Keep B0 going independently.** A is its prerequisite, and nothing here gates it.
