@@ -53,3 +53,11 @@ def test_another_user_on_the_spark_is_refused(tmp_path):
     assert r.returncode == 2
     assert "run this as ripley itself" in r.stderr
     assert calls == []
+
+
+def test_an_off_spark_account_named_like_the_role_still_uses_ssh(tmp_path):
+    # Review of #76: matching the username alone would read locally on any machine.
+    r, calls = run(tmp_path, "ripley", on_spark=False)
+    assert r.returncode == 0, r.stderr
+    assert "SSH ripley@spark" in calls
+    assert not any(c.startswith("LOCAL") for c in calls)

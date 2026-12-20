@@ -41,10 +41,13 @@ done
 [[ -z "$USD" || "$USD" =~ ^[0-9.]+,[0-9.]+,[0-9.]+(,[0-9.]+)?$ ]] \
   || { echo "--usd wants IN,CACHED,OUT or IN,CACHED,OUT,CACHE_WRITE" >&2; exit 2; }
 
+SPARK_REPO="${NOSTROMO_SPARK_REPO:-/opt/nostromo/nostromo-src}"
 reader() {  # the Python below, as the role
-  if [[ "$(id -un)" == "$ROLE" ]]; then
+  # Local only when both hold: this is the role, and this is the Spark. An account elsewhere that
+  # happens to share the role's name goes over ssh like any other.
+  if [[ "$(id -un)" == "$ROLE" && -d "$SPARK_REPO" ]]; then
     python3 - "$ROLE" "$SINCE" "$TURNS" "$USD"
-  elif [[ -d "${NOSTROMO_SPARK_REPO:-/opt/nostromo/nostromo-src}" ]]; then   # on the Spark, as someone else
+  elif [[ -d "$SPARK_REPO" ]]; then   # on the Spark, as someone else
     echo "token-report: on the Spark, run this as $ROLE itself (or from the Mac); $(id -un) cannot read $ROLE's home" >&2
     return 2
   else
