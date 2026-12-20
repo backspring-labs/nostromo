@@ -212,7 +212,7 @@ configuration, as a throwaway Compose project on an internal network:
 
 - **`install.sh` proves the host's state before guarding.** Its probe answers `fresh`,
   `deployed <commit>`, or a named fault: `no-ssd`, `unreadable`. An ssh failure, or any other answer,
-  refuses. Read against the Jetson at 11:58 ET, it answered `deployed fccc07ebe34361cdd4d8939c71340ab347902b04`.
+  refuses. Read against the Jetson shortly before the re-run below, it answered `deployed fccc07ebe34361cdd4d8939c71340ab347902b04`.
   A named rollback set is now validated whether or not the revision changes.
 - **The media list comes from `media-partition.sh`.** For it, `grep`'s no-match is an empty result,
   not a failure, so a set with no orphans completes. The old inline code exited 1 on such a set.
