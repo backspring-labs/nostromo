@@ -641,9 +641,15 @@ PERM="$(yaml_agent permission_mode)"
 # between a relay problem, an allowlist problem and a harness problem. Raise it to see the
 # dispatch path. Off by default; debug is noisy and most of it is only interesting when something
 # is wrong.
-export RUST_LOG="${NOSTROMO_LOG_LEVEL:+buzz_acp=$NOSTROMO_LOG_LEVEL}"
-[[ -z "$RUST_LOG" ]] && unset RUST_LOG \
-  || echo "launch-$ROLE: log level $RUST_LOG" >&2
+#
+# `warn` first, for every other target. buzz-acp's default filter is `buzz_acp=info`, and its
+# warnings under its own custom targets (pool::prompt, pool::session, pool::model, pool::metrics,
+# canvas::fetch and others: 45 warn/error sites at cc28660) matched no directive and were dropped.
+# The per-turn 403 was one of them: the relay refusing the NIP-AM turn metric (kind:44200), whose own
+# warning, "NIP-AM: publish failed", never reached the journal. B0's health signal has to tell a
+# refused metric from a refused reply, and it can only do that if the warning is logged.
+export RUST_LOG="warn,buzz_acp=${NOSTROMO_LOG_LEVEL:-info}"
+echo "launch-$ROLE: log level $RUST_LOG" >&2
 
 AGENT_CMD="$HARNESS"
 AGENT_ARGS=()
