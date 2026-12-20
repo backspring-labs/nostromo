@@ -1,8 +1,8 @@
 # Upstream block/buzz assets this deployment is pinned to. install.sh fetches deploy/compose/compose.yml at
 # BUZZ_COMMIT and refuses to install if its sha256 differs from the value here. Update every line together,
 # and mirror the change in buzz.env (BUZZ_IMAGE) and docs/source-baseline.md. bin/resolve-pin.sh writes it.
-BUZZ_COMMIT=fccc07ebe34361cdd4d8939c71340ab347902b04
-BUZZ_COMMIT_DATE=2026-09-29
-BUZZ_IMAGE_INDEX_DIGEST=sha256:0e44ea5488b9e286ff76f0b202d81ef9f16230cc78e3acaa52b0147fd7bcd3b7
-BUZZ_IMAGE_ARM64_DIGEST=sha256:3942a3005e1de2f31d0f54b5ca30d36fac3c24580c4a7e0a2435aa12ae46adb0
-SHA256_COMPOSE_YML=c654d9d3f753e0f62bbd24708bc6b90a182a57bd5eb03473412250fff5fa1651
+BUZZ_COMMIT=75d38b6c2d5f357348288ded8c15aba15f765ea5
+BUZZ_COMMIT_DATE=2026-11-11
+BUZZ_IMAGE_INDEX_DIGEST=sha256:84f34c5b801192665b1a05939518d746f25184babf4d6e927d0de7e12e9c5674
+BUZZ_IMAGE_ARM64_DIGEST=sha256:1d2ecf5ffeec4f82b5e494a405b768d36c102917fd8e3d6218e611c7e08a6c07
+SHA256_COMPOSE_YML=6583285471eabd23a4667cdee4d916c8aaf64ee7880d75045730abf06d04b142
