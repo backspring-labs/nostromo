@@ -11,7 +11,8 @@
 # Pin first:  bin/resolve-pin.sh main --write, update docs/source-baseline.md, commit.
 # Usage:      bin/upgrade.sh [ssh-host]     default: nano
 #
-# Rollback is deliberately not a script — see "Upgrade and rollback" in ../README.md. It is rare, it
+# Rollback is deliberately not a script: it is the ordered sequence in ../README.md ("Rollback"), proven on
+# each upgrade's own set by rehearse-rollback.sh, and installed with NOSTROMO_RELAY_ROLLBACK_SET. It is rare, it
 # loses whatever was written after the upgrade, and a person should decide that.
 set -euo pipefail
 HOST="${1:-nano}"
@@ -65,6 +66,9 @@ say "rehearsing on the copy"
 if [[ "$OLD_STORE" != "$NEW_STORE" ]]; then
   "$HERE/bin/rehearse-object-store.sh" "$OFFHOST/$STAMP"
 fi
+# The way back, proven on the same copy before the way forward: the set's own relay on the object
+# storage the repo pins, serving the set's objects through its own media route.
+"$HERE/bin/rehearse-rollback.sh" "$OFFHOST/$STAMP"
 
 say "installing on $HOST — relay and pairing restart; the crew reconnects"
 NOSTROMO_RELAY_UPGRADE=1 "$HERE/bin/install.sh" "$HOST"

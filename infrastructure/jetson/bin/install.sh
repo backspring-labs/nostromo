@@ -11,14 +11,34 @@ REMOTE_ROOT=/mnt/ssd/buzz
 # shellcheck disable=SC1090
 source "$LOCK"
 
-# install.sh re-syncs config, and a config re-sync must not be an upgrade by accident. With a new pin
-# committed, running this for an unrelated buzz.env change would move the relay across one-way
-# migrations with no backup and no rehearsal. Changing the deployed commit goes through upgrade.sh,
-# which sets NOSTROMO_RELAY_UPGRADE after it has done both. A fresh host has nothing deployed.
+# install.sh re-syncs config, and a config re-sync must not change the relay's revision by accident.
+# With a new pin committed, running this for an unrelated buzz.env change would move the relay across
+# one-way migrations with no backup and no rehearsal. So the deployed commit changes only two ways:
+#   - an upgrade, through upgrade.sh, which sets NOSTROMO_RELAY_UPGRADE after its backup and rehearsal;
+#   - a rollback (README, "Rollback"), with NOSTROMO_RELAY_ROLLBACK_SET naming the off-host copy of the
+#     backup set being restored. The set must pass its own checksums and must have been taken FROM the
+#     pinned commit, so the target is a revision this host really ran, with its data in hand. And the
+#     overlay must keep the object storage the repo pins: Quay's MinIO no longer pulls, so a rollback
+#     that reverted the storage images too could not start (rehearse-rollback.sh runs this configuration).
+# A fresh host has nothing deployed.
+refuse() { echo "install.sh: $*" >&2; exit 1; }
 DEPLOYED="$(ssh "$HOST" 'sed -n "s/^BUZZ_COMMIT=//p" /mnt/ssd/buzz/deploy/upstream.lock 2>/dev/null' || true)"
-if [[ -n "$DEPLOYED" && "$DEPLOYED" != "$BUZZ_COMMIT" && "${NOSTROMO_RELAY_UPGRADE:-}" != 1 ]]; then
-  echo "${HOST} runs ${DEPLOYED:0:10} but upstream.lock pins ${BUZZ_COMMIT:0:10}: that is an upgrade. Use bin/upgrade.sh." >&2
-  exit 1
+if [[ -n "$DEPLOYED" && "$DEPLOYED" != "$BUZZ_COMMIT" ]]; then
+  if [[ "${NOSTROMO_RELAY_UPGRADE:-}" == 1 ]]; then
+    :
+  elif [[ -n "${NOSTROMO_RELAY_ROLLBACK_SET:-}" ]]; then
+    SET="${NOSTROMO_RELAY_ROLLBACK_SET%/}"
+    [[ -f "$SET/upstream.lock" && -f "$SET/SHA256SUMS" ]] || refuse "rollback set $SET is not a backup set"
+    (cd "$SET" && shasum -a 256 -c --quiet SHA256SUMS >/dev/null 2>&1) || refuse "rollback set $SET fails its own checksums"
+    SET_COMMIT="$(sed -n 's/^BUZZ_COMMIT=//p' "$SET/upstream.lock")"
+    [[ "$SET_COMMIT" == "$BUZZ_COMMIT" ]] \
+      || refuse "rollback set was taken from ${SET_COMMIT:0:10}, but upstream.lock pins ${BUZZ_COMMIT:0:10}: pin the set's own revision"
+    ! grep -qE 'image: *quay\.io/minio/' "$HERE/buzz/compose.nostromo.yml" \
+      || refuse "a rollback keeps the pinned object storage; compose.nostromo.yml names Quay's MinIO, which no longer pulls"
+    echo "rollback: ${DEPLOYED:0:10} -> ${BUZZ_COMMIT:0:10}, restoring set $(basename "$SET")"
+  else
+    refuse "${HOST} runs ${DEPLOYED:0:10} but upstream.lock pins ${BUZZ_COMMIT:0:10}: that is an upgrade. Use bin/upgrade.sh (or, to roll back, the README's Rollback)."
+  fi
 fi
 [[ "${2:-}" == "--check" ]] && { echo "install.sh would proceed: ${DEPLOYED:0:10} -> ${BUZZ_COMMIT:0:10}"; exit 0; }
 

@@ -78,8 +78,8 @@ port and paths. The new script measured that on our own data:
 - **The inventory is independent of Silo.** It comes from the archive itself: every `xl.meta`
   outside `.minio.sys`.
 - **What it doesn't show:** that the old MinIO image could start again on a volume Silo has run on.
-  Silo's guide warns that it can update `.minio.sys`. So after the switch, rollback restores the
-  object volume from the set, as well as the database. The README now says so.
+  Silo's guide warns that it can update `.minio.sys`. The rollback doesn't need it, because it keeps
+  Silo (§6).
 
 ## 4. B0 against 0.3.0 (PR #68's `rehearse-b0.sh`, unmodified)
 
@@ -119,7 +119,71 @@ it in the journals.
 - **The object-storage rehearsal.** It runs `rehearse-object-store.sh` on the off-host copy, after
   `rehearse-upgrade.sh`, before `install.sh`.
 
-## 6. NIP-11 and Buzz Desktop 1.0
+## 6. The rollback, after review (`rehearse-rollback.sh`, 11:45 and 11:48 ET)
+
+An independent review of PR #72 at `e60ee34` found two P1 recovery faults:
+- **P1a:** the README's rollback ended in `install.sh`, which refuses any change of deployed
+  revision that doesn't come through `upgrade.sh`.
+- **P1b:** restoring the relay pin left object storage on Silo, while the old configuration's MinIO
+  images can't be pulled.
+
+**What changed.**
+- **The rollback configuration is defined:** the set's own relay, object storage (server and client)
+  as the repo pins it now (Silo, never reverted), and the set's database plus its object, git and
+  redis volumes.
+- **`install.sh` has a guarded rollback path.** `NOSTROMO_RELAY_ROLLBACK_SET` must name a set that
+  passes its checksums, was taken from the pinned commit, and comes with an overlay that doesn't name
+  Quay's MinIO. An ordinary install still refuses a revision change.
+- **`tests/test_jetson_infra.py`** runs the real script with a fake ssh. It shows:
+  - the rollback allowed;
+  - an ordinary change refused;
+  - a set from another revision refused;
+  - a tampered set refused;
+  - a non-set refused;
+  - a Quay overlay refused;
+  - the upgrade flag still honoured.
+
+  main's `install.sh` fails the rollback case ("that is an upgrade").
+- **`upgrade.sh` proves the way back before the way forward.** It runs `rehearse-rollback.sh` on
+  every upgrade's own set, before `install.sh`.
+
+**What was rehearsed.** The old relay (`fccc07eb`, `sha256:0e44ea5488b9…`) ran in the exact rollback
+configuration, as a throwaway Compose project on an internal network:
+- upstream's compose file at `fccc07eb`, its sha256 checked against the set's lock;
+- this repo's overlay, with Silo;
+- the set's env, secrets and data.
+
+```
+   image: ghcr.io/block/buzz@sha256:0e44ea5488b9e286ff76f0b202d81ef9f16230cc78e3acaa52b0147fd7bcd3b7
+   image: pgsty/mc:RELEASE.2026-09-16T00-00-00Z@sha256:cfc83108…
+   image: pgsty/silo:RELEASE.2026-09-16T00-00-00Z@sha256:635197cb…
+   image: postgres:17-alpine@sha256:18cfe3ef…   image: redis:7-alpine@sha256:ff02b58f…
+   ok: every image is present or pullable; none of them is Quay's MinIO
+== 11:48:45 restore the set: database, and the object, git and redis volumes
+   database: schema 53, events 3137
+   relay healthy after 17.0s, running sha256:0e44ea5488b9
+   relay: "git object-store backend admitted: A3 conformance probe passed"
+   synthetic member 7a6d2fd98a18… added to the throwaway database only
+   24 objects with a sidecar (12 sidecars); orphans without one: 0c3a0e1d….png 0c3a0e1d….thumb.jpg
+   read 24 of 24 through the relay (blobs hash to their names; thumbnails non-empty)
+== 11:49:18 rollback rehearsal passed
+```
+
+- **Two kinds of evidence.** The relay read the objects through its own route, `GET /media` with
+  Blossom auth, as a synthetic relay member: 12 blobs, each hashing to its name, and 12 thumbnails.
+  Separately, its own git object-store conformance probe, which writes and reads, passed on Silo.
+- **The orphan is refused by design.** `0c3a0e1d…` has no sidecar in any community, so the relay
+  refuses it whatever its version or storage. The sidecar is authoritative. A first run that listed
+  it read 24 of 26, with 404s for exactly that blob and its thumbnail.
+- **An earlier run (11:45) passed the same way,** with a fresh Redis.
+
+**Not done:**
+- Route (i), exporting the Jetson's cached MinIO images into the backup, wasn't needed. No rollback
+  uses MinIO now. A full revert to MinIO would still depend on those cached images, which nothing
+  has verified.
+- The volume restores and the database drop-and-recreate haven't been run on the Jetson itself.
+
+## 7. NIP-11 and Buzz Desktop 1.0
 
 - **Our relay already advertises a community id today.** It's in `read_state_snapshot.community_id`:
   `856f479e-1f59-4720-8768-1d44f7085f53`. An earlier reading in the owner's session checked only
@@ -139,7 +203,7 @@ it in the journals.
 
 - No live upgrade, no install, and no Jetson container stopped or restarted.
 - The production 403 is unexplained (§4).
-- The old MinIO image starting on a volume after Silo has run on it: not tested, because the old
+- The old MinIO image starting on a volume after Silo has run on it: not tested (the rollback keeps Silo, §6), because the old
   image can't be pulled.
 - A 0.3.0 relay *server* started on the migrated production database, and its NIP-11 read with the
   production host: not run. Only the migration was rehearsed.

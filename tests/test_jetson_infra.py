@@ -5,7 +5,10 @@ tailnet, configured from a repo-managed file that can never carry a secret, and 
 crew manifest and the source baseline.
 """
 
+import hashlib
+import os
 import re
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -152,6 +155,126 @@ def test_source_baseline_records_the_pin(lock):
 
 def test_jetson_scripts_are_executable():
     for name in ("install.sh", "bootstrap-remote.sh", "buzzctl", "backup.sh", "probe.sh"):
+        path = JETSON / "bin" / name
+        assert path.exists(), name
+        assert path.stat().st_mode & 0o111, f"{name} is not executable"
+
+
+# --- install.sh's revision guard -------------------------------------------------------------
+# An ordinary install refuses a revision change; an upgrade, and a rollback with a verified set
+# taken from the pinned revision, are the only ways through. These run the real script with a fake
+# ssh reporting a deployed commit, and with `--check`, which stops before anything is fetched.
+
+PINNED = "a" * 40
+OTHER = "b" * 40
+
+
+def _install_tree(tmp_path: Path, storage_image: str | None = None) -> Path:
+    tree = tmp_path / "jetson"
+    (tree / "bin").mkdir(parents=True)
+    (tree / "buzz").mkdir()
+    script = tree / "bin" / "install.sh"
+    script.write_text((JETSON / "bin" / "install.sh").read_text())
+    script.chmod(0o755)
+    (tree / "buzz" / "upstream.lock").write_text(
+        f"BUZZ_COMMIT={PINNED}\nBUZZ_IMAGE_INDEX_DIGEST=sha256:{'c' * 64}\nSHA256_COMPOSE_YML={'d' * 64}\n"
+    )
+    overlay = (BUZZ / "compose.nostromo.yml").read_text()
+    if storage_image:
+        overlay = re.sub(r"(  minio:\n(?:    #.*\n)*    image: ).*", lambda m: m.group(1) + storage_image, overlay)
+        assert storage_image in overlay
+    (tree / "buzz" / "compose.nostromo.yml").write_text(overlay)
+    fakebin = tmp_path / "fakebin"
+    fakebin.mkdir()
+    ssh = fakebin / "ssh"
+    ssh.write_text('#!/bin/sh\nprintf "%s\\n" "$FAKE_DEPLOYED"\n')
+    ssh.chmod(0o755)
+    return tree
+
+
+def _backup_set(tmp_path: Path, commit: str) -> Path:
+    s = tmp_path / "sets" / "20261220T161309Z"
+    s.mkdir(parents=True)
+    (s / "upstream.lock").write_text(f"BUZZ_COMMIT={commit}\n")
+    (s / "postgres.dump").write_bytes(b"dump")
+    (s / "SHA256SUMS").write_text(
+        "".join(f"{hashlib.sha256((s / f).read_bytes()).hexdigest()}  ./{f}\n" for f in ("postgres.dump", "upstream.lock"))
+    )
+    return s
+
+
+def _run_install(tmp_path: Path, tree: Path, deployed: str, **env) -> subprocess.CompletedProcess:
+    full = {**os.environ, "PATH": f"{tmp_path / 'fakebin'}:{os.environ['PATH']}", "FAKE_DEPLOYED": deployed}
+    full.pop("NOSTROMO_RELAY_UPGRADE", None)
+    full.pop("NOSTROMO_RELAY_ROLLBACK_SET", None)
+    full.update(env)
+    return subprocess.run(
+        [str(tree / "bin" / "install.sh"), "fakehost", "--check"], env=full, capture_output=True, text=True
+    )
+
+
+def test_install_proceeds_when_the_deployed_commit_is_the_pin(tmp_path):
+    r = _run_install(tmp_path, _install_tree(tmp_path), PINNED)
+    assert r.returncode == 0, r.stderr
+    assert "would proceed" in r.stdout
+
+
+def test_ordinary_install_refuses_an_unintended_revision_change(tmp_path):
+    r = _run_install(tmp_path, _install_tree(tmp_path), OTHER)
+    assert r.returncode == 1
+    assert "that is an upgrade" in r.stderr
+
+
+def test_upgrade_flag_still_permits_the_change(tmp_path):
+    r = _run_install(tmp_path, _install_tree(tmp_path), OTHER, NOSTROMO_RELAY_UPGRADE="1")
+    assert r.returncode == 0, r.stderr
+
+
+def test_rollback_with_a_verified_set_from_the_pinned_revision_is_allowed(tmp_path):
+    tree = _install_tree(tmp_path)
+    r = _run_install(tmp_path, tree, OTHER, NOSTROMO_RELAY_ROLLBACK_SET=str(_backup_set(tmp_path, PINNED)))
+    assert r.returncode == 0, r.stderr
+    assert "rollback:" in r.stdout and "would proceed" in r.stdout
+
+
+def test_rollback_refuses_a_set_taken_from_another_revision(tmp_path):
+    tree = _install_tree(tmp_path)
+    r = _run_install(tmp_path, tree, OTHER, NOSTROMO_RELAY_ROLLBACK_SET=str(_backup_set(tmp_path, OTHER)))
+    assert r.returncode == 1
+    assert "was taken from" in r.stderr
+
+
+def test_rollback_refuses_a_set_that_fails_its_checksums(tmp_path):
+    tree = _install_tree(tmp_path)
+    s = _backup_set(tmp_path, PINNED)
+    (s / "postgres.dump").write_bytes(b"tampered")
+    r = _run_install(tmp_path, tree, OTHER, NOSTROMO_RELAY_ROLLBACK_SET=str(s))
+    assert r.returncode == 1
+    assert "fails its own checksums" in r.stderr
+
+
+def test_rollback_refuses_a_path_that_is_not_a_backup_set(tmp_path):
+    r = _run_install(tmp_path, _install_tree(tmp_path), OTHER, NOSTROMO_RELAY_ROLLBACK_SET=str(tmp_path))
+    assert r.returncode == 1
+    assert "is not a backup set" in r.stderr
+
+
+def test_rollback_refuses_to_revert_object_storage_to_quay_minio(tmp_path):
+    quay = "quay.io/minio/minio:RELEASE.2025-09-07T16-13-09Z@sha256:" + "e" * 64
+    tree = _install_tree(tmp_path, storage_image=quay)
+    r = _run_install(tmp_path, tree, OTHER, NOSTROMO_RELAY_ROLLBACK_SET=str(_backup_set(tmp_path, PINNED)))
+    assert r.returncode == 1
+    assert "Quay's MinIO" in r.stderr
+
+
+def test_object_storage_is_not_quay_minio(overlay):
+    # Quay stopped serving MinIO anonymously: a pin there can be neither installed nor rolled back to.
+    for svc in ("minio", "minio-init"):
+        assert not overlay["services"][svc]["image"].startswith("quay.io/minio/"), svc
+
+
+def test_upgrade_and_rehearsal_scripts_are_executable():
+    for name in ("upgrade.sh", "rehearse-upgrade.sh", "rehearse-object-store.sh", "rehearse-rollback.sh"):
         path = JETSON / "bin" / name
         assert path.exists(), name
         assert path.stat().st_mode & 0o111, f"{name} is not executable"
