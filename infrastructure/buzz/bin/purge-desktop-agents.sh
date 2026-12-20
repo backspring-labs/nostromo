@@ -72,7 +72,12 @@ fi
 
 echo
 echo "== verify"
-pgrep -fl buzz-acp 2>/dev/null && echo "   WARNING: buzz-acp still running" || echo "   no buzz-acp processes"
+rc=0; proc_list buzz-acp >/dev/null || rc=$?
+case $rc in
+  0) echo "   WARNING: buzz-acp still running" ;;
+  1) echo "   no buzz-acp processes" ;;
+  *) echo "   WARNING: cannot inspect processes; check for buzz-acp by hand"; exit 1 ;;
+esac
 python3 - "$AGENTS" <<'PY'
 import json, sys
 left = [a for a in json.load(open(sys.argv[1])) if a.get("pubkey")]
