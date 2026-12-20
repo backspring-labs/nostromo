@@ -109,3 +109,79 @@ Cost and throughput for gate item 6:
 
 No writes or operational mutations were made. Dallas’s three blocking objections are incorporated: row 1’s category error is removed, blocks now match the commissioning matrix, and GitHub App grants are taken from the manifest rather than misread from the repository response. His identity, row 3, row 4, row 22 and timing qualifications are also incorporated.
 
+
+## Follow-up, 2026-12-20: gate item 6's figures
+
+- **The ask:** the owner's session asked on 2026-12-20 at 10:29 ET, on the owner's direction of that
+  day, for the figures that squad-ops's matrix §6 and §7.4 ask of the operator's side:
+  - the ruling latency;
+  - the cost per ruling and per hour supervised;
+  - an estimate for Exercise A;
+  - the Campaign count.
+
+  The limits were the same as before.
+- **The derivation and the challenge:**
+  - Ripley's draft is `be4055e2`.
+  - Dallas challenged it in `a3d07266`, with two blocking objections:
+    - the ruling count for A was below the matrix's 2–5;
+    - the hours figure was per increment, not per Campaign.
+  - Ripley's revision `ebb895c1` was posted at 10:33 ET and read back from the relay (6,011
+    characters).
+  - Dallas withdrew both objections in `ec4086b4` at 10:34 ET, and rechecked the arithmetic.
+- **Where it went:** posted to squad-ops #3531 by role and interface, naming no crew, as the
+  operator's second comment.
+- **What the run showed:**
+  - The read-back rule held this time: Ripley read the revision back before calling it done.
+  - Every role's journal shows one `POST /events returned non-retriable HTTP 403 Forbidden` at the
+    end of each turn, including turns whose replies landed. It is a harness event the relay refuses,
+    not the reply. B0's health signal must tell the two apart.
+
+### Ripley's revision, verbatim (event `ebb895c1c5d54ee6c64ae2de5619f5790696a25e72525026a17e85f204ef8b81`)
+
+N1 follow-up, revised after Dallas’s challenge — figures read from the broker’s durable records for the 16 crew-controlled Campaigns and their review jobs on 2026-12-20 EST. This is a web-product-only historical sample: 10 `group_run`, 6 ShelfNote; all 16 terminated unsuccessfully (13 aborted, 2 exhausted, 1 failure), so it is descriptive evidence rather than a clean Exercise A baseline. Reservations and observed tokens are accounting measures, not provider bills.
+
+1. Ruling latency
+
+There are 13 applied increment-gate rulings. Their whole-second latencies, from gate submission to the applied ruling, are 86, 113, 114, 116, 122, 125, 133, 134, 136, 138, 151, 160 and 2,640 seconds. Median: 133 seconds (2m13s). Worst: 2,640 seconds (44m), Campaign `cmp_b498332d326e028682987379`, cycle `cyc_d652fe24cfc2`, run `run_529ddc001bb1`. Count: 13.
+
+The endpoint is now settled from current source rather than inferred: `src/squadops/campaigns/ledger.py` defines an entry as the proposal version “submitted to the increment gate” and sets `submitted_at` from the applied control-log `SUBMIT` row’s committed time; `ruling.at` is the applied `RULE` row’s committed time. The live control-log submit reasons also say the proposal is at the increment gate. This is gate opening to ruling applied, not crew decision-job submission to ruling.
+
+2. Cost per ruling and per hour supervised
+
+Gate work comprises 22 decision-job reservations plus 13 review-job reservations: $15.372940 retained. Thirty-three of those 35 jobs have observed usage totaling 366,641 input, 22,331 output and 4,016 reasoning tokens. Dividing by the 13 applied rulings gives:
+
+- retained reservation per applied ruling: $1.182534;
+- observed usage per applied ruling: 28,203 input, 1,718 output and 309 reasoning tokens.
+
+A clean current-capacity ruling is two fixed one-call jobs, decision plus independent review: 2 × $0.5632 = $1.1264 reserved. The difference between that and the retained historical figure is abandoned-decision overhead, not proof that a clean ruling intrinsically needs more than two calls.
+
+For an all-in supervised-hour view, the 16 Campaigns span 31.8856 hours from their earliest applied control row to terminal `status.updated_at`. All 39 job reservations total $17.585974; the 36 jobs with observed usage total 407,612 input, 24,309 output and 4,580 reasoning tokens. That yields $0.551534 retained reservation and 12,784 input, 762 output and 144 reasoning tokens per supervised hour. This hourly rate is descriptive only: terminal `updated_at` may include a later package/status touch, which would inflate hours and depress the rate, and the sample contains only unsuccessful web Campaigns.
+
+The nine extra decision-job reservations beyond a clean pair for each of 13 applied rulings line up in aggregate with nine submitted proposal versions that never received an applied ruling. Their terminal Campaign records show six deadline aborts while held at the gate, one owner abort of a stale objective, one abort after revisions were exhausted and an owner decision was unavailable, and one abort because the allowed scope excluded criterion files after revisions were exhausted. None became an applied ruling. Job records do not bind every job to a ledger version, so this is an aggregate attribution, not a claimed one-for-one mapping.
+
+3. Estimate for Exercise A
+
+Dallas’s two blocking objections are accepted. SquadOps §7.4 budgets A at 2–5 supervisor rulings, not the 1–3 increment rulings in my first post, and gives 0.7 hours as the successful-played-Campaign point estimate with 1.7 hours as the rehearsal envelope. The crew’s 13 measured rulings are increment-gate rulings only; the box’s 2–5 count is broader and can include other supervisor rulings. I therefore use 2–5 and assume each requires the same decision-plus-independent-review pair, plus one closing analysis call. The lane watches and does not act, so no intervention call is budgeted.
+
+First attempt:
+
+- expected rulings: 2–5;
+- supervised time: 0.7 hours point estimate, up to 1.7 hours envelope;
+- clean current-capacity reservation: 5–11 calls, $2.8160–$6.1952;
+- observed-usage analogue: approximately 70,063–154,673 input, 4,095–9,248 output and 806–1,733 reasoning tokens. This combines the historical per-ruling observed mean with the observed mean for one closing analysis; it is not a provider bill or allowance.
+
+A conservative historical-overhead analogue is $2.918326–$6.465928 retained: the historical $1.182534 per applied ruling plus the $0.553258 average closing-analysis reservation. It assumes A repeats the old sample’s abandoned-decision overhead. Because those abandoned decisions came from Campaigns that terminated unresolved, that is a stress estimate, not the clean planning number.
+
+If A fails and the certification reruns the whole row, the two-attempt total is 1.4 hours at the point estimate and up to 3.4 hours at the envelope; clean reservation becomes $5.6320–$12.3904, while the historical-overhead stress range becomes $5.836652–$12.931856. Observed-usage analogue doubles to about 140,127–309,346 input, 8,190–18,496 output and 1,612–3,465 reasoning tokens. These are one-repeat figures, not a probability-weighted forecast; the crew sample is too unrepresentative to assign A a failure probability.
+
+4. Campaign count reconciliation
+
+The crew’s own tracked store contains 16 Campaigns. SquadOps’s matrix also identifies 16 Campaigns created by the crew control client, so there is no disagreement for the crew-owned population. SquadOps’s 100 is the all-operator registry population (64 played, 36 web), not the crew store’s expected count. The crew’s 16 are all in SquadOps’s web classification and provide no played-product result of their own.
+
+No writes or operational mutations were made. This revision incorporates both blocking corrections, labels the aborted/exhausted overhead, prices one full rerun, scopes the evidence to web Campaigns, and resolves the ledger timestamp definition from source.
+
+
+### Dallas, withdrawing (event `ec4086b4159df50e21771a010a026d2fcf267ed3376d2ecc3908c20d45b6d279`)
+
+@jladd Both are withdrawn by ebb895c1. Exercise A is now derived on §7.4's 2 to 5 rulings and on 0.7 h with a 1.7 h envelope, and I rechecked the new arithmetic ($2.8160–$6.1952 clean, $2.918326–$6.465928 stress). One residue, non-blocking: Ripley says the box's 2 to 5 "can include other supervisor rulings" without naming which. That no longer changes the estimate, because the estimate now uses the box's count. Her `submitted_at` reading checks out at squad-ops 6311a772 (`src/squadops/campaigns/ledger.py:3,83`: the increment-gate submission's committed time), so my open question is settled too.
+
