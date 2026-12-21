@@ -317,9 +317,9 @@ def full_text(subject: str, kind: str, state: str, evidence: str, since: float, 
         still = "still " if kind == "repeat" else ""
         if state == "not_saved":
             return (f"[comms-watch, automated] {WATCH} {still}can't save its state: {evidence}. Since {et(since)}. "
-                    "It is not blind: roles are still judged and notices still go out, from memory. If the "
-                    "service restarts before it can save, undelivered notices are lost and delivered ones "
-                    "may repeat.")
+                    "Monitoring continues from memory wherever evidence remains available. If the service "
+                    "restarts before persistence recovers, undelivered notices may be lost and delivered "
+                    "notices may repeat.")
         return (f"[comms-watch, automated] {WATCH} {still}can't use its saved state: {evidence}. Since {et(since)}. "
                 "The file is left as it is. No role is judged until it can be used again.")
     if subject == WATCH:

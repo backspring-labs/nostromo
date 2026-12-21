@@ -864,6 +864,41 @@ def test_a_file_that_goes_bad_while_the_state_is_in_memory_is_not_overwritten(ki
     assert told(sp.posted, "saved state has recovered") == 1 and cw.UNSAVED["state"] is None
 
 
+MONITORING_CONTINUES = ("Monitoring continues from memory wherever evidence remains available. If the service "
+                        "restarts before persistence recovers, undelivered notices may be lost and delivered "
+                        "notices may repeat.")
+
+
+@pytest.mark.parametrize("buzz_up", [True, False], ids=["buzz", "ntfy"])
+@pytest.mark.parametrize("hung", [{"ripley"}, {"ripley", "brett"}], ids=["one-journal", "every-journal"])
+def test_unreadable_journals_and_failed_writes_together_are_told_without_contradiction(
+        hung, buzz_up, tmp_path, monkeypatch):
+    sp = Outage(tmp_path, monkeypatch)
+    sp.relay = []
+    sp.ticks(1, 3)
+    sp.hung, sp.down = set(hung), {"disk"} | (set() if buzz_up else {"buzz"})
+    sp.ticks(4, 20)
+    roles = cw.UNSAVED["state"]["roles"]
+    assert {r: roles[r]["state"] for r in roles} == {
+        r: "degraded" if r in hung else "healthy" for r in ("ripley", "brett")}
+    sent = sp.posted if buzz_up else sp.pushed
+    assert len(sent) == 2  # both faults, once each
+    if buzz_up:
+        blind, unsaved = (next(t for t in sent if w in t) for w in ("comms-watch is blind", "can't save its state"))
+        assert all(f"{r}'s journal unreadable" in blind for r in hung)
+        # What it can't read is the blindness notice's to say: this one claims nothing about it.
+        assert MONITORING_CONTINUES in unsaved and "blind" not in unsaved and "still judged" not in unsaved
+    else:
+        assert told(sent, "comms-watch blind since") == told(sent, "saved state not_saved since") == 1
+    # Each recovers on its own, whichever is first.
+    sp.hung = set()
+    sp.ticks(21, 22)
+    assert told(sent, "comms-watch", "recovered") == 1 and told(sent, "saved state", "recovered") == 0
+    sp.down.discard("disk")
+    sp.ticks(23, 24)
+    assert told(sent, "saved state", "recovered") == 1 and len(sent) == 4
+
+
 def test_the_owner_is_told_blindness_and_the_two_saved_state_faults_apart(tmp_path, monkeypatch):
     def notices(name, begin):
         with monkeypatch.context() as m:
@@ -883,8 +918,8 @@ def test_the_owner_is_told_blindness_and_the_two_saved_state_faults_apart(tmp_pa
     unusable, unusable_push = notices("unusable", lambda sp: sp.path.write_text("{"))
     assert [len(x) for x in (blind, unsaved, unusable, unsaved_push, unusable_push)] == [1] * 5
     assert "comms-watch is blind: ripley's journal unreadable" in blind[0] and "sav" not in blind[0]
-    assert "comms-watch can't save its state: OSError" in unsaved[0] and "It is not blind" in unsaved[0]
-    assert "undelivered notices are lost" in unsaved[0] and "No role is judged" not in unsaved[0]
+    assert "comms-watch can't save its state: OSError" in unsaved[0] and "blind" not in unsaved[0]
+    assert MONITORING_CONTINUES in unsaved[0] and "No role is judged" not in unsaved[0]
     assert "comms-watch can't use its saved state" in unusable[0] and "No role is judged" in unusable[0]
     assert unsaved_push[0].startswith("comms-watch's saved state not_saved since")
     assert unusable_push[0].startswith("comms-watch's saved state not_usable since")
