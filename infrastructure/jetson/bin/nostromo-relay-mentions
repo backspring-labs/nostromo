@@ -5,18 +5,41 @@
 # account's single key, through one sudoers line.
 #
 # stdin: up to 16 crew pubkeys, one 64-hex per line. Anything else is refused.
-# stdout: one JSON object per (recipient, author): the newest kind:9 mention of the recipient, in a
-#   channel it is a current member of, received in the last day:
-#   {"recipient", "author", "received" (epoch seconds, the relay's received_at), "channel"}
+# stdout: one JSON object per kind:9 mention of a recipient, in a channel it is a current member of,
+#   received in the last day, newest first, at most 200 per recipient:
+#   {"recipient", "author", "id" (hex), "received" (epoch seconds, the relay's received_at), "channel"}
 #
-# Read-only by construction: a fixed SELECT, in a session with default_transaction_read_only=on.
+# Read-only by construction: one fixed SELECT, in a session with default_transaction_read_only=on.
 # No database role or grant is created, because the relay's backups are restored with
 # `pg_restore --exit-on-error` (rehearse-upgrade.sh, rehearse-rollback.sh): a grant to a role the
 # restore target lacks would fail every restore.
+#
+# The residual privilege, stated plainly (owner-agreed departure from D2, 2026-12-20). The query
+# connects as `buzz`, the relay's own database user, which owns every table; the container's
+# pg_hba trusts local connections. What keeps that power out of reach is not the database but the
+# path to it:
+#   - the Spark's key is `restrict`ed to this one file as its forced command (install-relay-mentions.sh),
+#     so the client can't choose a command, a pty or a forwarding;
+#   - sudoers lets the account run this one file, root-owned, and nothing else;
+#   - this file takes only up to 16 lowercase 64-hex keys on stdin, interpolates nothing else, and
+#     runs one statement with ON_ERROR_STOP in a read-only session with a 10 s timeout.
+# A change to this file is a change to what the Spark can do to the relay: review it as such.
 set -euo pipefail
 CONTAINER="${NOSTROMO_RELAY_PG_CONTAINER:-buzz-prod-postgres-1}"
 keys=()
-while IFS= read -r line || [[ -n "$line" ]]; do
+# Each line must arrive within the timeout, and the input must end: a client that holds stdin open
+# would otherwise hold this root process open (found by verify-relay-mentions-ssh.sh, 2026-12-20).
+# sudo resets the environment, so in production the timeout is always the default.
+WAIT="${NOSTROMO_RELAY_READ_TIMEOUT:-10}"
+while :; do
+  line="" rc=0 start=$SECONDS
+  IFS= read -r -t "$WAIT" line || rc=$?
+  # bash 5 (the Jetson's) reports a timeout as a status above 128; bash 3.2 reports 1, as at end of
+  # input. Elapsed time tells them apart on either.
+  if (( rc > 128 )) || { (( rc != 0 )) && (( SECONDS - start >= WAIT )); }; then
+    echo "refused: input did not arrive or did not end within ${WAIT} s" >&2; exit 2
+  fi
+  (( rc != 0 )) && [[ -z "$line" ]] && break   # end of input
   line="${line//[[:space:]]/}"
   [[ -z "$line" ]] && continue
   [[ "$line" =~ ^[0-9a-f]{64}$ ]] || { echo "refused: not a 64-hex pubkey" >&2; exit 2; }
@@ -25,15 +48,18 @@ while IFS= read -r line || [[ -n "$line" ]]; do
 done
 (( ${#keys[@]} )) || exit 0
 list="$(IFS=,; echo "${keys[*]}")"
-sql="SELECT json_build_object('recipient', m.pubkey_hex, 'author', encode(e.pubkey, 'hex'),
-        'received', extract(epoch from max(e.received_at))::bigint,
-        'channel', (array_agg(m.channel_id::text ORDER BY e.received_at DESC))[1])
-  FROM event_mentions m
-  JOIN events e ON e.id = m.event_id AND e.created_at = m.event_created_at
-  JOIN channel_members c ON c.channel_id = m.channel_id AND c.pubkey = decode(m.pubkey_hex, 'hex')
-                        AND c.removed_at IS NULL
- WHERE m.pubkey_hex = ANY(ARRAY[$list]) AND m.event_kind = 9
-   AND m.event_created_at > now() - interval '1 day' AND e.deleted_at IS NULL
- GROUP BY m.pubkey_hex, e.pubkey"
+sql="SELECT json_build_object('recipient', recipient, 'author', author, 'id', id,
+        'received', received, 'channel', channel)
+  FROM (SELECT m.pubkey_hex AS recipient, encode(e.pubkey, 'hex') AS author, encode(m.event_id, 'hex') AS id,
+               extract(epoch from e.received_at)::float8 AS received, m.channel_id::text AS channel,
+               row_number() OVER (PARTITION BY m.pubkey_hex ORDER BY e.received_at DESC) AS n
+          FROM event_mentions m
+          JOIN events e ON e.id = m.event_id AND e.created_at = m.event_created_at
+          JOIN channel_members c ON c.channel_id = m.channel_id AND c.pubkey = decode(m.pubkey_hex, 'hex')
+                                AND c.removed_at IS NULL
+         WHERE m.pubkey_hex = ANY(ARRAY[$list]) AND m.event_kind = 9
+           AND m.event_created_at > now() - interval '1 day' AND e.deleted_at IS NULL) rows
+ WHERE n <= 200
+ ORDER BY recipient, received DESC"
 exec docker exec -i -e PGOPTIONS='-c default_transaction_read_only=on -c statement_timeout=10000' \
   "$CONTAINER" psql -U buzz -d buzz -qAtX -v ON_ERROR_STOP=1 -c "$sql"
