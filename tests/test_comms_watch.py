@@ -271,7 +271,7 @@ def test_an_undelivered_failure_is_delivered_before_its_recovery(tmp_path):
     relay = _not_receiving(w)  # the failure happens while Buzz and ntfy are both down
     item = json.loads(w.path.read_text())["outbox"][0]
     assert item["kind"] == "failure" and item["delivered_at"] is None
-    assert item["attempts"] >= 1 and item["push_attempted_at"] is not None and item["pushed_at"] is None
+    assert item["attempts"] >= 1 and item["push_attempts"] >= 1 and item["pushed_at"] is None
     w.buzz_up = True  # the next tick, after a restart: the role is fine again and Buzz is back
     now = T0 + 360
     assert w.tick(now, pings(now - 60, now + 1) + [admitted(T0 + 330)], relay)[0] == "healthy"
@@ -317,6 +317,222 @@ def test_the_ntfy_payload_is_the_subject_state_and_times_only(tmp_path):
     text = w.pushed[0]
     assert re.fullmatch(r"ripley not_receiving since [0-9: -]+ ET \(at [0-9: -]+ ET\)", text), text
     assert CH not in text and "mention" not in text and "channel" not in text
+
+
+# --- re-review finding 1: a failed ntfy push is retried, with backoff ------------------------------
+
+def test_ntfy_restored_while_buzz_stays_down_reaches_the_owner(tmp_path):
+    # The reviewer's case: Buzz and ntfy both down when the failure happens; ntfy alone comes back
+    # and the watch runs on for 75 minutes.
+    w = World(tmp_path, buzz_up=False, ntfy_up=False)
+    relay = _not_receiving(w)
+    assert w.pushed == []
+    w.ntfy_up = True
+    restored = T0 + 300
+    pushed_at = []
+    for k in range(6, 6 + 75):
+        now = T0 + 60 * k
+        before = len(w.pushed)
+        w.tick(now, pings(now - 60, now + 1), relay)
+        pushed_at += [now] * (len(w.pushed) - before)
+    assert w.posted == []
+    first = w.pushed[0]
+    assert first.startswith("ripley not_receiving since") and pushed_at[0] - restored <= 900
+    assert w.pushed.count(first) == 1  # landed once, never pushed again
+    assert len(w.pushed) == 2 and pushed_at[1] >= T0 + 3600  # and the hourly repeat, by ntfy
+    # Buzz comes back after a restart: the failure, then one repeat, in order. Nothing is pushed again.
+    w.buzz_up = True
+    now = T0 + 60 * 81
+    w.tick(now, pings(now - 60, now + 1), relay)
+    assert len(w.posted) == 2 and "is not receiving" in w.posted[0] and "still not receiving" in w.posted[1]
+    assert len(w.pushed) == 2 and json.loads(w.path.read_text())["outbox"] == []
+
+
+def test_ntfy_retries_back_off_to_a_cap_and_keep_going(tmp_path):
+    w = World(tmp_path, buzz_up=False, ntfy_up=False)
+    tries = []
+    real = w.push
+
+    def push(text):
+        tries.append(now)
+        real(text)
+    w.push = push
+    relay = [mention(1, T0 + 5)]
+    for k in range(1, 70):
+        now = T0 + 60 * k
+        w.tick(now, pings(now - 60, now + 1), relay)
+    gaps = [b - a for a, b in zip(tries, tries[1:])]
+    assert gaps[:5] == [60, 120, 240, 480, 900] and set(gaps[5:]) == {900}
+    saved = json.loads(w.path.read_text())["outbox"]
+    assert saved[0]["push_attempts"] == len(tries) and saved[0]["pushed_at"] is None
+
+
+def test_a_failed_push_holds_back_later_pushes_so_ntfy_keeps_the_order(tmp_path):
+    outbox = []
+    cw.incident_step(None, "not_receiving", "e", "ripley", T0, outbox)
+    cw.incident_step({"state": "not_receiving", "since": T0, "notified": T0}, "healthy", "", "ripley", T0 + 60,
+                     outbox)
+    pushed = []
+
+    def push(text):
+        if "recovered" not in text and not pushed_ok:
+            raise OSError("down")
+        pushed.append(text)
+
+    def post(_):
+        raise OSError("down")
+    pushed_ok = False
+    outbox = cw.deliver(outbox, post, push, T0 + 60)
+    assert pushed == []  # the recovery waits behind the failure's failed push
+    pushed_ok = True
+    outbox = cw.deliver(outbox, post, push, T0 + 130)
+    assert [p.split()[1] for p in pushed] == ["not_receiving", "recovered"]
+
+
+# --- re-review finding 2: one unreadable source never stops the tick ---------------------------------
+
+def journal_json(lines):
+    return "\n".join(json.dumps({"__REALTIME_TIMESTAMP": str(int(ts * 1e6)), "MESSAGE": msg, "__CURSOR": cur})
+                     for ts, msg, cur in lines) + "\n"
+
+
+class Spark:
+    """tick() itself, run tick after tick with its state on disk, its reads and posts faked at the
+    process boundary: journalctl through subprocess.run, so read_journal's own handling is tested."""
+
+    def __init__(self, tmp_path, monkeypatch):
+        self.path = tmp_path / "watch.json"
+        self.relay, self.journal, self.hung = [], {"ripley": [], "brett": []}, set()
+        self.posted, self.pushed, self.crew_error = [], [], None
+        self.started = {"ripley": T0, "brett": T0}
+        keys = {"ripley": ROLE, "brett": "cc" * 32}
+        monkeypatch.setattr(cw, "STATE", tmp_path)
+
+        def crew():
+            if self.crew_error:
+                raise self.crew_error
+            return OWNER, keys, {r: {OWNER} for r in keys}, set()
+        monkeypatch.setattr(cw, "crew", crew)
+        monkeypatch.setattr(cw, "unit_status", lambda r, local: (UP, self.started[r], f"inv-{r}"))
+        monkeypatch.setattr(cw, "relay_rows", lambda keys: list(self.relay))
+        monkeypatch.setattr(cw, "post_buzz", lambda text, owner: self.posted.append(text))
+        monkeypatch.setattr(cw, "post_ntfy", lambda text: self.pushed.append(text))
+
+        def run(argv, **kw):
+            assert argv[0] == "journalctl"
+            role = argv[2].split("@")[1]
+            if role in self.hung:
+                raise subprocess.TimeoutExpired(argv, kw.get("timeout"))
+            if "--after-cursor" in argv:
+                cur = argv[argv.index("--after-cursor") + 1]
+                lines = [l for l in self.journal[role] if l[2] > cur]
+            else:
+                lines = self.journal[role]
+            return subprocess.CompletedProcess(argv, 0, journal_json(lines), "")
+        monkeypatch.setattr(cw.subprocess, "run", run)
+
+    def tick(self, now):
+        for role in self.journal:
+            self.journal[role] += [(t, "DEBUG buzz_acp::relay: sent ping to relay", f"c-{t:014.3f}")
+                                   for t in range(int(now - 60), int(now + 1), 30)]
+        cw.run_tick(now)
+        return json.loads(self.path.read_text())
+
+
+def test_a_journal_that_times_out_leaves_the_other_roles_judged_and_the_outbox_delivered(tmp_path, monkeypatch):
+    sp = Spark(tmp_path, monkeypatch)
+    sp.relay = [{"recipient": "cc" * 32, "author": OWNER, "id": "e1" * 32, "received": T0 + 5, "channel": CH}]
+    for k in range(1, 6):
+        state = sp.tick(T0 + 60 * k)
+    assert state["roles"]["brett"]["state"] == "not_receiving" and len(sp.posted) == 1
+    sp.hung = {"ripley"}  # ripley's journalctl now times out, every tick
+    sp.journal["brett"].append((T0 + 330, f"DEBUG buzz_acp: admitted event — resolved session scope "
+                                          f"channel_id={CH} scope=x", "c-1800000330.000-a"))
+    states = []
+    for k in range(6, 20):
+        now = T0 + 60 * k
+        state = sp.tick(now)
+        assert state["roles"]["brett"]["at"] == now  # judged every tick
+        states.append(state["roles"]["ripley"]["state"])
+    assert state["roles"]["brett"]["state"] == "healthy" and "brett has recovered" in sp.posted[1]
+    assert set(states) == {"degraded"} and state["outbox"] == []
+    blind = [p for p in sp.posted if "comms-watch is blind" in p]
+    assert len(blind) == 1 and "ripley's journal unreadable" in blind[0]
+    sp.hung = set()
+    state = sp.tick(T0 + 60 * 20)
+    assert state["roles"]["ripley"]["state"] == "healthy" and "comms-watch has recovered" in sp.posted[-1]
+
+
+def test_ticks_that_fail_outright_still_deliver_and_become_blindness(tmp_path, monkeypatch):
+    sp = Spark(tmp_path, monkeypatch)
+    sp.tick(T0 + 60)
+    # A failure was queued while Buzz was down; then every tick fails before reading anything.
+    state = json.loads(sp.path.read_text())
+    cw.incident_step(None, "not_receiving", "e", "ripley", T0 + 60, state["outbox"])
+    cw.save(sp.path, state)
+    sp.crew_error = RuntimeError("crew/allowlist.yaml unreadable")
+    for k in range(2, 14):
+        sp.tick(T0 + 60 * k)
+    assert "ripley is not receiving" in sp.posted[0]  # delivered by the failed tick, as the owner last known
+    blind = [p for p in sp.posted if "comms-watch is blind" in p]
+    assert len(blind) == 1 and "its ticks failing" in blind[0] and "allowlist" in blind[0]
+    sp.crew_error = None
+    sp.tick(T0 + 60 * 14)
+    assert "comms-watch has recovered" in sp.posted[-1]
+
+
+def test_read_journal_returns_none_on_a_timeout(monkeypatch):
+    def hang(argv, **kw):
+        raise subprocess.TimeoutExpired(argv, kw["timeout"])
+    monkeypatch.setattr(cw.subprocess, "run", hang)
+    assert cw.read_journal("ripley", None, T0, "inv") is None
+
+
+# --- re-review finding 3: missing systemd evidence is degraded, never a recovery ---------------------
+
+def test_an_active_unit_with_no_start_time_neither_recovers_nor_loses_its_evidence(tmp_path):
+    for broken in [(UP, None, "inv-1"), (UP, T0, ""), (None, None, "")]:
+        w = World(tmp_path / str(len(broken[2])) / str(broken[0] is None))
+        relay = _not_receiving(w)
+        w.unit = broken
+        for k in range(6, 18):
+            now = T0 + 60 * k
+            state, saved = w.tick(now, pings(now - 60, now + 1), relay)
+            assert state == "degraded", broken
+            rec = saved["roles"]["ripley"]
+            assert rec["incident"]["state"] == "not_receiving" and rec["tracker"]["pending"], broken
+        assert not any("recovered" in p for p in w.posted), broken
+        blind = [p for p in w.posted if "comms-watch is blind" in p]
+        assert len(blind) == 1 and "ripley's unit status unreadable" in blind[0], broken
+        w.unit = (UP, T0, "inv-1")  # systemd reads again: the mention is still outstanding
+        now = T0 + 60 * 18
+        assert w.tick(now, pings(now - 60, now + 1), relay)[0] == "not_receiving"
+        assert sum("ripley is not receiving" in p for p in w.posted) == 1  # the same incident, not a new one
+
+
+def _systemctl(monkeypatch, stdout="", rc=0, exc=None):
+    def run(argv, **kw):
+        assert argv[:2] == ["systemctl", "show"] and "--timestamp=unix" in argv
+        if exc:
+            raise exc
+        return subprocess.CompletedProcess(argv, rc, stdout, "")
+    monkeypatch.setattr(cw.subprocess, "run", run)
+
+
+def test_unit_status_reads_systemds_unix_start_time_and_reports_what_it_cannot_read(monkeypatch, tmp_path):
+    monkeypatch.setattr(cw, "BUDGET_STATE", tmp_path)
+    monkeypatch.setattr(cw, "MODE_FILE", tmp_path / "mode")
+    _systemctl(monkeypatch, "ActiveState=active\nUnitFileState=enabled\nActiveEnterTimestamp=@1797820627\n"
+                            "InvocationID=d2bd\n")
+    assert cw.unit_status("ripley", False) == (UP, 1797820627.0, "d2bd")
+    _systemctl(monkeypatch, "ActiveState=active\nUnitFileState=enabled\nActiveEnterTimestamp=\nInvocationID=d2bd\n")
+    assert cw.unit_status("ripley", False)[1] is None
+    _systemctl(monkeypatch, "ActiveState=active\nUnitFileState=enabled\nActiveEnterTimestamp=Sun 2026-12-20\n")
+    assert cw.unit_status("ripley", False)[1] is None
+    _systemctl(monkeypatch, "", rc=1)
+    assert cw.unit_status("ripley", False)[0] is None
+    _systemctl(monkeypatch, exc=subprocess.TimeoutExpired(["systemctl"], 30))
+    assert cw.unit_status("ripley", False)[0] is None
 
 
 # --- what's never escalated -------------------------------------------------------------------
