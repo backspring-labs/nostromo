@@ -10,14 +10,22 @@ the harness both stay up:
                         harness sees nothing until its own ping times out
     SIGUSR2  restore    accept connections again (connections already dropped or blackholed stay so)
 
-    link_proxy.py <listen-port> <target-host> <target-port>
+    link_proxy.py <listen-port> <target-host> <target-port> [<wire-log>]
+
+With <wire-log>, every Nostr EVENT the relay sends the harness over a WebSocket, and actually
+forwarded (not swallowed by a blackhole), is appended as {"t", "conn", "sub", "id", "kind"}; each
+connection's upgrade as {"t", "conn", "ws": true, "deflate"}; and a stream it couldn't follow as
+{"t", "conn", "error"}. That is condition 2's evidence that a replay happened (wire_tap.py).
 """
 from __future__ import annotations
 
 import asyncio
+import json
 import signal
 import sys
 import time
+
+from wire_tap import WsTap, relay_events
 
 
 def log(msg: str) -> None:
@@ -25,8 +33,10 @@ def log(msg: str) -> None:
 
 
 class Link:
-    def __init__(self, port: int, host: str, target_port: int) -> None:
+    def __init__(self, port: int, host: str, target_port: int, wire_log: str | None = None) -> None:
         self.port, self.host, self.target_port = port, host, target_port
+        self.wire_log = wire_log
+        self.conn_count = 0
         self.server: asyncio.base_events.Server | None = None
         self.conns: set[tuple[asyncio.StreamWriter, asyncio.StreamWriter]] = set()
         self.blackholed: set[asyncio.StreamWriter] = set()
@@ -67,15 +77,38 @@ class Link:
             return
         pair = (writer, up_w)
         self.conns.add(pair)
+        self.conn_count += 1
         log(f"connected ({len(self.conns)} live)")
-        await asyncio.gather(self.pump(reader, up_w), self.pump(up_r, writer), return_exceptions=True)
+        tap = (self.conn_count, WsTap()) if self.wire_log else None
+        await asyncio.gather(self.pump(reader, up_w), self.pump(up_r, writer, tap), return_exceptions=True)
         self.conns.discard(pair)
 
-    async def pump(self, src: asyncio.StreamReader, dst: asyncio.StreamWriter) -> None:
+    def record(self, tap: tuple[int, WsTap], data: bytes) -> None:
+        conn, ws = tap
+        was = ws.mode
+        rows = []
+        for message in ws.feed(data):
+            ev = relay_events(message)
+            if ev:
+                rows.append({"sub": ev[0], "id": ev[1], "kind": ev[2]})
+        if was == "http" and ws.mode == "ws":
+            rows.insert(0, {"ws": True, "deflate": ws.deflate})
+        if ws.error and was != "broken":
+            rows.append({"error": ws.error})
+        if rows:
+            t = round(time.time(), 3)
+            with open(self.wire_log, "a", encoding="utf-8") as f:
+                for r in rows:
+                    f.write(json.dumps({"t": t, "conn": conn, **r}) + "\n")
+
+    async def pump(self, src: asyncio.StreamReader, dst: asyncio.StreamWriter,
+                   tap: tuple[int, WsTap] | None = None) -> None:
         try:
             while data := await src.read(65536):
                 if dst in self.blackholed:
                     continue  # the bytes vanish; neither side is told
+                if tap:
+                    self.record(tap, data)
                 dst.write(data)
                 await dst.drain()
         except (ConnectionError, OSError):
@@ -86,7 +119,7 @@ class Link:
 
 
 async def main() -> None:
-    link = Link(int(sys.argv[1]), sys.argv[2], int(sys.argv[3]))
+    link = Link(int(sys.argv[1]), sys.argv[2], int(sys.argv[3]), sys.argv[4] if len(sys.argv) > 4 else None)
     loop = asyncio.get_running_loop()
     for sig, action in ((signal.SIGUSR1, link.drop), (signal.SIGHUP, link.blackhole),
                         (signal.SIGUSR2, link.open)):

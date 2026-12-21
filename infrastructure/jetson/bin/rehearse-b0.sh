@@ -2,7 +2,9 @@
 # B0's first two conditions, measured on the Mac (plan §2.2): drop a role's relay connection while
 # events addressed to it are published, restore it, and check what reached the agent.
 #   1. Every event sent during the disconnection is received after the reconnect, exactly once.
-#   2. A replayed event already processed does not start a second turn.
+#   2. A replayed event already processed does not start a second turn. The quiet reconnect must
+#      show the replay happened: the link records every EVENT the relay sends the harness, and the
+#      harness logs each duplicate it drops. With no replay seen, condition 2 is INCONCLUSIVE.
 #
 # It runs the crew's ACTUAL harness — buzz-acp and the buzz CLI copied from the Spark and checked
 # against the Spark's own build record — against a FRESH relay at the Jetson's pinned image, in
@@ -18,6 +20,8 @@
 #               Mother and Brett do. Default steer.
 #   --keep DIR  copy the turn log, the run record, the verdict and the harness log there.
 #   --bin DIR   use binaries already copied (DIR must hold buzz, buzz-acp and buzz-build.sha256).
+#
+# Exit status: 0 both pass, 1 a condition failed, 2 nothing failed but condition 2 is inconclusive.
 #
 # Topology: the harness's only network holds the link (a TCP proxy aliased `relay`), so cutting the
 # link cuts the harness off while the relay and the harness both stay up. The publisher, as the
@@ -53,8 +57,9 @@ RELAY_COMMIT="$(lockval "$HERE/buzz/upstream.lock" BUZZ_COMMIT)"
 pin() { grep -oE "$1@sha256:[0-9a-f]{64}" "$HERE/buzz/compose.nostromo.yml" | head -1; }
 PG_IMAGE="$(pin 'postgres:17-alpine')"; REDIS_IMAGE="$(pin 'redis:7-alpine')"
 [[ -n "$PG_IMAGE" && -n "$REDIS_IMAGE" ]] || die "a pinned image is missing from compose.nostromo.yml"
-# No object storage: the pinned MinIO images no longer pull from quay.io (401, 2026-12-16), and B0
-# needs none. The relay starts without it once its git conformance probe, which writes there, is off.
+# No object storage: B0 needs none, and the relay starts without it once its git conformance probe,
+# which writes there, is off. (The MinIO images pinned when this was written no longer pulled from
+# quay.io; the relay now pins Silo, which this still doesn't start.)
 # The harness, the stub and the link run here. Debian 13: glibc 2.41, new enough for binaries built
 # on the Spark's Ubuntu 24.04 (glibc 2.39), and it has the Python the stub and the link need.
 PY_IMAGE="python@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016"  # 3.12-slim-trixie, arm64+amd64
@@ -156,8 +161,8 @@ CHANNEL="$(owner channels create --name b0-rehearsal --type stream --visibility 
 owner channels add-member --channel "$CHANNEL" --pubkey "$AGENT_PUB" >/dev/null || die "could not add the agent to the channel"
 
 # --- the link and the harness -----------------------------------------------------------------
-docker run -d --name "$N-link" --network "$N-link" --network-alias relay -v "$B0:/s:ro" \
-  "$PY_IMAGE" python3 -u /s/link_proxy.py 3000 "$N-relay" 3000 >/dev/null
+docker run -d --name "$N-link" --network "$N-link" --network-alias relay -v "$B0:/s:ro" -v "$T/out:/out" \
+  "$PY_IMAGE" python3 -u /s/link_proxy.py 3000 "$N-relay" 3000 /out/wire.jsonl >/dev/null
 docker network connect "$N-back" "$N-link"
 # Flags as the launcher passes them to a metered role, less the persona and prompts, which a stub
 # does not read. One worker, thread-scoped sessions, the owner admitted as the launcher admits it.
@@ -172,6 +177,8 @@ docker run -d --name "$N-harness" --network "$N-link" --env-file "$T/agent.env" 
 hlog() { docker logs "$N-harness" 2>&1 | sed -E 's/\x1b\[[0-9;]*m//g'; }
 auths() { hlog | grep -cE 'NIP-42 auth(entication)? successful' || true; }
 turns() { [[ -f "$T/out/turns.jsonl" ]] && wc -l <"$T/out/turns.jsonl" | tr -d ' ' || echo 0; }
+lines() { [[ -f "$1" ]] && wc -l <"$1" | tr -d ' ' || echo 0; }
+dup_drops() { hlog | grep -c 'dropping duplicate event' || true; }
 delivered() { [[ -f "$T/out/turns.jsonl" ]] && grep -c "$1" "$T/out/turns.jsonl" || true; }
 # Predicates for wait_for: each re-reads its state on every poll.
 auths_over() { [[ "$(auths)" -gt "$1" ]]; }
@@ -184,11 +191,13 @@ send() {  # content [reply-to] -> event id
   [[ -n "${2:-}" ]] && args+=(--reply-to "$2")
   owner "${args[@]}" | python3 -c 'import json,sys; d=json.load(sys.stdin); assert d.get("accepted"), d; print(d["event_id"])'
 }
-mark() { python3 - "$T/out/run.json" "$1" "$(turns)" <<'PY'
+mark() {  # phase -> the turn log's, the wire log's and the harness's duplicate-drop counts now
+  python3 - "$T/out/run.json" "$1" "$(turns)" "$(lines "$T/out/wire.jsonl")" "$(dup_drops)" <<'PY'
 import json, sys
-p, k, v = sys.argv[1], sys.argv[2], int(sys.argv[3])
+p, k = sys.argv[1], sys.argv[2]
 d = json.load(open(p))
-d["marks"][k] = v
+for key, v in zip(("marks", "wire_marks", "dup_marks"), sys.argv[3:6]):
+    d.setdefault(key, {})[k] = int(v)
 json.dump(d, open(p, "w"))
 PY
 }
@@ -228,7 +237,7 @@ sleep 20; mark quiet
 
 say "verdict"
 set +e
-python3 "$B0/verdict.py" "$T/out/turns.jsonl" "$T/out/run.json" > "$T/out/verdict.txt"
+python3 "$B0/verdict.py" "$T/out/turns.jsonl" "$T/out/run.json" "$T/out/wire.jsonl" > "$T/out/verdict.txt"
 RC=$?
 set -e
 cat "$T/out/verdict.txt"
@@ -236,6 +245,7 @@ echo "   reconnects seen by the harness: $(( $(auths) - 1 ))"
 if [[ -n "$KEEP" ]]; then
   mkdir -p "$KEEP"
   cp "$T/out/turns.jsonl" "$T/out/run.json" "$T/out/verdict.txt" "$KEEP/"
+  cp "$T/out/wire.jsonl" "$KEEP/" 2>/dev/null || true
   # The relay's log is not kept. The harness's is, once it is shown to hold none of the run's keys.
   hlog > "$T/out/harness.log"
   for k in relay owner agent; do

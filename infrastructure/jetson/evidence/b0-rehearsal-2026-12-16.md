@@ -7,6 +7,13 @@ on the Mac with `infrastructure/jetson/bin/rehearse-b0.sh`, never against the li
    published. After the reconnect, every event sent during the disconnection is received.
 2. **Duplicate protection.** A replayed event already processed does not start a second turn.
 
+**Later:** [b0-rehearsal-2026-12-20.md](b0-rehearsal-2026-12-20.md) re-runs this on relay 0.3.0
+under a stricter verdict. Under that verdict:
+- a cancelled prompt for an already-processed event fails;
+- condition 2 needs the link's record that the quiet reconnect replayed processed events.
+
+The results below were judged by the earlier verdict.
+
 Conditions 3 to 5 — the health signal, silent-failure detection and the escalation — are separate
 work and are not covered here.
 
