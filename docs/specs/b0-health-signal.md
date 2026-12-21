@@ -103,6 +103,9 @@ can show it.
 
 - **`unreachable` and `not_receiving` are the "silent failure" in the plan's first clause.**
   `not_consuming` is its second clause.
+- **A harness below debug is `unwatched`, not a failure.** At `info` it logs no ping, so it would
+  read as unreachable. Measured: Mother and Brett did, before D1. The launcher's own start line
+  names the level, and the state is reported, never posted.
 - **A paused role is not a failure.** Roles stopped by budget-watch, by `crewctl mode counted`, or
   disabled are reported as `paused` or `stopped`, with the reason, and never escalated.
 - **systemd's "active" is read only to tell `stopped` from the rest.** It never makes a role healthy.
@@ -172,6 +175,11 @@ The evaluator is a pure function of journal lines and relay rows, so its unit te
     - that command runs one fixed query as a **read-only** Postgres role (`SELECT` on
       `event_mentions`, `channel_members` and `events` only);
     - it returns, per pubkey, the newest qualifying mention.
+  - **As built (#82), one departure, for the owner's agreement:** no Postgres role or grant. The
+    relay's backups are restored with `pg_restore --exit-on-error`. A grant to a role the restore
+    target lacks would fail every restore. So the fixed, root-owned query instead runs as the relay's
+    user, in a session forced read-only (`default_transaction_read_only=on`). On the live relay,
+    that session refuses even `CREATE TEMP TABLE`.
   - **Alternative, rejected:** a monitoring Buzz identity added to the crew's channels. It can't see
     the roles' DMs, and it would be a production identity and membership change.
 - **D3. The bounds.**
