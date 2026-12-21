@@ -17,6 +17,11 @@ no Jetson, crew unit, crew key or owner key.
   - `deliver()`, for the outbox.
 
   They're called through one adapter, `infrastructure/jetson/rehearsal/comms/judge.py`.
+- **Not re-run on `08d6756`.** #82's second review changed ntfy retries, the handling of reads that
+  fail or time out, and missing systemd evidence. None of those paths is seeded here: the adapter
+  always supplies the unit's start and invocation, and the journal it passes is read by the script.
+  The detection, matching and incident code this run exercised is unchanged, and the adapter's own
+  tests pass on the new head. A re-run on it has not been done.
 - **The relay query:** the real `infrastructure/jetson/bin/nostromo-relay-mentions` from the same head,
   one row per mention, run with `NOSTROMO_RELAY_PG_CONTAINER` pointed at the throwaway Postgres.
 - **Times** are Eastern, from the Docker VM's clock (see "One clock").
