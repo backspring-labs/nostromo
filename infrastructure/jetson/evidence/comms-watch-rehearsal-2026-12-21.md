@@ -139,6 +139,27 @@ wrong:
 - not evidence: run 3, the clock skew;
 - not evidence: run 4, the sleep.
 
+## Checked afterwards, at the live roles' limits
+
+The rehearsal shortens comms-watch's bounds and lengthens the harness's own turn limits. So whether a
+seed would also work on a live role was measured separately, on throwaway relays with scratch copies of
+the script that ran one seed each. The copies aren't committed.
+
+| Seed | Limits | Result |
+|---|---|---|
+| The agent stopped, then a mention | bound 75 s, idle limit 40 s, turn limit 75 s, so the bound is above 60 s, as live | **Never detected, because the harness repaired it.** The mention opened a new session, and the harness gives that request a fixed 60 s. It then restarted the agent, requeued the message and answered it, 65 s after the mention |
+| The same | bound 30 s, idle limit 20 s, turn limit 120 s | Detected after 33 s, as in the run of record: 30 s is inside the harness's 60 s |
+| The harness's main process stopped (`SIGSTOP`), its limits as Brett's (600 s idle, 900 s turn) | **the live bounds: 180, 180 and 900 s** | **Detected as `unreachable` after 167 s** (18:50:41 to 18:53:28), "no relay ping for 180 s", posted and read back. It recovered 4 s after detection, once `SIGCONT` was sent, with its recovery post |
+
+- **So the `not_consuming` seed proves the detection, not that a live role gets there this way.** At
+  the live 900 s bound, a stopped agent is restarted first. An agent that freezes in the middle of a
+  turn is a different case, and wasn't seeded.
+- **A defect found while reading why.** The harness logs the end of a turn in several ways. comms-watch
+  recognises only `agent_returned agent=N`, a turn that ended `ok`. After one that was cancelled,
+  timed out or failed, it still counts the agent as busy. With no later successful turn, the role
+  reads `not_consuming` after 15 min: a false alarm. The wordings are from the harness's source at
+  `cc28660`, fed to comms-watch's own code. This run's turns all ended `ok`, so it couldn't show it.
+
 ## What this does not show
 
 - **ntfy**, against ntfy.sh or at all. The outbox never needed a push, because Buzz took every post.
