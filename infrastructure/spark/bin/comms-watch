@@ -1,0 +1,712 @@
+#!/usr/bin/python3 -I
+"""comms-watch — B0's communication health signal, silent-failure detection and escalation
+(commissioning plan §2.2, conditions 3–5; design: docs/specs/b0-health-signal.md).
+
+Runs as the service nostromo-comms-watch, as `mother`, beside campaign-watch. No model and no Mother
+turn: a deterministic loop. Its state persists in /opt/nostromo/state/comms/watch.json, so a restart of
+this service resumes where it left off: the journal from its cursor, open incidents and the outbox.
+
+Each minute, for every enabled crew role:
+  - the role's harness journal, read incrementally since its unit started (buzz-acp at debug, D1):
+    relay pings, connection losses and returns, admitted events (with their channel), agents
+    claimed and returned, the dispatch queue's depth, and progress lines;
+  - the relay: every kind:9 mention of the role in the last day, in a channel it belongs to, one row
+    per mention (recipient, author, event id, received, channel). A fixed read-only query on the
+    Jetson, over ssh to a forced command (D2, nostromo-relay-mentions);
+  - systemd, only to tell a stopped role from a running one. "active" never makes a role healthy.
+
+Three things are judged, each ok, failing or unknown. All three need the journal: when it can't be
+read, the role is `degraded`, nothing fails and nothing recovers.
+  connection  failing (unreachable) when there has been no relay ping for 3 min, or the connection was
+              lost and isn't back after 3 min.
+  receiving   each mention by an author the role answers, received after its harness started, is
+              outstanding until an admission in the same channel, at or after it (less a clock slack),
+              accounts for it. Failing (not_receiving) once the OLDEST outstanding mention is 3 min
+              old: later mentions never postpone it. Unknown when the relay can't be read and nothing
+              already known is overdue.
+  consuming   work is outstanding while an agent is claimed, the queue is non-empty, or an admission
+              has had no dispatch line after it. Failing (not_consuming) when work has been
+              outstanding for 15 min with no progress: a tool call, a finished model call or a finished
+              turn. New admissions never move the deadline; progress does.
+
+The role's state: the first failing of unreachable, not_receiving, not_consuming; else `degraded` if
+anything is unknown; else `healthy`. And without judging: `paused` (budget-watch, counted mode),
+`disabled`, `unwatched` (a harness below debug). An enabled, unpaused role that isn't running is
+unreachable.
+
+Incidents. A failing state opens an incident (or changes the one open). Only `healthy` closes it:
+missing evidence (`degraded`), a pause or a lowered log level never does. Each opening and change is
+notified, an open incident is re-notified hourly, and its closing once.
+
+Missing evidence. Each read is a source that can fail on its own: the relay, and for each role its
+journal and systemd's record of its unit (its state, start time and invocation). A read that fails or
+times out marks that one source unreadable for the tick; the other roles are still judged and the
+outbox is still delivered. A role whose journal or unit record can't be read is `degraded`: its
+tracker and any open incident are kept as they were, and nothing fails or recovers until it reads
+again. A tick that fails outright still delivers the outbox.
+
+Monitoring blindness: when any source can't be read for 10 min, or ticks keep failing for 10 min, the
+watch opens its own incident (`comms-watch blind`), notified the same way, closed when every source
+reads again.
+
+The saved state. Only a watch.json that doesn't exist is a first run. One that exists but can't be read
+or parsed is never overwritten: no role is judged, and its incidents and outbox stay in the file until
+it reads again, when the watch resumes from them. After 10 min of that the watch says so, as `comms-watch's
+saved state`, from an incident and outbox held in memory, so the report doesn't depend on the file it
+is about. Restarting the service during such a fault starts its 10 min again.
+
+Delivery. Notifications go into a persisted outbox and are posted to #nostromo in order, as Mother's
+key (D4), mentioning the owner only. One that Buzz refuses stays queued, with everything after it, so a
+failure is always posted before its recovery. An item that can't be posted is pushed in its minimal
+form, the subject, its state and the times only (D5), to the owner's ntfy topic, also in order. A push
+that fails is retried with backoff (1 min, doubling to at most 15 min) until it succeeds or the post
+does; one that succeeded is never pushed again. While Buzz is down, an open incident's hourly repeat
+still goes to ntfy; a newer repeat replaces an older one still waiting for Buzz. The outbox records
+what was delivered and pushed, separately from what was attempted.
+
+The per-turn NIP-AM refusal ("POST /events returned non-retriable HTTP 403", "NIP-AM: publish
+failed") is counted separately and is neither a failure nor progress.
+
+What the journal can't establish: buzz-acp's "admitted event" line names a channel, not an event. So
+admissions are matched to mentions by channel and time, not identity. An admission of something the
+relay query doesn't count, such as a non-kind:9 mention, can account for a lost kind:9 mention in the
+same channel at about the same time. That window is bounded by the clock slack and the credit's ten
+minutes of life.
+
+Usage: comms-watch              run as the service
+       comms-watch --once       one tick: read, judge, persist, deliver; then exit
+       comms-watch --print      one tick, print the table; change nothing and post nothing
+"""
+from __future__ import annotations
+
+import copy
+import datetime as dt
+import json
+import os
+import pathlib
+import re
+import subprocess
+import sys
+import time
+import urllib.request
+
+ROOT = pathlib.Path(__file__).resolve().parents[3]
+STATE = pathlib.Path(os.environ.get("NOSTROMO_COMMS_STATE", "/opt/nostromo/state/comms"))
+MODE_FILE = pathlib.Path("/opt/nostromo/state/spark-mode")
+BUDGET_STATE = pathlib.Path("/opt/nostromo/state/budget")
+SECRETS = pathlib.Path.home() / ".config/nostromo/secrets"
+BUZZ = "/opt/nostromo/runtime/bin/buzz"
+RELAY_URL = "wss://nostromo.backspring.xyz"
+JETSON = os.environ.get("NOSTROMO_COMMS_JETSON", "nostromo-watch@nano")
+TICK = 60
+
+# D3, adopted 2026-12-20.
+BOUNDS = {"unreachable": 180, "not_receiving": 180, "not_consuming": 900}
+REPOST = 3600
+BLIND_BOUND = 600          # a source unreadable this long opens the watch's own incident
+CLOCK_SLACK = 30           # the relay's received_at and the Spark's journal are different clocks
+CREDIT_LIFE = 600          # an admission waits this long for its mention to appear in the relay's rows
+KNOWN_LIFE = 2 * 86400     # mention ids remembered, so one counted is never counted again
+OUTBOX_CAP = 200
+PUSH_BACKOFF = (60, 900)   # ntfy retries: the first wait, doubling to this cap
+READ_TIMEOUT = 30          # one journalctl or systemctl call
+FAILURES = ("unreachable", "not_receiving", "not_consuming")
+WATCH = "comms-watch"
+TICKS = "its own ticks"     # the blindness source for ticks that fail outright
+SAVED = "comms-watch's saved state"  # the subject when watch.json itself can't be used
+OUTBOX_KEYS = {"subject", "kind", "text", "push", "attempts", "delivered_at", "pushed_at"}
+INCIDENT_KEYS = {"state", "since", "notified"}
+# The saved-state fault, in memory only: it must not depend on the file it reports on.
+FAULT: dict = {"since": None, "incident": None, "outbox": []}
+
+ANSI = re.compile(r"\x1b\[[0-9;]*m")
+LOG_LEVEL = re.compile(r"^launch-[a-z]+: log level (\S+)")
+# What buzz-acp at cc28660 logs, verbatim (docs/specs/b0-health-signal.md §1).
+PING = re.compile(r"sent ping to relay")
+LOST = re.compile(r"relay connection lost|relay event stream ended|relay reconnect failed")
+CONNECTED = re.compile(r"connected to relay at")
+ADMITTED = re.compile(r"admitted event.*?channel_id=([0-9a-f-]{36})")
+CLAIMED = re.compile(r"agent_claimed agent=(\d+)")
+RETURNED = re.compile(r"agent_returned agent=(\d+)")
+DISPATCH = re.compile(r"dispatch_pending dispatched=(\d+) queue_depth=(\d+)")
+PROGRESS = re.compile(r"idle clock reset|llm: call completed")
+METRIC_REFUSED = re.compile(r"POST /events returned non-retriable HTTP 403|NIP-AM: publish failed")
+
+
+def log(msg: str) -> None:
+    print(f"comms-watch: {msg}", flush=True)
+
+
+def et(ts: float | None) -> str:
+    if ts is None:
+        return "never"
+    try:
+        from zoneinfo import ZoneInfo
+        return dt.datetime.fromtimestamp(ts, ZoneInfo("America/New_York")).strftime("%Y-%m-%d %H:%M:%S ET")
+    except Exception:  # noqa: BLE001 - a missing tz database must not stop the watch
+        return dt.datetime.fromtimestamp(ts, dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+# --- one role's tracker: persisted, fed incrementally ----------------------------------------------
+
+def new_tracker(invocation: str, started: float) -> dict:
+    return {"invocation": invocation, "started": started, "cursor": None, "log_level": None,
+            "last_ping": None, "last_lost": None, "last_connected": None,
+            "busy": [], "queue_depth": 0, "undispatched": False, "work_since": None, "last_progress": None,
+            "last_admitted": None, "last_returned": None, "metric_refused": 0,
+            "pending": {}, "credits": {}, "known": {}}
+
+
+def outstanding(t: dict) -> bool:
+    return bool(t["busy"]) or t["queue_depth"] > 0 or t["undispatched"]
+
+
+def feed(t: dict, ts: float, message: str) -> None:
+    """One journal line into the tracker."""
+    message = ANSI.sub("", message)
+    if (m := LOG_LEVEL.search(message)):
+        t["log_level"] = m.group(1)
+        return
+    if METRIC_REFUSED.search(message):
+        t["metric_refused"] += 1
+        return
+    if PING.search(message):
+        t["last_ping"] = ts
+    elif LOST.search(message):
+        t["last_lost"] = ts
+    elif CONNECTED.search(message):
+        t["last_connected"] = ts
+    elif (m := ADMITTED.search(message)):
+        t["last_admitted"] = ts
+        t["credits"].setdefault(m.group(1), []).append(ts)
+        t["undispatched"] = True
+    elif (m := CLAIMED.search(message)):
+        if int(m.group(1)) not in t["busy"]:
+            t["busy"].append(int(m.group(1)))
+        t["undispatched"] = False
+    elif (m := DISPATCH.search(message)):
+        t["queue_depth"] = int(m.group(2))
+        t["undispatched"] = False
+    elif (m := RETURNED.search(message)):
+        t["busy"] = [a for a in t["busy"] if a != int(m.group(1))]
+        t["last_returned"] = t["last_progress"] = ts
+    elif PROGRESS.search(message):
+        t["last_progress"] = ts
+    else:
+        return
+    # Work's start: when outstanding work began. Admissions while it is outstanding don't move it.
+    if outstanding(t):
+        if t["work_since"] is None:
+            t["work_since"] = ts
+    else:
+        t["work_since"] = None
+
+
+def add_mentions(t: dict, rows: list[dict], role_key: str, answered: set[str], now: float) -> None:
+    """New qualifying mentions become outstanding, once each."""
+    for r in rows:
+        if r["recipient"] != role_key or r["author"] == role_key or r["author"] not in answered:
+            continue
+        if r["received"] < t["started"] or r["id"] in t["known"]:
+            continue
+        t["known"][r["id"]] = r["received"]
+        t["pending"].setdefault(r["channel"], []).append([r["id"], r["received"]])
+    t["known"] = {k: v for k, v in t["known"].items() if now - v < KNOWN_LIFE}
+
+
+def match(t: dict, now: float) -> None:
+    """Each admission accounts for the oldest outstanding mention in its channel received no later than
+    it (plus the clock slack). Admissions not yet matched wait CREDIT_LIFE for their mention to show."""
+    for channel in set(t["pending"]) | set(t["credits"]):
+        pending = sorted(t["pending"].get(channel, []), key=lambda p: p[1])
+        left = []
+        for credit in sorted(t["credits"].get(channel, [])):
+            hit = next((p for p in pending if p[1] <= credit + CLOCK_SLACK), None)
+            if hit:
+                pending.remove(hit)
+            elif now - credit < CREDIT_LIFE:
+                left.append(credit)
+        t["pending"][channel], t["credits"][channel] = pending, left
+    t["pending"] = {c: p for c, p in t["pending"].items() if p}
+    t["credits"] = {c: k for c, k in t["credits"].items() if k}
+
+
+def oldest_pending(t: dict) -> tuple[str, float] | None:
+    best = None
+    for channel, pending in t["pending"].items():
+        for _, received in pending:
+            if best is None or received < best[1]:
+                best = (channel, received)
+    return best
+
+
+# --- judging a role ---------------------------------------------------------------------------
+
+def evaluate(t: dict | None, unit: dict, now: float, journal_ok: bool, relay_ok: bool,
+             bounds: dict = BOUNDS) -> tuple[str, str]:
+    """(state, evidence). Pure. unit: {"enabled", "active", "paused"}, or None when systemd's record of
+    the unit (its state, start time or invocation) can't be read."""
+    if unit is None:
+        # Without the unit's start and invocation, the journal can't be read against the right harness
+        # run: degraded, the tracker kept as it was, an open incident left open.
+        return "degraded", "systemd's record of its unit can't be read"
+    if not unit["enabled"]:
+        return "disabled", "the unit is disabled"
+    if not unit["active"]:
+        if unit.get("paused"):
+            return "paused", unit["paused"]
+        return "unreachable", "enabled and not paused, but its harness is not running"
+    t = t or new_tracker("", now)
+    if t["log_level"] and "buzz_acp=debug" not in t["log_level"]:
+        return "unwatched", f"its harness logs at {t['log_level']}, which records none of the signal's lines"
+    if not journal_ok:
+        # Every judgement below needs the journal: without it, nothing can fail and nothing can
+        # recover. An open incident stays open (incident_step), and the watch's blindness is notified.
+        return "degraded", "the journal can't be read" + ("" if relay_ok else "; the relay can't be read")
+    unknown = []
+    # connection
+    seen = t["last_ping"] or t["started"]
+    if now - seen > bounds["unreachable"]:
+        return "unreachable", f"no relay ping for {int(now - seen)} s, since {et(t['last_ping'])}"
+    lost = t["last_lost"]
+    if lost and (not t["last_connected"] or t["last_connected"] < lost) and now - lost > bounds["unreachable"]:
+        return "unreachable", f"relay connection lost at {et(lost)} and not back after {int(now - lost)} s"
+    # receiving: what is already known overdue counts, whether or not the relay answered this tick
+    oldest = oldest_pending(t)
+    if oldest and now - oldest[1] > bounds["not_receiving"]:
+        count = sum(len(p) for p in t["pending"].values())
+        return "not_receiving", (f"{count} mention(s) held by the relay and not admitted; the oldest, in "
+                                 f"channel {oldest[0]}, received {et(oldest[1])}")
+    if not relay_ok:
+        unknown.append("the relay can't be read")
+    # consuming
+    if outstanding(t) and t["work_since"] is not None:
+        since = max(t["work_since"], t["last_progress"] or 0)
+        if now - since > bounds["not_consuming"]:
+            return "not_consuming", (f"work outstanding since {et(t['work_since'])} with no progress since "
+                                     f"{et(since)}")
+    if unknown:
+        return "degraded", "; ".join(unknown)
+    return "healthy", ""
+
+
+# --- incidents and notifications -----------------------------------------------------------------
+
+def full_text(subject: str, kind: str, state: str, evidence: str, since: float, now: float) -> str:
+    if kind == "recovery":
+        return (f"[comms-watch, automated] {subject} has recovered ({state} since {et(since)}; "
+                f"healthy at {et(now)}).")
+    if subject == SAVED:
+        lead = "still can't" if kind == "repeat" else "can't"
+        return (f"[comms-watch, automated] {WATCH} {lead} use its saved state: {evidence}. Since {et(since)}. "
+                "The file is left as it is. No role is judged until it can be used again.")
+    if subject == WATCH:
+        lead = "is still blind" if kind == "repeat" else "is blind"
+        return (f"[comms-watch, automated] {WATCH} {lead}: {evidence}. Since {et(since)}. "
+                "Its judgements are held until it can read again.")
+    what = {"unreachable": "unreachable", "not_receiving": "not receiving events",
+            "not_consuming": "not consuming messages"}[state]
+    lead = "is still" if kind == "repeat" else "is"
+    return (f"[comms-watch, automated] {subject} {lead} {what}: {evidence}. Since {et(since)}. "
+            "systemd is not the signal; this is from its journal and the relay.")
+
+
+def push_text(subject: str, kind: str, state: str, since: float, now: float) -> str:
+    """D5: the subject, the state and the times. Nothing else."""
+    if kind == "recovery":
+        return f"{subject} recovered at {et(now)} ({state} since {et(since)})"
+    return f"{subject} {state} since {et(since)} (at {et(now)})"
+
+
+def incident_step(incident: dict | None, state: str, evidence: str, subject: str, now: float,
+                  outbox: list[dict]) -> dict | None:
+    """Open, change, repeat or close the subject's incident, queueing what to notify."""
+    def queue(kind, inc_state, since):
+        outbox.append({"subject": subject, "kind": kind, "state": inc_state, "created": now,
+                       "text": full_text(subject, kind, inc_state, evidence, since, now),
+                       "push": push_text(subject, kind, inc_state, since, now),
+                       "delivered_at": None, "attempts": 0, "last_attempt": None,
+                       "push_attempts": 0, "push_next": None, "pushed_at": None})
+    if state in FAILURES or state == "blind":
+        if incident is None or incident["state"] != state:
+            since = incident["since"] if incident else now
+            queue("failure", state, since)
+            return {"state": state, "since": since, "notified": now}
+        # The hourly repeat waits only while the owner has had nothing for this subject by any route:
+        # with Buzz down and ntfy up, repeats still reach ntfy. A newer repeat replaces an older one
+        # that Buzz hasn't taken, so Buzz's return brings one repeat, not one an hour.
+        unreached = any(o["subject"] == subject and o["delivered_at"] is None and o["pushed_at"] is None
+                        for o in outbox)
+        if now - incident["notified"] >= REPOST and not unreached:
+            outbox[:] = [o for o in outbox if not (o["subject"] == subject and o["kind"] == "repeat"
+                                                   and o["delivered_at"] is None)]
+            queue("repeat", state, incident["since"])
+            incident = {**incident, "notified": now}
+        return incident
+    if incident and state in ("healthy", "ok"):
+        queue("recovery", incident["state"], incident["since"])
+        return None
+    return incident  # degraded, paused, disabled, unwatched: missing evidence never closes it
+
+
+def deliver(outbox: list[dict], post, push, now: float) -> list[dict]:
+    """Post in order: a refused item stops the posts after it for this tick, so order holds. Every item
+    not posted is pushed, in order too: a failed push stops the pushes after it and is retried with
+    backoff; a successful one is never repeated. Returns the items not yet posted."""
+    post_blocked = push_blocked = False
+    for item in outbox:
+        if item["delivered_at"] is not None:
+            continue
+        if not post_blocked:
+            item["attempts"] += 1
+            item["last_attempt"] = now
+            try:
+                post(item["text"])
+                item["delivered_at"] = now
+                log(f"posted: {item['text']}")
+                continue
+            except Exception as e:  # noqa: BLE001
+                log(f"Buzz refused a post ({e}); later posts wait behind it")
+                post_blocked = True
+        if item.get("pushed_at") is not None or push_blocked:
+            continue
+        if item.get("push_next") is not None and now < item["push_next"]:
+            push_blocked = True  # still backing off: later pushes wait, so ntfy's order holds too
+            continue
+        item["push_attempts"] = item.get("push_attempts", 0) + 1
+        try:
+            push(item["push"])
+            item["pushed_at"] = now
+        except Exception as e:  # noqa: BLE001
+            wait = min(PUSH_BACKOFF[0] * 2 ** (item["push_attempts"] - 1), PUSH_BACKOFF[1])
+            item["push_next"] = now + wait
+            push_blocked = True
+            log(f"ntfy push failed ({e}); retrying in {wait} s")
+    left = [o for o in outbox if o["delivered_at"] is None]
+    if len(left) > OUTBOX_CAP:  # drop the oldest repeats first; never a failure or a recovery
+        repeats = [o for o in left if o["kind"] == "repeat"]
+        for o in repeats[: len(left) - OUTBOX_CAP]:
+            left.remove(o)
+    return left
+
+
+# --- one tick, pure but for the injected reads ----------------------------------------------------
+
+def tick_state(state: dict, now: float, roles: dict, units: dict, journals: dict, relay: list | None,
+               keys: dict, answered: dict, bounds: dict = BOUNDS, tick_error: str | None = None) -> dict:
+    """Advance the persisted state by one tick.
+
+    units: role -> ({"enabled", "active", "paused"}, started, invocation); the dict is None when
+           systemd's record couldn't be read, and an active unit needs both its start and invocation
+    journals: role -> list of (ts, message, cursor), or None when the journal couldn't be read
+    relay: the Jetson's rows, or None when the relay couldn't be read
+    tick_error: set when the tick itself failed: nothing was read, and only the watch's own
+           blindness advances."""
+    state = copy.deepcopy(state)
+    state.setdefault("roles", {})
+    state.setdefault("outbox", [])
+    watch = state.setdefault("watch", {"incident": None})
+    blind = watch.setdefault("blind_since", {})  # source -> when it was first unreadable
+    unreadable = set()
+
+    if tick_error is None:
+        relay_ok = relay is not None
+        if not relay_ok:
+            unreadable.add("the relay")
+        for role in roles:
+            unit, started, invocation = units.get(role) or (None, None, "")
+            rec = state["roles"].setdefault(role, {"tracker": None, "incident": None})
+            t = rec["tracker"]
+            journal_ok = True
+            if unit is not None and unit["active"] and not (started and invocation):
+                unit = None  # active, but with no start or invocation to read its journal against
+            if unit is None:
+                unreadable.add(f"{role}'s unit status")
+            elif unit["active"]:
+                if t is None or t["invocation"] != invocation:
+                    t = new_tracker(invocation, started)
+                lines = journals.get(role)
+                if lines is None:
+                    journal_ok = False
+                    unreadable.add(f"{role}'s journal")
+                else:
+                    for ts, message, cursor in lines:
+                        feed(t, ts, message)
+                        t["cursor"] = cursor or t["cursor"]
+                if relay_ok:
+                    add_mentions(t, relay, keys[role], answered[role], now)
+                match(t, now)
+            else:
+                t = None
+            s, evidence = evaluate(t, unit, now, journal_ok, relay_ok, bounds)
+            rec.update({"tracker": t, "state": s, "evidence": evidence, "at": now})
+            rec["incident"] = incident_step(rec.get("incident"), s, evidence, role, now, state["outbox"])
+    else:
+        # Nothing was read, so the sources last unreadable stay so, and the failing ticks are a
+        # source of their own, keyed the same whatever the error, so its clock isn't restarted.
+        unreadable |= set(blind) | {TICKS}
+        watch["tick_error"] = tick_error[:200]
+
+    for source in list(blind):
+        if source not in unreadable:
+            del blind[source]
+    for source in unreadable:
+        blind.setdefault(source, now)
+    reasons = [(f"its ticks failing since {et(since)} ({watch.get('tick_error')})" if source == TICKS
+                else f"{source} unreadable since {et(since)}")
+               for source, since in sorted(blind.items()) if now - since >= BLIND_BOUND]
+    wstate = "blind" if reasons else ("partial" if blind else "ok")
+    watch["state"] = wstate
+    watch["incident"] = incident_step(watch["incident"], wstate, "; ".join(reasons), WATCH, now, state["outbox"])
+    return state
+
+
+# --- input and output on the Spark ---------------------------------------------------------------
+
+def usable(state) -> bool:
+    """Whether the incidents and the outbox, which must never be lost, have the shape this service saves."""
+    if not isinstance(state, dict):
+        return False
+    roles, watch, outbox = state.get("roles", {}), state.get("watch", {}), state.get("outbox", [])
+    if not (isinstance(roles, dict) and isinstance(watch, dict) and isinstance(outbox, list)):
+        return False
+    return (all(isinstance(rec, dict) and (rec.get("incident") is None or (
+                isinstance(rec["incident"], dict) and INCIDENT_KEYS <= rec["incident"].keys()))
+                for rec in [*roles.values(), watch])
+            and all(isinstance(o, dict) and OUTBOX_KEYS <= o.keys() for o in outbox))
+
+
+def load(path: pathlib.Path) -> dict:
+    """The saved state; {} only when the file doesn't exist. One that exists but can't be read, parsed
+    or delivered from raises, so that no caller goes on to save over it."""
+    try:
+        text = path.read_text()
+    except FileNotFoundError:
+        return {}
+    state = json.loads(text)
+    if not usable(state):
+        raise ValueError(f"{path.name} is JSON, but not this service's state")
+    return state
+
+
+def save(path: pathlib.Path, data: dict) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text(json.dumps(data, indent=1))
+    tmp.replace(path)
+
+
+def unit_status(role: str, local: bool) -> tuple[dict | None, float | None, str]:
+    """(unit, started, invocation). unit is None when systemctl fails or times out; started is None
+    when an active unit's start time is missing or unparseable (tick_state treats both as unread)."""
+    try:
+        proc = subprocess.run(["systemctl", "show", f"nostromo@{role}", "--timestamp=unix",
+                               "-p", "ActiveState", "-p", "UnitFileState", "-p", "ActiveEnterTimestamp",
+                               "-p", "InvocationID"], capture_output=True, text=True, timeout=READ_TIMEOUT)
+    except (OSError, subprocess.SubprocessError) as e:
+        log(f"unit status for {role} unreadable: {e}")
+        return None, None, ""
+    show = dict(line.split("=", 1) for line in proc.stdout.splitlines() if "=" in line)
+    if proc.returncode or "ActiveState" not in show:
+        log(f"unit status for {role} unreadable: rc {proc.returncode} {proc.stderr.strip()[:200]}")
+        return None, None, ""
+    enabled = show.get("UnitFileState") in ("enabled", "enabled-runtime")
+    active = show["ActiveState"] in ("active", "activating", "reloading")
+    paused = None
+    if not active:
+        if (BUDGET_STATE / f"{role}.json").exists():
+            paused = "paused by budget-watch"
+        elif local and MODE_FILE.exists() and MODE_FILE.read_text().strip() == "counted":
+            paused = "a local role, stopped in the Spark's counted mode"
+    started = None
+    stamp = show.get("ActiveEnterTimestamp", "")  # "@1797820627" with --timestamp=unix
+    if active and re.fullmatch(r"@\d+", stamp) and int(stamp[1:]) > 0:
+        started = float(stamp[1:])
+    return {"enabled": enabled, "active": active, "paused": paused}, started, show.get("InvocationID", "")
+
+
+def read_journal(role: str, tracker: dict | None, started: float, invocation: str) -> list | None:
+    """New lines since the tracker's cursor (or the unit's start), or None if journalctl failed or
+    timed out: the cursor isn't moved, so the next tick reads them again."""
+    if tracker and tracker["invocation"] == invocation and tracker.get("cursor"):
+        args = ["--after-cursor", tracker["cursor"]]
+    else:
+        args = ["--since", f"@{int(started)}"]
+    try:
+        proc = subprocess.run(["journalctl", "-u", f"nostromo@{role}", *args, "-o", "json", "--no-pager"],
+                              capture_output=True, text=True, timeout=READ_TIMEOUT)
+    except (OSError, subprocess.SubprocessError) as e:
+        log(f"journal for {role} unreadable: {e}")
+        return None
+    if proc.returncode:
+        log(f"journal for {role} unreadable: {proc.stderr.strip()[:200]}")
+        return None
+    out = []
+    for line in proc.stdout.splitlines():
+        try:
+            entry = json.loads(line)
+            msg = entry.get("MESSAGE")
+            if isinstance(msg, list):
+                msg = bytes(msg).decode("utf-8", "replace")
+            out.append((int(entry["__REALTIME_TIMESTAMP"]) / 1e6, msg or "", entry.get("__CURSOR")))
+        except (ValueError, KeyError, TypeError):
+            continue
+    return out
+
+
+def relay_rows(keys: list[str]) -> list[dict] | None:
+    """The Jetson's forced command reads the keys from stdin, prints one JSON row per mention."""
+    try:
+        proc = subprocess.run(["ssh", "-i", str(SECRETS / "jetson-watch.key"), "-o", "BatchMode=yes",
+                               "-o", "ConnectTimeout=10", JETSON], input="\n".join(keys) + "\n",
+                              capture_output=True, text=True, timeout=60)
+        if proc.returncode:
+            raise RuntimeError(proc.stderr.strip()[:200])
+        return [json.loads(line) for line in proc.stdout.splitlines() if line.strip()]
+    except Exception as e:  # noqa: BLE001
+        log(f"relay unreadable: {e}")
+        return None
+
+
+def crew() -> tuple[str, dict[str, str], dict[str, set[str]], set[str]]:
+    import yaml  # the Spark's python3-yaml, as sync-canvases uses
+    allow = yaml.safe_load((ROOT / "crew/allowlist.yaml").read_text())
+    manifest = yaml.safe_load((ROOT / "crew/manifest.yaml").read_text())["agents"]
+    owner = allow["owner"]
+    keys = {r: k for r, k in allow["members"].items() if r in manifest}
+    answered = {r: {owner, *[a for a in str(allow["allowlists"].get(r, "")).split(",") if a]} for r in keys}
+    local = {r for r, a in manifest.items() if a.get("provider") in ("ollama", "tensorfold")}
+    return owner, keys, answered, local
+
+
+def channel(name: str) -> str:
+    import yaml
+    for c in yaml.safe_load((ROOT / "crew/channels.yaml").read_text())["channels"]:
+        if c["name"] == name:
+            return c["id"]
+    raise RuntimeError(f"#{name} is not in crew/channels.yaml")
+
+
+def post_buzz(text: str, owner: str) -> None:
+    env = dict(os.environ)
+    env["BUZZ_RELAY_URL"] = RELAY_URL
+    env["BUZZ_PRIVATE_KEY"] = (SECRETS / "buzz.key").read_text().strip()
+    config = json.loads(pathlib.Path("/etc/nostromo/campaign-broker.json").read_text())
+    env["BUZZ_AUTH_TAG"] = config["watcher_auth_tag"]
+    # The owner only: a crew mention would start a turn.
+    proc = subprocess.run([BUZZ, "messages", "send", "--channel", channel("nostromo"), "--mention", owner,
+                           "--content", "-"], input=text, text=True, capture_output=True, env=env, timeout=30)
+    if proc.returncode or json.loads(proc.stdout or "{}").get("accepted") is not True:
+        raise RuntimeError("Buzz did not accept the post")
+
+
+def post_ntfy(text: str) -> None:
+    topic = (SECRETS / "ntfy-topic").read_text().strip()
+    req = urllib.request.Request(f"https://ntfy.sh/{topic}", data=text.encode(), method="POST",
+                                 headers={"Title": "Nostromo comms-watch", "Priority": "high"})
+    with urllib.request.urlopen(req, timeout=20) as resp:
+        if resp.status >= 300:
+            raise RuntimeError(f"ntfy answered {resp.status}")
+
+
+def tick(now: float, write: bool, out=None) -> dict:
+    owner, keys, answered, local = crew()
+    path = STATE / "watch.json"
+    state = load(path)
+    units = {r: unit_status(r, r in local) for r in keys}
+    running = [r for r, (u, s, i) in units.items() if u and u["active"] and s and i]
+    # The relay first, then the journals: a mention stored after the relay read can't be admitted
+    # before it, and an admission read first waits as a credit for the mention to appear.
+    relay = relay_rows([keys[r] for r in running]) if running else []
+    journals = {}
+    for r in running:
+        unit, started, invocation = units[r]
+        journals[r] = read_journal(r, (state.get("roles", {}).get(r) or {}).get("tracker"), started, invocation)
+    state = tick_state(state, now, keys, units, journals, relay, keys, answered)
+    state["owner"] = owner
+    if write:
+        state["outbox"] = deliver(state["outbox"], lambda text: post_buzz(text, owner), post_ntfy, now)
+        save(path, state)
+        for role, rec in state["roles"].items():  # the readable signal, for crewctl and the canvas
+            t = rec.get("tracker") or {}
+            save(STATE / f"{role}.json", {
+                "role": role, "state": rec.get("state"), "evidence": rec.get("evidence"), "at": et(now),
+                "incident": rec.get("incident"), "last_ping": et(t.get("last_ping")),
+                "last_admitted": et(t.get("last_admitted")), "last_returned": et(t.get("last_returned")),
+                "outstanding_mentions": sum(len(p) for p in t.get("pending", {}).values()),
+                "work_since": et(t.get("work_since")) if t.get("work_since") else None,
+                "metric_refused": t.get("metric_refused", 0)})
+    if out:
+        for role, rec in state["roles"].items():
+            print(f"{role:8} {rec.get('state', '-'):14} {rec.get('evidence', '')}", file=out)
+        print(f"{WATCH}: {state['watch'].get('state')}; outbox {len(state['outbox'])} undelivered", file=out)
+    return state
+
+
+def failed_tick(now: float, error: str) -> None:
+    """A tick that failed outright still advances the watch's blindness and delivers the outbox, posting
+    as the owner last known (if none, the post fails and the items go to ntfy). Raises, having saved
+    nothing, when the saved state can't be used."""
+    path = STATE / "watch.json"
+    state = load(path)
+    state = tick_state(state, now, {}, {}, {}, None, {}, {}, tick_error=error)
+    owner = state.get("owner")
+
+    def post(text):
+        if not owner:
+            raise RuntimeError("no owner known to mention")
+        post_buzz(text, owner)
+    state["outbox"] = deliver(state["outbox"], post, post_ntfy, now)
+    save(path, state)
+
+
+def saved_state_fault(now: float, error: str | None) -> None:
+    """Report a saved state that has been unusable for BLIND_BOUND, and its recovery, from memory alone.
+    error is None when this tick used the saved state."""
+    if error is None:
+        FAULT["since"] = None
+    elif FAULT["since"] is None:
+        FAULT["since"] = now
+    if error is None or now - FAULT["since"] >= BLIND_BOUND:
+        FAULT["incident"] = incident_step(FAULT["incident"], "blind" if error else "ok", (error or "")[:200],
+                                          SAVED, now, FAULT["outbox"])
+    if not FAULT["outbox"]:
+        return
+
+    def post(text):
+        post_buzz(text, crew()[0])  # the saved owner is in the file that can't be read
+    FAULT["outbox"] = deliver(FAULT["outbox"], post, post_ntfy, now)
+
+
+def run_tick(now: float) -> None:
+    fault = None
+    try:
+        tick(now, write=True)
+    except Exception as e:  # noqa: BLE001 - the watch must outlive one bad tick
+        log(f"tick failed: {e}")
+        try:
+            failed_tick(now, f"{type(e).__name__}: {e}")
+        except Exception as e2:  # noqa: BLE001
+            log(f"the saved state can't be used, and is left as it is: {e2}")
+            fault = f"{type(e2).__name__}: {e2}"
+    try:
+        saved_state_fault(now, fault)
+    except Exception as e:  # noqa: BLE001
+        log(f"reporting on the saved state failed: {e}")
+
+
+def main(argv: list[str]) -> int:
+    if "--print" in argv:
+        tick(time.time(), write=False, out=sys.stdout)
+        return 0
+    if "--once" in argv:
+        run_tick(time.time())
+        return 0
+    log(f"watching; bounds {BOUNDS}, re-notify every {REPOST} s, blind after {BLIND_BOUND} s")
+    while True:
+        run_tick(time.time())
+        time.sleep(TICK)
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

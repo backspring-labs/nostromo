@@ -1,0 +1,32 @@
+# B0's communication health signal, silent-failure detection and escalation (commissioning plan
+# §2.2, conditions 3-5). See infrastructure/spark/bin/comms-watch and docs/specs/b0-health-signal.md.
+#
+# Runs as mother, as campaign-watch does: her Buzz key posts the escalation to #nostromo (D4). No model
+# and no Mother turn. SupplementaryGroups grants this one process read access to the crew units'
+# journal, without adding mother to that group for anything else.
+#
+# Install:  sudo bash "$C/infrastructure/spark/bin/install-comms-watch.sh", from a root-owned clone
+#           "$C" (docs/runbooks/deployment.md), never from /opt/nostromo
+
+[Unit]
+Description=Nostromo comms watch (B0: crew communication health, detection, escalation)
+Documentation=https://github.com/backspring-labs/nostromo
+After=network-online.target
+Wants=network-online.target
+
+StartLimitIntervalSec=300
+StartLimitBurst=10
+
+[Service]
+Type=simple
+User=mother
+SupplementaryGroups=systemd-journal
+ExecStart=/opt/nostromo/current/infrastructure/spark/bin/comms-watch
+Restart=always
+RestartSec=10s
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=nostromo-comms-watch
+
+[Install]
+WantedBy=multi-user.target
