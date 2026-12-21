@@ -40,3 +40,28 @@ def test_rust_log_is_always_set():
     text = LAUNCHER.read_text()
     assert "unset RUST_LOG" not in text
     assert len(re.findall(r"^export RUST_LOG=", text, re.M)) == 1
+
+
+def _default_level(provider):
+    """The launcher's own default, for a role of this provider, with nothing set in the environment."""
+    lines = LAUNCHER.read_text().splitlines()
+    start = next(i for i, l in enumerate(lines) if l.startswith("LOCAL_PROVIDER="))
+    end = next(i for i, l in enumerate(lines) if l.startswith(': "${NOSTROMO_LOG_LEVEL:='))
+    block = "\n".join(lines[start:end + 1])
+    return subprocess.run(["bash", "-c", f'PROVIDER={provider}\n{block}\nprintf "%s" "$NOSTROMO_LOG_LEVEL"'],
+                          capture_output=True, text=True, check=True, env={"PATH": "/usr/bin:/bin"}).stdout
+
+
+def test_every_role_defaults_to_debug_local_ones_included():
+    # B0's health signal reads admitted events, finished turns and relay pings, logged only at debug.
+    # D1 (2026-12-20): Mother (tensorfold) and Brett (ollama) were at info and could not be watched.
+    for provider in ("tensorfold", "ollama", "anthropic", "openai"):
+        assert _default_level(provider) == "debug", provider
+
+
+def test_an_explicit_level_still_wins():
+    lines = LAUNCHER.read_text().splitlines()
+    line = next(l for l in lines if l.startswith(': "${NOSTROMO_LOG_LEVEL:='))
+    out = subprocess.run(["bash", "-c", f'{line}\nprintf "%s" "$NOSTROMO_LOG_LEVEL"'], capture_output=True,
+                         text=True, check=True, env={"PATH": "/usr/bin:/bin", "NOSTROMO_LOG_LEVEL": "info"}).stdout
+    assert out == "info"
