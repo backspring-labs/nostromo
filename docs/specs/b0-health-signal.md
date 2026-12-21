@@ -92,37 +92,47 @@ The signal is `relay_newest_for_role − last_admitted`, with the other fields f
 written each minute to `/opt/nostromo/state/comms/<role>.json` and logged, so `crewctl` and the canvas
 can show it.
 
-**Condition 4, detection.** A role is in one of four states:
+**Condition 4, detection.** Revised after review of #82 (2026-12-20). The service's state persists
+across ticks and restarts (`/opt/nostromo/state/comms/watch.json`). Three things are judged, each ok,
+failing or unknown:
 
-| State | Rule (bounds are decision D3) |
-|---|---|
-| `unreachable` | no `sent ping to relay` for 3 min (6 missed pings), or the last connection line is a loss with no `connected` after it for 3 min |
-| `not_receiving` | the relay holds a mention by an answered author, created more than 3 min ago, newer than `last_admitted` |
-| `not_consuming` | `last_admitted` is newer than `last_returned` by more than `idle_timeout` + 5 min (15 min), with no `idle clock reset` progress line in that time |
-| `healthy` | none of the above |
+| Judged | Failing state | Rule (bounds are decision D3) |
+|---|---|---|
+| connection | `unreachable` | no `sent ping to relay` for 3 min, or a connection lost and not back for 3 min; or enabled, not paused and not running |
+| receiving | `not_receiving` | Each mention by an answered author, received after the harness started, is outstanding until an `admitted event` in its channel, at or after it (30 s clock slack), accounts for it. Failing once the **oldest** outstanding mention is 3 min old; later mentions never postpone it. |
+| consuming | `not_consuming` | Work is outstanding while an agent is claimed, the queue is non-empty, or an admission has had no dispatch after it. Failing when it has been outstanding 15 min with no progress (a tool call, a finished model call, a finished turn). New admissions never move the deadline. |
 
-- **`unreachable` and `not_receiving` are the "silent failure" in the plan's first clause.**
-  `not_consuming` is its second clause.
-- **A harness below debug is `unwatched`, not a failure.** At `info` it logs no ping, so it would
-  read as unreachable. Measured: Mother and Brett did, before D1. The launcher's own start line
-  names the level, and the state is reported, never posted.
+- **The state** is the first failing one; else `degraded` if any evidence is missing; else `healthy`.
+- **All three need the journal.** An unreadable journal gives `degraded`: nothing fails and nothing
+  recovers.
+- **An unreadable relay** keeps already-known overdue mentions failing, and otherwise gives
+  `degraded`.
+- **What the journal can't establish:** the admission line names a channel, not an event. So matching
+  is by channel and time, not identity. An admission of something the relay query doesn't count can
+  account for a lost mention in the same channel at about the same time. The window is bounded by
+  the slack and a 10-min credit life.
 - **A paused role is not a failure.** Roles stopped by budget-watch, by `crewctl mode counted`, or
-  disabled are reported as `paused` or `stopped`, with the reason, and never escalated.
-- **systemd's "active" is read only to tell `stopped` from the rest.** It never makes a role healthy.
+  disabled are reported as `paused` or `disabled`, never escalated.
+- **A harness below debug is `unwatched`.**
+- **systemd's "active"** never makes a role healthy.
 
 **Condition 5, escalation.**
-- **On each transition** into a failure state, the service posts once to `#nostromo`, mentioning
-  the owner. The post names:
-  - the role and the state;
-  - the evidence (the timestamps, and the event's channel and age);
-  - the bound it crossed.
-- **On recovery,** it posts once more. A role that stays failed is not re-posted every minute, only
-  once an hour.
-- **Posting** uses `buzz messages send` through the relay's HTTP API, as `campaign-watch` does.
-- **What it doesn't depend on:** the failing role's harness, and Mother's model.
+- **Incidents:**
+  - **Opening:** a failing state opens an incident, or changes the one open.
+  - **Closing:** only `healthy` closes it. Missing evidence, a pause or a lowered log level never do.
+  - **Notification:** on opening, on each change, hourly while open, and once on closing.
+- **The outbox:** notifications go into a persisted outbox and are posted in order to `#nostromo`,
+  mentioning the owner only, through `buzz messages send` as campaign-watch does (D4).
+  - **Order holds:** a post Buzz refuses holds back the rest, so a failure always precedes its
+    recovery.
+  - **Each item records** what was attempted, separately from what was delivered.
+- **Monitoring blindness:** the relay, or a role's journal, unreadable for 10 min opens the watch's
+  own `comms-watch blind` incident, notified the same way.
+- **What escalation doesn't depend on:** the failing role's harness, and Mother's model.
 
-**The relay itself down** is the one case Buzz can't carry. The service then records the escalation,
-retries, and delivers it through the out-of-band path (decision D5) if there is one.
+**The relay itself down** is the one case Buzz can't carry. The first time an item can't be posted, its
+minimal form is pushed once to the owner's ntfy topic (D5): the subject, the state and the times,
+nothing else. The item stays queued for `#nostromo`.
 
 **Testing,** per the plan, on the rehearsal relay, never the live one. `rehearse-b0.sh`'s topology gets
 a third phase that seeds each failure against the crew's harness:
@@ -180,6 +190,16 @@ The evaluator is a pure function of journal lines and relay rows, so its unit te
     target lacks would fail every restore. So the fixed, root-owned query instead runs as the relay's
     user, in a session forced read-only (`default_transaction_read_only=on`). On the live relay,
     that session refuses even `CREATE TEMP TABLE`.
+  - **The residual privilege:** the query connects as `buzz`, the tables' owner. What contains that is
+    the path:
+    - the key is `restrict`ed to one forced command;
+    - sudoers allows one root-owned file;
+    - the file takes only up to 16 lowercase hex keys, within 10 s;
+    - it runs one read-only statement with a timeout.
+
+    The review of #82 accepted this in principle.
+  - **Verified over a real SSH path,** with the real installer in a throwaway container
+    (`verify-relay-mentions-ssh.sh`): 10 of 10 checks pass.
   - **Alternative, rejected:** a monitoring Buzz identity added to the crew's channels. It can't see
     the roles' DMs, and it would be a production identity and membership change.
 - **D3. The bounds.**
