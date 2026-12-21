@@ -1,0 +1,426 @@
+#!/usr/bin/python3 -I
+"""comms-watch — B0's communication health signal, silent-failure detection and escalation
+(commissioning plan §2.2, conditions 3–5; design: docs/specs/b0-health-signal.md).
+
+Runs as the service nostromo-comms-watch, as `mother`, beside campaign-watch. No model and no Mother
+turn: a deterministic loop. Once a minute, for every enabled crew role, it reads:
+  - the role's harness journal, since its unit last started: the last relay ping, admitted event,
+    finished turn and progress line, and the connection's losses and returns (buzz-acp at debug,
+    which the launcher sets for every role, D1);
+  - the relay: the newest kind:9 mention of the role, received in a channel it belongs to, from an
+    author it answers (the owner, or its line in crew/allowlist.yaml). A fixed read-only query on the
+    Jetson, over ssh to a forced command (D2, nostromo-relay-mentions);
+  - systemd, only to tell a stopped role from a running one. "active" never makes a role healthy.
+
+and puts the role in one state (bounds D3):
+  unreachable     running, but no relay ping for 3 min, or its connection lost and not back for 3 min;
+                  or enabled, not paused, and not running at all
+  not_receiving   the relay holds a mention for it, received more than 3 min ago, that it never admitted
+  not_consuming   it admitted an event and has finished no turn, with no progress, for 15 min
+  healthy         none of those
+  paused          stopped on purpose: by budget-watch, or a local role in the Spark's counted mode
+  unwatched       running, but its harness logs below debug, so the signal can't be read (never posted)
+  disabled        the owner disabled the unit (Lambert)
+
+Each role's signal is written to /opt/nostromo/state/comms/<role>.json every minute. On a change into
+a failure state it posts once to #nostromo, mentioning the owner, as Mother's key (D4, as campaign-
+watch does), and once more on recovery; an open failure is re-posted hourly. If Buzz can't take a
+post, the same text goes to the owner's ntfy topic (D5), and the post is retried on later ticks.
+
+The per-turn NIP-AM refusal ("POST /events returned non-retriable HTTP 403", "NIP-AM: publish
+failed") is counted separately and is never a failure or a turn.
+
+Usage: comms-watch              run as the service
+       comms-watch --once       one tick: evaluate, write state, escalate; then exit
+       comms-watch --print      one tick, print the signal table, change nothing (needs the same access)
+"""
+from __future__ import annotations
+
+import dataclasses
+import datetime as dt
+import json
+import os
+import pathlib
+import re
+import subprocess
+import sys
+import time
+import urllib.request
+
+ROOT = pathlib.Path(__file__).resolve().parents[3]
+STATE = pathlib.Path(os.environ.get("NOSTROMO_COMMS_STATE", "/opt/nostromo/state/comms"))
+MODE_FILE = pathlib.Path("/opt/nostromo/state/spark-mode")
+BUDGET_STATE = pathlib.Path("/opt/nostromo/state/budget")
+SECRETS = pathlib.Path.home() / ".config/nostromo/secrets"
+BUZZ = "/opt/nostromo/runtime/bin/buzz"
+RELAY_URL = "wss://nostromo.backspring.xyz"
+JETSON = os.environ.get("NOSTROMO_COMMS_JETSON", "nostromo-watch@nano")
+TICK = 60
+
+# D3, adopted 2026-12-20. Twice the worst recovery measured on the rehearsal relay (about 85 s after
+# a silent cut) for the first two; the harness's idle timeout plus five minutes for the third.
+BOUNDS = {"unreachable": 180, "not_receiving": 180, "not_consuming": 900}
+REPOST = 3600
+# The relay's received_at and this host's journal clock are different machines' clocks.
+CLOCK_SLACK = 30
+FAILURES = ("unreachable", "not_receiving", "not_consuming")
+
+ANSI = re.compile(r"\x1b\[[0-9;]*m")
+# The launcher's own line at start: "launch-<role>: log level warn,buzz_acp=debug".
+LOG_LEVEL = re.compile(r"^launch-[a-z]+: log level (\S+)")
+HEX64 = re.compile(r"^[0-9a-f]{64}$")
+# What buzz-acp at cc28660 logs, verbatim (docs/specs/b0-health-signal.md §1).
+LINES = [
+    ("ping", re.compile(r"sent ping to relay")),
+    ("admitted", re.compile(r"admitted event")),
+    ("returned", re.compile(r"agent_returned")),
+    ("progress", re.compile(r"idle clock reset")),
+    ("lost", re.compile(r"relay connection lost|relay event stream ended|relay reconnect failed")),
+    ("connected", re.compile(r"connected to relay at")),
+    ("metric_refused", re.compile(r"POST /events returned non-retriable HTTP 403|NIP-AM: publish failed")),
+]
+
+
+def log(msg: str) -> None:
+    print(f"comms-watch: {msg}", flush=True)
+
+
+def iso(ts: float | None) -> str | None:
+    if ts is None:
+        return None
+    return dt.datetime.fromtimestamp(ts, dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def et(ts: float | None) -> str:
+    if ts is None:
+        return "never"
+    try:
+        from zoneinfo import ZoneInfo
+        return dt.datetime.fromtimestamp(ts, ZoneInfo("America/New_York")).strftime("%H:%M:%S ET")
+    except Exception:  # noqa: BLE001 - a missing tz database must not stop the watch
+        return iso(ts)
+
+
+# --- the harness side ---------------------------------------------------------------------------
+
+@dataclasses.dataclass
+class Harness:
+    """What one role's journal says, since its unit last started."""
+    started: float
+    last_ping: float | None = None
+    last_admitted: float | None = None
+    last_returned: float | None = None
+    last_progress: float | None = None
+    last_lost: float | None = None
+    last_connected: float | None = None
+    metric_refused: int = 0
+    log_level: str | None = None
+
+    def feed(self, ts: float, message: str) -> None:
+        message = ANSI.sub("", message)
+        level = LOG_LEVEL.search(message)
+        if level:
+            self.log_level = level.group(1)
+            return
+        for kind, pattern in LINES:
+            if pattern.search(message):
+                if kind == "metric_refused":
+                    self.metric_refused += 1
+                else:
+                    setattr(self, f"last_{kind}", max(ts, getattr(self, f"last_{kind}") or ts))
+                return
+
+
+# --- the relay side -----------------------------------------------------------------------------
+
+def newest_for_role(rows: list[dict], role_key: str, answered: set[str], since: float) -> dict | None:
+    """The newest mention of the role, by an author it answers, received after its harness started.
+    rows: {"recipient", "author", "received", "channel"}, one per (recipient, author), as the Jetson's
+    query returns them."""
+    best = None
+    for r in rows:
+        if r["recipient"] != role_key or r["author"] == role_key or r["author"] not in answered:
+            continue
+        if r["received"] < since:
+            continue
+        if best is None or r["received"] > best["received"]:
+            best = r
+    return best
+
+
+# --- the evaluation -----------------------------------------------------------------------------
+
+def evaluate(h: Harness | None, relay_newest: dict | None, unit: dict, now: float,
+             bounds: dict = BOUNDS) -> tuple[str, str]:
+    """(state, evidence) for one role. Pure: everything it needs is passed in.
+
+    unit: {"enabled": bool, "active": bool, "paused": str|None}. `paused` names why a stopped role is
+    meant to be down (budget-watch, counted mode); a running role is never judged by it."""
+    if not unit["enabled"]:
+        return "disabled", "the unit is disabled"
+    if not unit["active"]:
+        if unit.get("paused"):
+            return "paused", unit["paused"]
+        return "unreachable", "enabled and not paused, but its harness is not running"
+    h = h or Harness(started=now)
+    if h.log_level and "buzz_acp=debug" not in h.log_level:
+        # At info the harness logs no ping, admission or finished turn: judging it would be a false
+        # alarm. Reported, never escalated (D1 sets debug for every role).
+        return "unwatched", f"its harness logs at {h.log_level}, which records none of the signal's lines"
+    seen = h.last_ping or h.started
+    if now - seen > bounds["unreachable"]:
+        return "unreachable", (f"no relay ping for {int(now - seen)} s (last {et(h.last_ping)}; "
+                               f"bound {bounds['unreachable']} s)")
+    if h.last_lost and (not h.last_connected or h.last_connected < h.last_lost) \
+            and now - h.last_lost > bounds["unreachable"]:
+        return "unreachable", (f"relay connection lost at {et(h.last_lost)} and not back after "
+                               f"{int(now - h.last_lost)} s (bound {bounds['unreachable']} s)")
+    if relay_newest:
+        got = h.last_admitted or 0
+        received = relay_newest["received"]
+        if received > got + CLOCK_SLACK and now - received > bounds["not_receiving"]:
+            return "not_receiving", (
+                f"the relay holds a mention received {et(received)} in channel {relay_newest['channel']} "
+                f"that it has not admitted (last admitted {et(h.last_admitted)}; bound "
+                f"{bounds['not_receiving']} s)")
+    if h.last_admitted and (not h.last_returned or h.last_returned < h.last_admitted):
+        busy_since = max(h.last_admitted, h.last_progress or 0)
+        if now - busy_since > bounds["not_consuming"]:
+            return "not_consuming", (
+                f"admitted an event at {et(h.last_admitted)} and has finished no turn, with no progress "
+                f"since {et(busy_since)} ({int(now - busy_since)} s; bound {bounds['not_consuming']} s)")
+    return "healthy", ""
+
+
+def decide(previous: dict | None, state: str, now: float) -> str | None:
+    """What to post: "failure", "repeat", "recovery" or nothing. previous is the saved record."""
+    before = (previous or {}).get("state")
+    posted = (previous or {}).get("posted_at")
+    if state in FAILURES:
+        if before != state or not posted:
+            return "failure"
+        if now - posted >= REPOST:
+            return "repeat"
+        return None
+    if before in FAILURES and state == "healthy":
+        return "recovery"
+    return None
+
+
+def message(role: str, state: str, evidence: str, kind: str, since: float | None, now: float) -> str:
+    if kind == "recovery":
+        return (f"[comms-watch, automated] {role} has recovered and is healthy again "
+                f"(failed since {et(since)}).")
+    what = {"unreachable": "is unreachable", "not_receiving": "is not receiving events",
+            "not_consuming": "is not consuming messages"}[state]
+    lead = "still " if kind == "repeat" else ""
+    return (f"[comms-watch, automated] {role} {lead}{what}: {evidence}. "
+            f"Failing since {et(since)}. systemd is not the signal; this is from its journal and the relay.")
+
+
+# --- input and output on the Spark ---------------------------------------------------------------
+
+def systemctl_show(role: str) -> dict:
+    out = subprocess.run(["systemctl", "show", f"nostromo@{role}", "-p", "ActiveState", "-p",
+                          "UnitFileState", "-p", "ActiveEnterTimestamp", "-p", "InvocationID"],
+                         capture_output=True, text=True, timeout=20).stdout
+    return dict(line.split("=", 1) for line in out.splitlines() if "=" in line)
+
+
+def unit_status(role: str, local: bool) -> tuple[dict, float | None, str]:
+    show = systemctl_show(role)
+    enabled = show.get("UnitFileState") in ("enabled", "enabled-runtime")
+    active = show.get("ActiveState") in ("active", "activating", "reloading")
+    paused = None
+    if not active:
+        budget = BUDGET_STATE / f"{role}.json"
+        if budget.exists():
+            paused = f"paused by budget-watch ({budget.name})"
+        elif local and MODE_FILE.exists() and MODE_FILE.read_text().strip() == "counted":
+            paused = "a local role, stopped in the Spark's counted mode"
+    started = None
+    stamp = show.get("ActiveEnterTimestamp", "")
+    if active and stamp:
+        parsed = subprocess.run(["date", "-d", stamp, "+%s"], capture_output=True, text=True).stdout.strip()
+        started = float(parsed) if parsed.isdigit() else None
+    return {"enabled": enabled, "active": active, "paused": paused}, started, show.get("InvocationID", "")
+
+
+# Each role's journal is read incrementally: from its unit's start once, then from the saved cursor.
+# A new invocation (a restart) starts over. Re-reading weeks of 30 s pings every minute would not be.
+_CACHE: dict[str, tuple[str, Harness, str | None]] = {}
+
+
+def read_journal(role: str, since: float, invocation: str) -> Harness:
+    cached = _CACHE.get(role)
+    if cached and cached[0] == invocation:
+        _, h, cursor = cached
+        args = ["--after-cursor", cursor] if cursor else ["--since", f"@{int(since)}"]
+    else:
+        h, cursor, args = Harness(started=since), None, ["--since", f"@{int(since)}"]
+    proc = subprocess.run(["journalctl", "-u", f"nostromo@{role}", *args, "-o", "json", "--no-pager"],
+                          capture_output=True, text=True, timeout=120)
+    for line in proc.stdout.splitlines():
+        try:
+            entry = json.loads(line)
+        except ValueError:
+            continue
+        msg = entry.get("MESSAGE")
+        if isinstance(msg, list):
+            msg = bytes(msg).decode("utf-8", "replace")
+        h.feed(int(entry["__REALTIME_TIMESTAMP"]) / 1e6, msg or "")
+        cursor = entry.get("__CURSOR", cursor)
+    _CACHE[role] = (invocation, h, cursor)
+    return h
+
+
+def relay_rows(keys: list[str]) -> list[dict]:
+    """The Jetson's forced command reads the keys from stdin and prints one JSON row per line."""
+    proc = subprocess.run(["ssh", "-i", str(SECRETS / "jetson-watch.key"), "-o", "BatchMode=yes",
+                           "-o", "ConnectTimeout=10", JETSON], input="\n".join(keys) + "\n",
+                          capture_output=True, text=True, timeout=60)
+    if proc.returncode:
+        raise RuntimeError(f"relay query failed: {proc.stderr.strip()[:200]}")
+    return [json.loads(line) for line in proc.stdout.splitlines() if line.strip()]
+
+
+def crew() -> tuple[str, dict[str, str], dict[str, set[str]], set[str]]:
+    """The owner, each role's key, the authors each role answers, and the local roles."""
+    import yaml  # the Spark's python3-yaml, as sync-canvases uses
+    allow = yaml.safe_load((ROOT / "crew/allowlist.yaml").read_text())
+    manifest = yaml.safe_load((ROOT / "crew/manifest.yaml").read_text())["agents"]
+    owner = allow["owner"]
+    keys = {r: k for r, k in allow["members"].items() if r in manifest}
+    answered = {r: {owner, *[a for a in str(allow["allowlists"].get(r, "")).split(",") if a]} for r in keys}
+    local = {r for r, a in manifest.items() if a.get("provider") in ("ollama", "tensorfold")}
+    return owner, keys, answered, local
+
+
+def channel(name: str) -> str:
+    import yaml
+    for c in yaml.safe_load((ROOT / "crew/channels.yaml").read_text())["channels"]:
+        if c["name"] == name:
+            return c["id"]
+    raise RuntimeError(f"#{name} is not in crew/channels.yaml")
+
+
+def post_buzz(text: str, owner: str) -> None:
+    env = dict(os.environ)
+    env["BUZZ_RELAY_URL"] = RELAY_URL
+    env["BUZZ_PRIVATE_KEY"] = (SECRETS / "buzz.key").read_text().strip()
+    config = json.loads(pathlib.Path("/etc/nostromo/campaign-broker.json").read_text())
+    env["BUZZ_AUTH_TAG"] = config["watcher_auth_tag"]
+    # The owner only: a crew mention would start a turn.
+    proc = subprocess.run([BUZZ, "messages", "send", "--channel", channel("nostromo"), "--mention", owner,
+                           "--content", "-"], input=text, text=True, capture_output=True, env=env, timeout=30)
+    if proc.returncode or json.loads(proc.stdout or "{}").get("accepted") is not True:
+        raise RuntimeError("Buzz did not accept the post")
+
+
+def post_ntfy(text: str) -> None:
+    topic = (SECRETS / "ntfy-topic").read_text().strip()
+    req = urllib.request.Request(f"https://ntfy.sh/{topic}", data=text.encode(), method="POST",
+                                 headers={"Title": "Nostromo comms-watch", "Priority": "high"})
+    with urllib.request.urlopen(req, timeout=20) as resp:
+        if resp.status >= 300:
+            raise RuntimeError(f"ntfy answered {resp.status}")
+
+
+def step(previous: dict | None, state: str, evidence: str, role: str, now: float) -> tuple[dict, str | None]:
+    """The saved bookkeeping after this tick, and the text to post if any. Pure."""
+    prev = previous or {}
+    failing_since = prev.get("failing_since") if prev.get("state") in FAILURES else None
+    if state in FAILURES and failing_since is None:
+        failing_since = now
+    kind = decide(previous, state, now)
+    text = message(role, state, evidence, kind, failing_since, now) if kind else None
+    keep = {"failing_since": failing_since if state in FAILURES else None,
+            "posted_at": prev.get("posted_at") if state in FAILURES else None,
+            "undelivered": prev.get("undelivered")}
+    return keep, text
+
+
+def tick(now: float, write: bool, out=None) -> list[dict]:
+    owner, keys, answered, local = crew()
+    units = {r: unit_status(r, r in local) for r in keys}
+    running = [r for r, (u, _, _) in units.items() if u["active"]]
+    rows, relay_error = [], None
+    try:
+        rows = relay_rows([keys[r] for r in running]) if running else []
+    except Exception as e:  # noqa: BLE001 - one unreadable source is reported, not fatal
+        relay_error = str(e)
+        log(relay_error)
+    report = []
+    for role, (unit, started, invocation) in units.items():
+        h = read_journal(role, started, invocation) if unit["active"] and started else None
+        # Without the relay's answer, not_receiving can't be judged; the other states still can.
+        newest = newest_for_role(rows, keys[role], answered[role], started) if h else None
+        state, evidence = evaluate(h, newest, unit, now)
+        path = STATE / f"{role}.json"
+        previous = json.loads(path.read_text()) if path.exists() else None
+        keep, text = step(previous, state, evidence, role, now)
+        record = {
+            "role": role, "state": state, "evidence": evidence, "at": iso(now), "invocation": invocation,
+            "last_ping": iso(h.last_ping) if h else None, "last_admitted": iso(h.last_admitted) if h else None,
+            "last_returned": iso(h.last_returned) if h else None,
+            "relay_newest_for_role": iso(newest["received"]) if newest else None,
+            "signal_s": (int(newest["received"] - (h.last_admitted or 0)) if newest and h else None),
+            "metric_refused": h.metric_refused if h else 0, "relay_error": relay_error, **keep,
+        }
+        if write:
+            if text:
+                record.update(deliver(text, owner, push=True))
+            elif record.get("undelivered"):
+                record.update(deliver(record["undelivered"], owner, push=False))
+            STATE.mkdir(parents=True, exist_ok=True)
+            tmp = path.with_suffix(".tmp")
+            tmp.write_text(json.dumps(record, indent=1))
+            tmp.replace(path)
+        report.append(record)
+    if out:
+        for r in report:
+            print(f"{r['role']:8} {r['state']:14} ping {r['last_ping'] or '-':20} admitted "
+                  f"{r['last_admitted'] or '-':20} relay {r['relay_newest_for_role'] or '-':20} "
+                  f"{r['evidence']}", file=out)
+        if relay_error:
+            print(f"relay: {relay_error}", file=out)
+    return report
+
+
+def deliver(text: str, owner: str, push: bool) -> dict:
+    """Buzz first. When Buzz can't take it, the owner's ntfy topic, once (push), and the text is kept
+    to retry on Buzz each tick (push=False), so #nostromo gets the record when the relay is back."""
+    try:
+        post_buzz(text, owner)
+        log(f"posted: {text}")
+        return {"posted_at": time.time(), "undelivered": None}
+    except Exception as e:  # noqa: BLE001
+        log(f"Buzz post failed ({e})")
+    if push:
+        try:
+            post_ntfy(text)
+            log(f"pushed to ntfy: {text}")
+        except Exception as e:  # noqa: BLE001
+            log(f"ntfy push failed too ({e})")
+        return {"posted_at": time.time(), "undelivered": text}
+    return {}
+
+
+def main(argv: list[str]) -> int:
+    if "--print" in argv:
+        tick(time.time(), write=False, out=sys.stdout)
+        return 0
+    if "--once" in argv:
+        tick(time.time(), write=True)
+        return 0
+    log(f"watching; bounds {BOUNDS}, re-post every {REPOST} s")
+    while True:
+        try:
+            tick(time.time(), write=True)
+        except Exception as e:  # noqa: BLE001 - the watch must outlive one bad tick
+            log(f"tick failed: {e}")
+        time.sleep(TICK)
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

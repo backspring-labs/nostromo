@@ -1,0 +1,39 @@
+#!/usr/bin/env bash
+# The one query the Spark's comms-watch may run on the relay (B0 health signal, D2;
+# docs/specs/b0-health-signal.md). Installed root-owned at /usr/local/sbin/nostromo-relay-mentions by
+# install-relay-mentions.sh, and reachable only as the forced command of the `nostromo-watch`
+# account's single key, through one sudoers line.
+#
+# stdin: up to 16 crew pubkeys, one 64-hex per line. Anything else is refused.
+# stdout: one JSON object per (recipient, author): the newest kind:9 mention of the recipient, in a
+#   channel it is a current member of, received in the last day:
+#   {"recipient", "author", "received" (epoch seconds, the relay's received_at), "channel"}
+#
+# Read-only by construction: a fixed SELECT, in a session with default_transaction_read_only=on.
+# No database role or grant is created, because the relay's backups are restored with
+# `pg_restore --exit-on-error` (rehearse-upgrade.sh, rehearse-rollback.sh): a grant to a role the
+# restore target lacks would fail every restore.
+set -euo pipefail
+CONTAINER="${NOSTROMO_RELAY_PG_CONTAINER:-buzz-prod-postgres-1}"
+keys=()
+while IFS= read -r line || [[ -n "$line" ]]; do
+  line="${line//[[:space:]]/}"
+  [[ -z "$line" ]] && continue
+  [[ "$line" =~ ^[0-9a-f]{64}$ ]] || { echo "refused: not a 64-hex pubkey" >&2; exit 2; }
+  keys+=("'$line'")
+  (( ${#keys[@]} <= 16 )) || { echo "refused: more than 16 keys" >&2; exit 2; }
+done
+(( ${#keys[@]} )) || exit 0
+list="$(IFS=,; echo "${keys[*]}")"
+sql="SELECT json_build_object('recipient', m.pubkey_hex, 'author', encode(e.pubkey, 'hex'),
+        'received', extract(epoch from max(e.received_at))::bigint,
+        'channel', (array_agg(m.channel_id::text ORDER BY e.received_at DESC))[1])
+  FROM event_mentions m
+  JOIN events e ON e.id = m.event_id AND e.created_at = m.event_created_at
+  JOIN channel_members c ON c.channel_id = m.channel_id AND c.pubkey = decode(m.pubkey_hex, 'hex')
+                        AND c.removed_at IS NULL
+ WHERE m.pubkey_hex = ANY(ARRAY[$list]) AND m.event_kind = 9
+   AND m.event_created_at > now() - interval '1 day' AND e.deleted_at IS NULL
+ GROUP BY m.pubkey_hex, e.pubkey"
+exec docker exec -i -e PGOPTIONS='-c default_transaction_read_only=on -c statement_timeout=10000' \
+  "$CONTAINER" psql -U buzz -d buzz -qAtX -v ON_ERROR_STOP=1 -c "$sql"
