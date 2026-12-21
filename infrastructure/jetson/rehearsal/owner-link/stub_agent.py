@@ -152,8 +152,11 @@ def act(verb: str, args: list[str], buzz: str, log) -> None:
         except ValueError:
             pass
         if channel:
-            # Once at once, as an agent would, and once after the recipient has had time to subscribe
-            # to the new DM channel: the two tell a subscription race from a refusal.
+            # Once at once without a mention, as an agent might, and once 8 s later with one. The two
+            # differ in mention as well as timing, so they do NOT isolate a subscription race: the
+            # harness acts only on mentioned DMs. A controlled comparison would mention both, in
+            # fresh DM channels, between sibling-authorized identities. The 2026-12-20 evidence
+            # records the race as suspected only.
             record["send"] = run([buzz, "messages", "send", "--channel", channel, "--content", f"ol dm {token}"])
             time.sleep(8)
             record["send_late"] = run([buzz, "messages", "send", "--channel", channel, "--mention", pubkey,

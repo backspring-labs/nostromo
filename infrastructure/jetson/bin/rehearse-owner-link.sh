@@ -10,6 +10,9 @@
 #
 #   rehearse-owner-link.sh <C1..C6|all> [--keep DIR] [--bin DIR]
 #
+#   Exit status: 0 when every configuration asked for completed. `all` runs all six even if some
+#   fail, and exits 1 if any did, naming them.
+#
 #   C1  direct members, untagged profiles, no link (today)
 #   C2  membership removed: admitted through the owner's tag (ViaOwner), link recorded
 #   C3  C2 plus profiles signed with the tag
@@ -35,11 +38,26 @@ while [[ $# -gt 0 ]]; do
     *) echo "unknown argument $1" >&2; exit 2 ;;
   esac
 done
-case "$CONFIG" in C1|C2|C3|C4|C5|C6|all) ;; *) sed -n '2,22p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;; esac
+case "$CONFIG" in C1|C2|C3|C4|C5|C6|all) ;; *) awk 'NR == 1 { next } /^#/ { sub(/^# ?/, ""); print; next } { exit }' "$0"; exit 2 ;; esac
 if [[ "$CONFIG" == all ]]; then
+  # Every configuration runs even when one fails, and the run fails if any did: a configuration that
+  # ended with an error measured nothing, so `all` must not read as a complete matrix.
+  # OL_SELF stands in for this script in the tests; it is not for operators.
+  SELF="${OL_SELF:-$0}"
+  FAILED=()
   for c in C1 C2 C3 C4 C5 C6; do
-    "$0" "$c" ${KEEP:+--keep "$KEEP"} ${BIN_SRC:+--bin "$BIN_SRC"} || echo "== $c ended with an error" >&2
+    rc=0
+    "$SELF" "$c" ${KEEP:+--keep "$KEEP"} ${BIN_SRC:+--bin "$BIN_SRC"} || rc=$?
+    if (( rc != 0 )); then
+      echo "== $c ended with an error (exit $rc)" >&2
+      FAILED+=("$c")
+    fi
   done
+  if (( ${#FAILED[@]} )); then
+    echo "== ${#FAILED[@]} of 6 configurations failed: ${FAILED[*]}" >&2
+    exit 1
+  fi
+  echo "== all 6 configurations completed"
   exit 0
 fi
 

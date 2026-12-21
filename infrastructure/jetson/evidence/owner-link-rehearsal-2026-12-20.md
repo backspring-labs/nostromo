@@ -6,6 +6,15 @@
   `infrastructure/jetson/rehearsal/owner-link/`.
 - **Times** are Eastern.
 
+**Revised after review (2026-12-20, at `2ae5fa4`).**
+- **Revocation (mechanism 7, question 3):** the conclusions overstated protection. They are restated
+  by how the owner is revoked and how the agent is admitted, and relay enforcement is kept apart
+  from the local process.
+- **The DM subscription race** is reclassified as suspected, not established.
+- **`all`** now exits non-zero when any configuration fails.
+
+The measurements themselves are unchanged.
+
 **Nothing live was touched.** That covers the Jetson relay, the crew units, the owner's identity and
 Desktop. No production membership, database row, agent record or credential changed. Nothing was
 posted upstream. No Desktop was launched; the Desktop half waits for the owner's choice of host.
@@ -143,6 +152,8 @@ and the 11 that differ each have a reason:
 - `link` is `users.agent_owner_pubkey` (`owner` or `none`); `member` is `buzz-admin list-members`.
 - `0` in an `rc` row means the `buzz` call succeeded. `3` is the CLI's auth error.
 - `yes`/`no` rows are read from the stub's turn log, or from the owner's own read.
+- **The two `dm:A->B` rows differ in both timing and mention,** so together they don't isolate a
+  timing effect. See "Found along the way".
 - `revoke:*:post-after` is the CLI result of the post that an in-flight turn made **after**
   revocation.
 - `tool-step 1` means the turn's 20-second local tool step finished.
@@ -189,31 +200,57 @@ and the 11 that differ each have a reason:
    - **That decides agent-to-agent DMs.** In a DM the harness ignores the allowlist and admits only the
      owner or a sibling (`author_allowed`, lib.rs). So agentA's DM to agentB was dropped by agentB's
      author gate in C1, C2 and C6 (`is_dm=true`), and delivered in C3–C5.
-7. **Revocation: MEASURED, with the synthetic owner only.** Five things came out of it:
-   - **`buzz-admin remove-member` of the owner closes no socket, in any configuration.** It is the
-     operator CLI writing the database outside the relay process.
-     - Under `ViaOwner` (C2–C4) it does refuse the agent's next post: `403
-       relay_membership_required`.
-     - For direct members (C1, C5, C6) the agent carries on.
-   - **The admin's NIP-43 `kind:9031`,** published through the relay, closes a `ViaOwner` agent's
-     socket at once (C2–C4) and refuses its reconnection ("restricted: you were removed from this
-     relay").
-     - For unlinked direct members (C1, C6) it closes nothing.
-     - **In C5, linked and a direct member again,** the link's sweep closes the socket, but the agent
-       signs straight back in as a `Member` and its post succeeds. There, removing the owner is a
-       momentary disconnect.
-   - **A ban (`kind:9040`) of the owner:**
-     - for a linked agent (C2–C5), C5 included: closes the socket, and the relay refuses its events
-       ("blocked: you are banned from this community");
-     - for an unlinked one (C1, C6): leaves the socket open, but refuses its HTTP writes through the
-       tag cascade.
-   - **The harness process and its local work carry on in every case.** The 20-second tool step
-     finished every time, and the container stayed up. Only what went through the relay was stopped.
-     **Relay revocation is not a process stop;** `crewctl` and systemd stay the emergency stop
-     (strategy §1).
-   - **Reconnection after the owner is restored works without help.** But the harness's reconnect
-     budget is five attempts, so a long revocation may need a harness restart. That is read from the
-     log ("autonomous reconnect attempt 1/5"), not measured to exhaustion.
+7. **Revocation: MEASURED, with the synthetic owner only.** Revoking the owner protects only in
+   some combinations. The result depends on how the owner is revoked and on how the agent is
+   admitted. Three ways to revoke were measured:
+   - **operator removal:** `buzz-admin remove-member`, the operator CLI, which writes the database
+     outside the relay process;
+   - **protocol removal:** the admin's NIP-43 `kind:9031`, published through the relay;
+   - **ban:** `kind:9040`.
+
+   They were measured against three kinds of agent:
+   - **`ViaOwner`:** linked, and not a direct member (C2–C4);
+   - **linked direct member:** C5;
+   - **unlinked direct member:** C1, C6.
+
+   **Relay enforcement,** from the matrix's `revoke:*` rows. "Post" is the post an in-flight turn made
+   after the revocation.
+
+   | Revocation | Agent | Socket closed | Signed back in | Post after revocation |
+   |---|---|---|---|---|
+   | operator removal | `ViaOwner` (C2–C4) | no | no (socket stayed open) | **refused** (`403 relay_membership_required`) |
+   | operator removal | linked direct member (C5) | no | no (socket stayed open) | **succeeded** |
+   | operator removal | unlinked direct member (C1, C6) | no | no (socket stayed open) | **succeeded** |
+   | protocol removal | `ViaOwner` (C2–C4) | **yes** | no: refused ("you were removed from this relay") | **refused** |
+   | protocol removal | linked direct member (C5) | **yes**, by the link's sweep | **yes**, as a `Member` | **succeeded** |
+   | protocol removal | unlinked direct member (C1, C6) | no | no (socket stayed open) | **succeeded** |
+   | ban | `ViaOwner` (C2–C4) | **yes** | no | **refused** ("blocked: you are banned from this community") |
+   | ban | linked direct member (C5) | **yes** | no | **refused** |
+   | ban | unlinked direct member (C1, C6) | no | no (socket stayed open) | **refused** (HTTP, through the tag cascade) |
+
+   **What that means:**
+   - **Only a ban refused the agent's post in every configuration,** and even a ban left an unlinked
+     agent's socket open. The post was an HTTP write. Whether an event sent over that still-open
+     socket is refused was not measured separately.
+   - **Removal, by either route, stops nothing for a direct member,** linked or not. In C1, C5 and C6
+     the agent posted successfully after the owner's removal.
+   - **In C5, protocol removal only interrupted the agent for a moment.** The link's sweep closed the
+     socket, the agent signed straight back in as a `Member`, and its post succeeded. So restoring
+     direct membership (C5) also restores the agent's way around the owner's removal.
+   - **Operator removal never closes a socket.** It refuses later writes only for a `ViaOwner` agent,
+     which depends on the owner's membership for admission.
+   - **After the owner is restored,** every revoked agent signed in again without help
+     (`recovered-after-readd` rising). The harness's reconnect budget is five attempts, so a long
+     revocation may need a harness restart. That is read from the log ("autonomous reconnect attempt
+     1/5"), not measured to exhaustion.
+
+   **The local process is a separate matter.** The relay enforces revocation only on what passes
+   through it. In every revocation and every configuration:
+   - the harness container stayed up (`process` true);
+   - the in-flight turn's 20-second local tool step finished (`tool-step` 1).
+
+   **Relay revocation is not a process stop,** in any combination. `crewctl` and systemd stay the
+   emergency stop (strategy §1).
 
 **No duplicate execution, credential or key migration:** exactly one harness container held each
 agent's key, and no kept file held a key. The kept-log scan refuses to keep any file that holds one.
@@ -232,14 +269,27 @@ agent's key, and no kept file held a key. The kept-log scan refuses to keep any 
      change that.
    - **A mentioned DM from the owner is.**
    - **Agent-to-agent DMs need siblings, that is, tagged profiles,** not the link.
-3. **Revocation:** see mechanism 7.
-   - **Sockets:** closed by the in-protocol removal and by the ban, for linked agents only.
-   - **Reconnection:** refused while revoked, and recovered once restored.
-   - **The process:** always runs on.
-   - **In-flight work:** its local steps finish; its relay writes are refused.
+3. **Revocation:** see mechanism 7 for the table, by how the owner is revoked and how the agent
+   is admitted.
+   - **Sockets:**
+     - **Protocol removal** closes them for linked agents: `ViaOwner` agents, and C5.
+     - **A ban** closes them for linked agents.
+     - **Operator removal** closes none.
+     - **No revocation** closed an unlinked direct member's socket (C1, C6).
+   - **Reconnection:**
+     - **Refused** for `ViaOwner` agents after protocol removal or a ban, and for C5 after a ban.
+     - **Not refused in C5 after protocol removal.** The agent signed back in as a `Member`.
+     - **Recovered without help** once the owner was restored.
+   - **Relay writes after revocation:**
+     - **A ban** refused them in every configuration.
+     - **Removal,** by either route, refused them only for `ViaOwner` agents. Direct members (C1, C5,
+       C6) posted successfully.
+   - **The local process:** always ran on, and its in-flight local step always finished. Revoking at
+     the relay doesn't stop the agent; `crewctl` does.
 4. **What C5 leaves, compared with C1:** the link and every reader of it. The metrics are still
-   accepted, frames still reach the owner, and a ban still closes the socket. The owner's in-protocol
-   removal still closes it too, though the agent signs back in. Tagged profiles and the records stay.
+   accepted, frames still reach the owner, and a ban still closes the socket and refuses the agent's
+   writes. The owner's protocol removal closes the socket too, but the agent signs straight back in
+   as a `Member` and posts. That protects no more than C1 does. Tagged profiles and the records stay.
    What returns to C1 is admission (`Member`): the owner's removal no longer keeps the agent out, and
    `buzz-admin` removal doesn't touch it. **"Rollback" by restoring membership leaves a linked agent, as the
    strategy's §5 says.**
@@ -248,15 +298,27 @@ agent's key, and no kept file held a key. The kept-log scan refuses to keep any 
 
 ## Found along the way
 
-- **A DM subscription race.** The harness subscribes to a new DM channel only when the relay's
-  membership notification arrives, about 0.04 s after the channel opens, with a `since` filter.
-  A message sent at once, as an agent sending straight after `dms open` does, can land before it.
-  In C1's first run, agentA's immediate DM to agentB never reached B, even after B resubscribed.
-  It's masked here by the mention rule, which drops the unmentioned DM anyway, but it is a real
-  window.
+- **A suspected DM subscription race (not established).** Reading the harness, it subscribes to a
+  new DM channel only when the relay's membership notification arrives, with a `since` filter. In
+  the logs that notification came about 0.04 s after the channel opened. So a message sent straight
+  after `dms open` might land before the subscription. **The run doesn't show it.**
+  - **The immediate and delayed DMs differ in two ways at once.** The immediate DM was sent without
+    a mention, and the delayed one, 8 s later, with a mention (`stub_agent.py`, the `DM` verb). The
+    harness acts only on mentioned DMs, so a missed immediate DM is explained by the missing mention
+    alone.
+  - **In C1, agentB had no sibling authorization for agentA either.** B's author gate drops A's DMs
+    there anyway.
+  - **The follow-up is a controlled comparison:**
+    - both DMs mentioned;
+    - each in a fresh DM channel;
+    - between sibling-authorized identities (as in C3);
+    - differing only in the delay.
+
+    Not run.
 - **`buzz-admin remove-member` doesn't reach live sockets** (mechanism 7). An operator who removes an
   identity with the CLI should not expect its connections to drop. The relay's own path (`kind:9031`)
-  does.
+  closes them, but only for linked agents. It closes nothing for an unlinked direct member. And in
+  C5 the agent signs straight back in.
 - **The kind:44200 read needs `#p=<reader>` in the filter.** A filter by author alone is refused
   (403).
 

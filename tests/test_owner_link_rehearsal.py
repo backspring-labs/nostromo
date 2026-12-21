@@ -136,3 +136,47 @@ def test_the_matrix_lays_a_later_run_over_an_earlier_one(tmp_path):
     text = matrix.table(order, cells)
     assert "| `link:agentA` | none | owner | — | — | — | — |" in text
     assert "| `24200:owner-sees` | 2 | — |" in text
+
+
+# --- the `all` run's exit status (review of 2026-12-20 at 2ae5fa4) ------------------------------
+
+import os  # noqa: E402
+import subprocess  # noqa: E402
+
+SCRIPT = ROOT / "infrastructure" / "jetson" / "bin" / "rehearse-owner-link.sh"
+
+
+def _run_all(tmp_path, failing):
+    """Run `all` with a stand-in for each configuration that records it ran and fails as told."""
+    calls = tmp_path / "calls"
+    fake = tmp_path / "one-config.sh"
+    fake.write_text(
+        "#!/usr/bin/env bash\n"
+        f'echo "$1" >> "{calls}"\n'
+        f'case " {" ".join(failing)} " in *" $1 "*) exit 1 ;; esac\n'
+        "exit 0\n")
+    fake.chmod(0o755)
+    out = subprocess.run(["bash", str(SCRIPT), "all"], capture_output=True, text=True,
+                         env={**os.environ, "OL_SELF": str(fake)})
+    ran = calls.read_text().split() if calls.exists() else []
+    return out, ran
+
+
+def test_all_fails_when_every_configuration_fails(tmp_path):
+    out, ran = _run_all(tmp_path, ["C1", "C2", "C3", "C4", "C5", "C6"])
+    assert out.returncode != 0
+    assert ran == ["C1", "C2", "C3", "C4", "C5", "C6"]
+    assert "6 of 6 configurations failed" in out.stderr
+
+
+def test_all_runs_the_rest_after_a_failure_and_names_the_failures(tmp_path):
+    out, ran = _run_all(tmp_path, ["C2", "C5"])
+    assert out.returncode != 0
+    assert ran == ["C1", "C2", "C3", "C4", "C5", "C6"]
+    assert "2 of 6 configurations failed: C2 C5" in out.stderr
+
+
+def test_all_passes_only_when_every_configuration_completes(tmp_path):
+    out, ran = _run_all(tmp_path, [])
+    assert out.returncode == 0 and len(ran) == 6
+    assert "all 6 configurations completed" in out.stdout
