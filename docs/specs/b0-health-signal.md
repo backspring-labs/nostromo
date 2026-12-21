@@ -1,7 +1,9 @@
 # B0 conditions 3–5: the communication health signal, detection and escalation
 
-**Status: decisions D1–D5 adopted by the owner, 2026-12-20 ("go with your recommendations on
-D1–D5"). Being built in the order of §4.**
+**Status: built and merged, not installed.** The owner adopted decisions D1–D5 on 2026-12-20 ("go with
+your recommendations on D1–D5"). D1 merged in #81, and the service, the relay query and their install
+scripts in #82 (2026-12-21). This document describes what was built. §4 says what is left, and what
+must happen before it is activated.
 
 This is the design for the last three of B0's five conditions (commissioning plan §2.2). Conditions 1
 and 2, the dropped-connection and duplicate tests, are met on the rehearsal relay (PR #68; evidence
@@ -77,24 +79,29 @@ The 12:23:42 mention is the owner's roll-call after the relay upgrade.
 ## 2. The design
 
 One deterministic service on the Spark, **`nostromo-comms-watch`**, beside `budget-watch` and
-`campaign-watch`. No model, and no Mother turn. Once a minute, for each enabled, running role:
+`campaign-watch`. No model, and no Mother turn. Once a minute, it judges every role in the crew's
+manifest and allowlist.
 
-**Condition 3, the signal.** Four timestamps per role:
+**Condition 3, the signal.** It pairs what the relay holds for a role with what the role's harness
+admitted, one mention at a time:
 
-| Field | Source |
+| Read | What it gives |
 |---|---|
-| `last_ping` | journal: the last `sent ping to relay` |
-| `last_admitted` | journal: the last `admitted event` |
-| `last_returned` | journal: the last `agent_returned` |
-| `relay_newest_for_role` | relay: the newest mention of the role, in a channel it belongs to, by the owner or an author on the role's allowlist (`crew/allowlist.yaml`), from the same lists the launcher passes to `--respond-to-allowlist` |
+| The relay, by the fixed query (D2) | Every `kind:9` mention of the role in the last day, in a channel it belongs to: at most 200 per role, one row each, with the author, the event id, the time received and the channel. comms-watch keeps those by the owner or an author on the role's allowlist (`crew/allowlist.yaml`), the lists the launcher passes to `--respond-to-allowlist` |
+| The role's journal, from a saved cursor, since its unit started | Relay pings, connection losses and returns, admitted events with their channel, agents claimed and returned, the dispatch queue's depth, and progress |
+| systemd | Whether the unit is enabled and active, its start time and its invocation: only to tell a stopped role from a running one, and one harness run from the next |
 
-The signal is `relay_newest_for_role − last_admitted`, with the other fields for context. It is
-written each minute to `/opt/nostromo/state/comms/<role>.json` and logged, so `crewctl` and the canvas
-can show it.
+**The signal is the role's outstanding mentions:** those the relay holds that no admission accounts
+for yet, and the age of the oldest. The first design compared only the newest mention with the last
+admission. The review of #82 replaced that, because a later mention could hide a lost one.
+
+Each minute it is written to `/opt/nostromo/state/comms/<role>.json`, for `crewctl` and the canvas to
+show: the state and its evidence, any open incident, `last_ping`, `last_admitted`, `last_returned`,
+`outstanding_mentions`, `work_since` and `metric_refused`. Neither shows it yet.
 
 **Condition 4, detection.** Revised after review of #82 (2026-12-20). The service's state persists
-across ticks and restarts (`/opt/nostromo/state/comms/watch.json`). Three things are judged, each ok,
-failing or unknown:
+across ticks and restarts in `/opt/nostromo/state/comms/watch.json` (see "The saved state", below).
+Three things are judged, each ok, failing or unknown:
 
 | Judged | Failing state | Rule (bounds are decision D3) |
 |---|---|---|
@@ -125,14 +132,29 @@ failing or unknown:
   - **Opening:** a failing state opens an incident, or changes the one open.
   - **Closing:** only `healthy` closes it. Missing evidence, a pause or a lowered log level never do.
   - **Notification:** on opening, on each change, hourly while open, and once on closing.
-- **The outbox:** notifications go into a persisted outbox and are posted in order to `#nostromo`,
+- **The outbox:** notifications go into an outbox, saved each tick, and are posted in order to `#nostromo`,
   mentioning the owner only, through `buzz messages send` as campaign-watch does (D4).
   - **Order holds:** a post Buzz refuses holds back the rest, so a failure always precedes its
     recovery.
   - **Each item records** what was attempted, separately from what was delivered.
+  - **Its size** is capped at 200 items. Only hourly repeats are ever dropped for it, oldest first.
 - **Monitoring blindness:** any source (the relay, a role's journal or its unit record) unreadable
   for 10 min, or ticks failing outright for 10 min, opens the watch's own `comms-watch blind`
   incident, notified the same way. A tick that fails outright still delivers the outbox.
+- **The saved state** (`watch.json`) holds the open incidents and the outbox, so losing it would lose
+  alerts. Added after the second re-review of #82:
+  - **Only a file that doesn't exist is a first run.** One that exists but can't be read or parsed,
+    or whose incidents or outbox don't have the shape the service saves, is never overwritten.
+  - **Meanwhile no role is judged.** After 10 min the watch reports `comms-watch can't use its saved
+    state`, then hourly, then its recovery. That incident and its outbox are held in memory, and the
+    owner's key comes from `crew/allowlist.yaml`, so the report doesn't depend on the file it's about.
+  - **Once the file can be used again,** the watch continues the same incidents and delivers what was
+    waiting.
+  - **Limit:** restarting the service during the fault starts its 10 min again, and drops any notice
+    of the fault not yet delivered. What is in the file is unaffected.
+- **Known defect, to be fixed before activation (#84):** if `watch.json` can be read but not *saved*,
+  such as on a full disk, what was delivered isn't remembered. The same notification then goes out
+  every minute, or twice a minute if it was already queued on disk.
 - **What escalation doesn't depend on:** the failing role's harness, and Mother's model.
 
 **The relay itself down** is the one case Buzz can't carry. An item that can't be posted has its
@@ -143,19 +165,28 @@ else. The item stays queued for `#nostromo`.
 - **Repeats:** while Buzz is down, an open incident's hourly repeat still goes to ntfy. A newer repeat
   replaces an older one still waiting for Buzz, so Buzz's return brings one repeat, not a backlog.
 
-**Testing,** per the plan, on the rehearsal relay, never the live one. `rehearse-b0.sh`'s topology gets
-a third phase that seeds each failure against the crew's harness:
-- **`unreachable`:** a blackholed link;
-- **`not_receiving`:** the link cut while a mention is published, with the restore held back;
-- **`not_consuming`:** the stub agent stopped (`SIGSTOP`) after admitting an event.
+**Testing.** The evaluator takes the saved state, journal lines and relay rows as inputs, and the
+delivery takes its two senders. So the unit tests in CI (`tests/test_comms_watch.py`) need no Spark:
+they run tick after tick, saving and reloading the state each time.
 
-The watch's evaluator, run against that run's journal and the throwaway relay's database, must:
-- report each seeded failure within its bound;
-- post it once to the rehearsal channel;
-- post the recovery;
-- report nothing for a healthy baseline and for a paused role.
+Per the plan, each failure is also seeded against the crew's own harness and a rehearsal relay, never
+the live one. That is a script of its own, `rehearse-comms-watch.sh` (#83), on `rehearse-b0.sh`'s
+topology with shortened bounds. comms-watch's own code judges each tick, fed by the real relay query:
 
-The evaluator is a pure function of journal lines and relay rows, so its unit tests run in CI.
+| Seed | How |
+|---|---|
+| baseline | a mention, answered: `healthy` for 60 s, nothing outstanding, nothing posted |
+| `not_consuming` | the stub agent stopped (`SIGSTOP`), then a mention |
+| `not_receiving` | the link deafened, then a mention. It swallows the relay's events and passes its pings, so the role must not read `unreachable`. Seeded again 5 s after an answered mention in the same channel, inside the clock slack |
+| `unreachable` | the harness frozen (`docker pause`), so it sends no pings |
+| `degraded` | the relay unreadable for one tick: once on a healthy role, and once with an incident open, which must not close |
+
+Each failure must be detected within its bound as its own state, posted, read back as the owner, and
+then recovered, with the recovery posted.
+
+**Unit-tested only, not rehearsed:** paused, disabled and unwatched roles; ntfy; Buzz refusing a post;
+the watch's own blindness; a saved state that can't be used; a harness restart; and progress keeping a
+long turn healthy.
 
 ## 3. What this deliberately leaves out
 
@@ -165,19 +196,24 @@ The evaluator is a pure function of journal lines and relay rows, so its unit te
   evidence).
 - **The usage-metric 403** (`POST /events returned non-retriable HTTP 403`). It is a known, per-turn
   refusal until the owner-link decision. The service reads it as neither a failure nor a turn, and
-  will name it in a separate count, so condition 3 tells it apart from a refused reply.
+  counts it separately (`metric_refused`), so condition 3 tells it apart from a refused reply.
 - **Any change to buzz-acp,** or to the crew's flags beyond D1.
 
 ## 4. Build order
 
-1. **The evaluator and its unit tests:** journal lines and relay rows in, states out. It needs only D3.
-2. **The rehearsal's seeded failures** (`rehearse-b0.sh`, a new phase), with evidence. Needs D3.
-3. **The relay read path** from the Spark. Needs D2, and the owner's `sudo` on both hosts.
-4. **The service, its unit and its install script.** It needs D4 and D5, and the owner's `sudo`
-   (`install-*.sh`, as for `budget-watch`).
-5. **Mother's and Brett's log level.** Needs D1, then a rollout.
-6. **Live acceptance:** a seeded failure on a live role, the owner's call when. For example, `crewctl
-   stop` is *not* one (systemd shows it). A `SIGSTOP` of the role's agent process is.
+| Step | What | Status |
+|---|---|---|
+| 1 | The evaluator and its unit tests | Merged (#82) |
+| 2 | The seeded failures on the rehearsal relay, with evidence | Run on the merged code, 2026-12-21, 18:25–18:29 ET: every seed detected, posted, read back and recovered. The script and its evidence are in #83, awaiting the owner's review |
+| 3 | The relay read path from the Spark (D2) | Merged (#82). Not installed: `install-relay-mentions.sh`, with the owner's `sudo` on the Jetson |
+| 4 | The service, its unit and its install script (D4, D5) | Merged (#82). Not installed: `install-comms-watch.sh`, with the owner's `sudo` on the Spark |
+| 5 | Mother's and Brett's log level (D1) | Merged (#81) and deployed on 2026-12-20 at 22:53 ET, with both harnesses restarted onto it. To check before installing: that both journals show relay pings. A role without them reads `unwatched` or `unreachable` |
+| 6 | Live acceptance: a seeded failure on a live role | Not started. The owner's call when. `crewctl stop` is *not* one (systemd shows it). A `SIGSTOP` of the role's agent process is |
+
+**Before the service is activated** (the owner, 2026-12-21):
+1. the rehearsal's evidence is reviewed;
+2. the repeated notifications of #84 are corrected;
+3. the owner approves the installation.
 
 ## 5. The owner's decisions (adopted 2026-12-20, as recommended)
 
@@ -194,7 +230,9 @@ The evaluator is a pure function of journal lines and relay rows, so its unit te
     - that command runs one fixed query as a **read-only** Postgres role (`SELECT` on
       `event_mentions`, `channel_members` and `events` only);
     - it returns, per pubkey, the newest qualifying mention.
-  - **As built (#82), one departure, for the owner's agreement:** no Postgres role or grant. The
+  - **As built (#82), it returns every mention of the last day,** at most 200 per pubkey, since
+    detection matches them one by one (§2). comms-watch applies the author filter, on the Spark.
+  - **As built (#82), one departure, agreed by the owner:** no Postgres role or grant. The
     relay's backups are restored with `pg_restore --exit-on-error`. A grant to a role the restore
     target lacks would fail every restore. So the fixed, root-owned query instead runs as the relay's
     user, in a session forced read-only (`default_transaction_read_only=on`). On the live relay,
@@ -205,8 +243,6 @@ The evaluator is a pure function of journal lines and relay rows, so its unit te
     - sudoers allows one root-owned file;
     - the file takes only up to 16 lowercase hex keys, within 10 s;
     - it runs one read-only statement with a timeout.
-
-    The review of #82 accepted this in principle.
   - **Verified over a real SSH path,** with the real installer in a throwaway container
     (`verify-relay-mentions-ssh.sh`): 10 of 10 checks pass.
   - **Alternative, rejected:** a monitoring Buzz identity added to the crew's channels. It can't see
