@@ -107,6 +107,10 @@ failing or unknown:
   recovers.
 - **An unreadable relay** keeps already-known overdue mentions failing, and otherwise gives
   `degraded`.
+- **An unreadable journal or unit record:** each read is a source that fails on its own, including
+  by timing out. A role whose journal, or systemd's record of its unit (state, start time,
+  invocation), can't be read is `degraded`. Its tracker and any open incident are kept, nothing fails
+  or recovers until it reads again, and the other roles are judged as usual.
 - **What the journal can't establish:** the admission line names a channel, not an event. So matching
   is by channel and time, not identity. An admission of something the relay query doesn't count can
   account for a lost mention in the same channel at about the same time. The window is bounded by
@@ -126,13 +130,18 @@ failing or unknown:
   - **Order holds:** a post Buzz refuses holds back the rest, so a failure always precedes its
     recovery.
   - **Each item records** what was attempted, separately from what was delivered.
-- **Monitoring blindness:** the relay, or a role's journal, unreadable for 10 min opens the watch's
-  own `comms-watch blind` incident, notified the same way.
+- **Monitoring blindness:** any source (the relay, a role's journal or its unit record) unreadable
+  for 10 min, or ticks failing outright for 10 min, opens the watch's own `comms-watch blind`
+  incident, notified the same way. A tick that fails outright still delivers the outbox.
 - **What escalation doesn't depend on:** the failing role's harness, and Mother's model.
 
-**The relay itself down** is the one case Buzz can't carry. The first time an item can't be posted, its
-minimal form is pushed once to the owner's ntfy topic (D5): the subject, the state and the times,
-nothing else. The item stays queued for `#nostromo`.
+**The relay itself down** is the one case Buzz can't carry. An item that can't be posted has its
+minimal form pushed to the owner's ntfy topic (D5): the subject, the state and the times, nothing
+else. The item stays queued for `#nostromo`.
+- **Retries:** a failed push is retried with backoff (1 min, doubling to at most 15 min) until it
+  lands or the post does. A push that landed is never repeated. Pushes keep the outbox's order.
+- **Repeats:** while Buzz is down, an open incident's hourly repeat still goes to ntfy. A newer repeat
+  replaces an older one still waiting for Buzz, so Buzz's return brings one repeat, not a backlog.
 
 **Testing,** per the plan, on the rehearsal relay, never the live one. `rehearse-b0.sh`'s topology gets
 a third phase that seeds each failure against the crew's harness:
