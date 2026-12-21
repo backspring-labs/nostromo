@@ -15,6 +15,8 @@ import subprocess
 import sys
 from pathlib import Path
 
+import pytest
+
 ROOT = Path(__file__).resolve().parents[1]
 WATCH = ROOT / "infrastructure" / "spark" / "bin" / "comms-watch"
 QUERY = ROOT / "infrastructure" / "jetson" / "bin" / "nostromo-relay-mentions"
@@ -407,6 +409,7 @@ class Spark:
         self.started = {"ripley": T0, "brett": T0}
         keys = {"ripley": ROLE, "brett": "cc" * 32}
         monkeypatch.setattr(cw, "STATE", tmp_path)
+        monkeypatch.setattr(cw, "FAULT", {"since": None, "incident": None, "outbox": []}, raising=False)
 
         def crew():
             if self.crew_error:
@@ -436,7 +439,10 @@ class Spark:
             self.journal[role] += [(t, "DEBUG buzz_acp::relay: sent ping to relay", f"c-{t:014.3f}")
                                    for t in range(int(now - 60), int(now + 1), 30)]
         cw.run_tick(now)
-        return json.loads(self.path.read_text())
+        try:
+            return json.loads(self.path.read_text())
+        except (OSError, ValueError):
+            return None  # a test has made it unusable
 
 
 def test_a_journal_that_times_out_leaves_the_other_roles_judged_and_the_outbox_delivered(tmp_path, monkeypatch):
@@ -533,6 +539,99 @@ def test_unit_status_reads_systemds_unix_start_time_and_reports_what_it_cannot_r
     assert cw.unit_status("ripley", False)[0] is None
     _systemctl(monkeypatch, exc=subprocess.TimeoutExpired(["systemctl"], 30))
     assert cw.unit_status("ripley", False)[0] is None
+
+
+# --- second re-review: a saved state that can't be used is never overwritten ---------------------------
+
+def _unreadable(path):
+    path.chmod(0)
+    return lambda: path.chmod(0o600)
+
+
+def _holding(damaged):
+    def damage(path):
+        good = path.read_bytes()
+        path.write_bytes(damaged(good))
+        return lambda: path.write_bytes(good)
+    return damage
+
+
+DAMAGE = {
+    "unreadable": _unreadable,
+    "truncated": _holding(lambda good: good[: len(good) // 2]),
+    "empty": _holding(lambda good: b""),
+    "not utf-8": _holding(lambda good: b"\xff\xfe" + good),
+    "null": _holding(lambda good: b"null"),
+    "a null outbox": _holding(lambda good: json.dumps({**json.loads(good), "outbox": None}).encode()),
+    "a foreign outbox item": _holding(lambda good: json.dumps({**json.loads(good), "outbox": [{"a": 1}]}).encode()),
+    "a malformed incident": _holding(lambda good: json.dumps(
+        {**json.loads(good), "watch": {"incident": "x"}}).encode()),
+    "a malformed role": _holding(lambda good: json.dumps({**json.loads(good), "roles": {"ripley": []}}).encode()),
+}
+
+
+@pytest.mark.parametrize("kind", DAMAGE)
+def test_a_saved_state_that_cannot_be_used_is_kept_reported_and_resumed_from(kind, tmp_path, monkeypatch):
+    if kind == "unreadable" and os.geteuid() == 0:
+        pytest.skip("root reads a mode-0 file")
+    sp = Spark(tmp_path, monkeypatch)
+    sp.relay = [{"recipient": k, "author": OWNER, "id": i * 32, "received": T0 + 5, "channel": CH}
+                for k, i in ((ROLE, "e1"), ("cc" * 32, "e2"))]
+    buzz = cw.post_buzz
+
+    def down(*_):
+        raise OSError("down")
+    monkeypatch.setattr(cw, "post_buzz", down)
+    monkeypatch.setattr(cw, "post_ntfy", down)
+    for k in range(1, 6):
+        before = sp.tick(T0 + 60 * k)
+    assert [o["subject"] for o in before["outbox"]] == ["ripley", "brett"]
+    incidents = {r: before["roles"][r]["incident"] for r in ("ripley", "brett")}
+    assert all(incidents.values())
+
+    # The file goes bad with its directory still writable, and Buzz back. Nothing reads or replaces it.
+    monkeypatch.setattr(cw, "post_buzz", buzz)
+    repair = DAMAGE[kind](sp.path)
+    inode, damaged = sp.path.stat().st_ino, None if kind == "unreadable" else sp.path.read_bytes()
+    for k in range(6, 16):
+        sp.tick(T0 + 60 * k)
+        assert sp.path.stat().st_ino == inode
+    assert sp.posted == []  # not yet 10 min
+    for k in range(16, 20):
+        sp.tick(T0 + 60 * k)
+    assert sp.path.stat().st_ino == inode and (damaged is None or sp.path.read_bytes() == damaged)
+    assert len(sp.posted) == 1 and "can't use its saved state" in sp.posted[0]
+
+    repair()
+    after = sp.tick(T0 + 60 * 20)
+    assert ["ripley is not receiving" in p for p in sp.posted[1:3]] == [True, False]
+    assert "brett is not receiving" in sp.posted[2]
+    assert len(sp.posted) == 4 and "saved state has recovered" in sp.posted[3]
+    assert {r: after["roles"][r]["incident"] for r in incidents} == incidents  # the same ones, still open
+    sp.tick(T0 + 60 * 21)
+    assert len(sp.posted) == 4
+
+
+def test_a_saved_state_fault_reaches_ntfy_when_buzz_is_down(tmp_path, monkeypatch):
+    sp = Spark(tmp_path, monkeypatch)
+    sp.tick(T0 + 60)
+    sp.path.write_text("{")
+
+    def down(*_):
+        raise OSError("down")
+    monkeypatch.setattr(cw, "post_buzz", down)
+    for k in range(2, 20):
+        sp.tick(T0 + 60 * k)
+    assert len(sp.pushed) == 1 and sp.pushed[0].startswith("comms-watch's saved state blind since")
+    assert sp.path.read_text() == "{"
+
+
+def test_a_first_run_with_no_saved_state_starts_empty_and_reports_no_fault(tmp_path, monkeypatch):
+    sp = Spark(tmp_path, monkeypatch)
+    assert not sp.path.exists()
+    for k in range(1, 15):
+        state = sp.tick(T0 + 60 * k)
+    assert state["roles"]["ripley"]["state"] == "healthy" and sp.posted == [] and sp.pushed == []
 
 
 # --- what's never escalated -------------------------------------------------------------------

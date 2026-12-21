@@ -49,6 +49,12 @@ Monitoring blindness: when any source can't be read for 10 min, or ticks keep fa
 watch opens its own incident (`comms-watch blind`), notified the same way, closed when every source
 reads again.
 
+The saved state. Only a watch.json that doesn't exist is a first run. One that exists but can't be read
+or parsed is never overwritten: no role is judged, and its incidents and outbox stay in the file until
+it reads again, when the watch resumes from them. After 10 min of that the watch says so, as `comms-watch's
+saved state`, from an incident and outbox held in memory, so the report doesn't depend on the file it
+is about. Restarting the service during such a fault starts its 10 min again.
+
 Delivery. Notifications go into a persisted outbox and are posted to #nostromo in order, as Mother's
 key (D4), mentioning the owner only. One that Buzz refuses stays queued, with everything after it, so a
 failure is always posted before its recovery. An item that can't be posted is pushed in its minimal
@@ -107,6 +113,11 @@ READ_TIMEOUT = 30          # one journalctl or systemctl call
 FAILURES = ("unreachable", "not_receiving", "not_consuming")
 WATCH = "comms-watch"
 TICKS = "its own ticks"     # the blindness source for ticks that fail outright
+SAVED = "comms-watch's saved state"  # the subject when watch.json itself can't be used
+OUTBOX_KEYS = {"subject", "kind", "text", "push", "attempts", "delivered_at", "pushed_at"}
+INCIDENT_KEYS = {"state", "since", "notified"}
+# The saved-state fault, in memory only: it must not depend on the file it reports on.
+FAULT: dict = {"since": None, "incident": None, "outbox": []}
 
 ANSI = re.compile(r"\x1b\[[0-9;]*m")
 LOG_LEVEL = re.compile(r"^launch-[a-z]+: log level (\S+)")
@@ -285,6 +296,10 @@ def full_text(subject: str, kind: str, state: str, evidence: str, since: float, 
     if kind == "recovery":
         return (f"[comms-watch, automated] {subject} has recovered ({state} since {et(since)}; "
                 f"healthy at {et(now)}).")
+    if subject == SAVED:
+        lead = "still can't" if kind == "repeat" else "can't"
+        return (f"[comms-watch, automated] {WATCH} {lead} use its saved state: {evidence}. Since {et(since)}. "
+                "The file is left as it is. No role is judged until it can be used again.")
     if subject == WATCH:
         lead = "is still blind" if kind == "repeat" else "is blind"
         return (f"[comms-watch, automated] {WATCH} {lead}: {evidence}. Since {et(since)}. "
@@ -448,8 +463,30 @@ def tick_state(state: dict, now: float, roles: dict, units: dict, journals: dict
 
 # --- input and output on the Spark ---------------------------------------------------------------
 
+def usable(state) -> bool:
+    """Whether the incidents and the outbox, which must never be lost, have the shape this service saves."""
+    if not isinstance(state, dict):
+        return False
+    roles, watch, outbox = state.get("roles", {}), state.get("watch", {}), state.get("outbox", [])
+    if not (isinstance(roles, dict) and isinstance(watch, dict) and isinstance(outbox, list)):
+        return False
+    return (all(isinstance(rec, dict) and (rec.get("incident") is None or (
+                isinstance(rec["incident"], dict) and INCIDENT_KEYS <= rec["incident"].keys()))
+                for rec in [*roles.values(), watch])
+            and all(isinstance(o, dict) and OUTBOX_KEYS <= o.keys() for o in outbox))
+
+
 def load(path: pathlib.Path) -> dict:
-    return json.loads(path.read_text()) if path.exists() else {}
+    """The saved state; {} only when the file doesn't exist. One that exists but can't be read, parsed
+    or delivered from raises, so that no caller goes on to save over it."""
+    try:
+        text = path.read_text()
+    except FileNotFoundError:
+        return {}
+    state = json.loads(text)
+    if not usable(state):
+        raise ValueError(f"{path.name} is JSON, but not this service's state")
+    return state
 
 
 def save(path: pathlib.Path, data: dict) -> None:
@@ -608,13 +645,10 @@ def tick(now: float, write: bool, out=None) -> dict:
 
 def failed_tick(now: float, error: str) -> None:
     """A tick that failed outright still advances the watch's blindness and delivers the outbox, posting
-    as the owner last known (if none, the post fails and the items go to ntfy)."""
+    as the owner last known (if none, the post fails and the items go to ntfy). Raises, having saved
+    nothing, when the saved state can't be used."""
     path = STATE / "watch.json"
-    try:
-        state = load(path)
-    except Exception as e:  # noqa: BLE001 - an unreadable state file: start the blindness clock afresh
-        log(f"state unreadable ({e}); starting from empty")
-        state = {}
+    state = load(path)
     state = tick_state(state, now, {}, {}, {}, None, {}, {}, tick_error=error)
     owner = state.get("owner")
 
@@ -626,7 +660,26 @@ def failed_tick(now: float, error: str) -> None:
     save(path, state)
 
 
+def saved_state_fault(now: float, error: str | None) -> None:
+    """Report a saved state that has been unusable for BLIND_BOUND, and its recovery, from memory alone.
+    error is None when this tick used the saved state."""
+    if error is None:
+        FAULT["since"] = None
+    elif FAULT["since"] is None:
+        FAULT["since"] = now
+    if error is None or now - FAULT["since"] >= BLIND_BOUND:
+        FAULT["incident"] = incident_step(FAULT["incident"], "blind" if error else "ok", (error or "")[:200],
+                                          SAVED, now, FAULT["outbox"])
+    if not FAULT["outbox"]:
+        return
+
+    def post(text):
+        post_buzz(text, crew()[0])  # the saved owner is in the file that can't be read
+    FAULT["outbox"] = deliver(FAULT["outbox"], post, post_ntfy, now)
+
+
 def run_tick(now: float) -> None:
+    fault = None
     try:
         tick(now, write=True)
     except Exception as e:  # noqa: BLE001 - the watch must outlive one bad tick
@@ -634,7 +687,12 @@ def run_tick(now: float) -> None:
         try:
             failed_tick(now, f"{type(e).__name__}: {e}")
         except Exception as e2:  # noqa: BLE001
-            log(f"delivering after a failed tick failed too: {e2}")
+            log(f"the saved state can't be used, and is left as it is: {e2}")
+            fault = f"{type(e2).__name__}: {e2}"
+    try:
+        saved_state_fault(now, fault)
+    except Exception as e:  # noqa: BLE001
+        log(f"reporting on the saved state failed: {e}")
 
 
 def main(argv: list[str]) -> int:
