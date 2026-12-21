@@ -2,7 +2,7 @@
 
 **Status: built and merged, not installed.** The owner adopted decisions D1–D5 on 2026-12-20 ("go with
 your recommendations on D1–D5"). D1 merged in #81, and the service, the relay query and their install
-scripts in #82 (2026-12-21). This document describes what was built. §4 says what is left, and what
+scripts in #82, corrected in #85 (both 2026-12-21). This document describes what was built. §4 says what is left, and what
 must happen before it is activated.
 
 This is the design for the last three of B0's five conditions (commissioning plan §2.2). Conditions 1
@@ -142,19 +142,29 @@ Three things are judged, each ok, failing or unknown:
   for 10 min, or ticks failing outright for 10 min, opens the watch's own `comms-watch blind`
   incident, notified the same way. A tick that fails outright still delivers the outbox.
 - **The saved state** (`watch.json`) holds the open incidents and the outbox, so losing it would lose
-  alerts. Added after the second re-review of #82:
-  - **Only a file that doesn't exist is a first run.** One that exists but can't be read or parsed,
-    or whose incidents or outbox don't have the shape the service saves, is never overwritten.
-  - **Meanwhile no role is judged.** After 10 min the watch reports `comms-watch can't use its saved
-    state`, then hourly, then its recovery. That incident and its outbox are held in memory, and the
-    owner's key comes from `crew/allowlist.yaml`, so the report doesn't depend on the file it's about.
-  - **Once the file can be used again,** the watch continues the same incidents and delivers what was
-    waiting.
-  - **Limit:** restarting the service during the fault starts its 10 min again, and drops any notice
-    of the fault not yet delivered. What is in the file is unaffected.
-- **Known defect, to be fixed before activation (#84):** if `watch.json` can be read but not *saved*,
-  such as on a full disk, what was delivered isn't remembered. The same notification then goes out
-  every minute, or twice a minute if it was already queued on disk.
+  alerts. It has two faults of its own, told apart from blindness, which is about the evidence the
+  watch reads:
+
+  | Fault | When | What the watch does |
+  |---|---|---|
+  | `not_usable` | The file exists but can't be read or parsed, or its incidents or outbox don't have the shape the service saves | No role is judged. The incidents and outbox stay in the file, and the watch resumes from them once it can be used |
+  | `not_saved` | The state can't be written: a full disk, an unwritable directory, or a file gone bad since it was read | The state is kept in memory, and each tick continues from it. Monitoring goes on wherever evidence remains available, and each notification still goes out once. The first save that works writes the latest state (#84) |
+
+  - **A file that can't be read or parsed is never overwritten,** including one that goes bad during a
+    `not_saved` fault. Only a file that doesn't exist is a first run.
+  - **Each fault is reported** after 10 min as `comms-watch's saved state`, then hourly, then its
+    recovery. That incident and its outbox are held in memory, and the owner's key comes from
+    `crew/allowlist.yaml`, so the report doesn't depend on the file it's about.
+  - **Both kinds of fault at once** give both notices. Neither says anything about the other.
+- **What a restart loses, an accepted limit** (the owner, 2026-12-21). Restarting the service while its
+  state is `not_saved` resumes from the last state saved:
+  - **Lost:** notifications queued since then and not yet delivered. A failure that still holds is
+    detected and notified again. One that opened and recovered in between is never reported.
+  - **Possibly repeated, once:** notifications delivered since then.
+  - In either fault, a restart also starts the 10 min again, and drops an undelivered report of the
+    fault.
+
+  No second store is kept to avoid this: a database or broker isn't warranted.
 - **What escalation doesn't depend on:** the failing role's harness, and Mother's model.
 
 **The relay itself down** is the one case Buzz can't carry. An item that can't be posted has its
@@ -184,9 +194,9 @@ topology with shortened bounds. comms-watch's own code judges each tick, fed by 
 Each failure must be detected within its bound as its own state, posted, read back as the owner, and
 then recovered, with the recovery posted.
 
-**Unit-tested only, not rehearsed:** paused, disabled and unwatched roles; ntfy; Buzz refusing a post;
-the watch's own blindness; a saved state that can't be used; a harness restart; and progress keeping a
-long turn healthy.
+**Unit-tested only, not rehearsed:** paused, disabled and unwatched roles; ntfy; Buzz refusing a
+post; the watch's own blindness; a saved state that can't be used or saved, alone and together with
+failed Buzz, ntfy and journals; a harness restart; and progress keeping a long turn healthy.
 
 ## 3. What this deliberately leaves out
 
@@ -204,16 +214,24 @@ long turn healthy.
 | Step | What | Status |
 |---|---|---|
 | 1 | The evaluator and its unit tests | Merged (#82) |
-| 2 | The seeded failures on the rehearsal relay, with evidence | Run on the merged code, 2026-12-21, 18:25–18:29 ET: every seed detected, posted, read back and recovered. The script and its evidence are in #83, awaiting the owner's review |
+| 2 | The seeded failures on the rehearsal relay, with evidence | Run on the code as merged in #85, 2026-12-21, 18:41–18:44 ET: every seed detected, posted, read back and recovered. The script and its evidence are in #83, awaiting the owner's review |
 | 3 | The relay read path from the Spark (D2) | Merged (#82). Not installed: `install-relay-mentions.sh`, with the owner's `sudo` on the Jetson |
-| 4 | The service, its unit and its install script (D4, D5) | Merged (#82). Not installed: `install-comms-watch.sh`, with the owner's `sudo` on the Spark |
+| 4 | The service, its unit and its install script (D4, D5) | Merged (#82, #85). Not installed: `install-comms-watch.sh`, with the owner's `sudo` on the Spark |
 | 5 | Mother's and Brett's log level (D1) | Merged (#81) and deployed on 2026-12-20 at 22:53 ET, with both harnesses restarted onto it. To check before installing: that both journals show relay pings. A role without them reads `unwatched` or `unreachable` |
-| 6 | Live acceptance: a seeded failure on a live role | Not started. The owner's call when. `crewctl stop` is *not* one (systemd shows it). A `SIGSTOP` of the role's agent process is |
+| 6 | Live acceptance: a seeded failure on a live role | Not started. The owner's call when. The seed is a `SIGSTOP` of an idle role's harness, its main process, and then `SIGCONT`: `unreachable`, while systemd still says active. `crewctl stop` is *not* one (systemd shows it). Nor is stopping the role's agent process, as first planned here: the harness restarts it after 60 s and answers (#83's evidence) |
 
-**Before the service is activated** (the owner, 2026-12-21):
-1. the rehearsal's evidence is reviewed;
-2. the repeated notifications of #84 are corrected;
-3. the owner approves the installation.
+**Before the service is activated** (1, 2 and 4 are the owner's conditions, 2026-12-21; 3 is proposed):
+1. the rehearsal's evidence is reviewed (#83);
+2. the repeated notifications of #84 are corrected: **done**, merged in #85;
+3. **every way a turn ends is recognised.** Found on 2026-12-21, not yet corrected: comms-watch counts a
+   turn as finished only when it ended `ok`. After a cancelled, timed-out or failed turn, an idle role
+   would read `not_consuming` 15 min later, a false alarm repeated hourly until its next successful turn;
+4. the owner approves the installation.
+
+**After it is installed, a deploy doesn't restart it.** `deploy-spark.sh` restarts a fixed list of
+services, and `nostromo-comms-watch` isn't on it, nor in the supervisor's polkit rule. Until both
+include it, each release that changes comms-watch needs `sudo systemctl restart nostromo-comms-watch`
+on the Spark.
 
 ## 5. The owner's decisions (adopted 2026-12-20, as recommended)
 
