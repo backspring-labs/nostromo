@@ -23,7 +23,11 @@ key.
     forwards: every Nostr `EVENT` the relay sends the harness, read from the WebSocket stream
     (`rehearsal/b0/wire_tap.py`).
   - **The rule:** condition 2 passes only if both hold after the quiet reconnect:
-    - the link saw the relay re-send at least one event the agent had already processed;
+    - the link saw the relay re-send at least one event the agent had already processed, **on a
+      WebSocket connection upgraded during the quiet reconnect**. A frame still arriving on the
+      connection from before the second cut doesn't count. That scoping came from the re-review at
+      `f46ec95`, which reproduced a false PASS without it: a processed event replayed on the old
+      connection, one duplicate drop, then a new connection carrying nothing;
     - the harness logged at least as many duplicate drops as the link saw such frames.
 
     Otherwise it is **INCONCLUSIVE**, and the script exits 2. A run that also fails a check is a
@@ -50,15 +54,24 @@ The same setup as on 2026-12-16, apart from the relay:
 
 ## Results
 
-Times are Eastern, 2026-12-20. Each combination ran once, with the scripts and verdict in the same
-commit as this file.
+Times are Eastern, 2026-12-20. Each combination ran twice:
+- **Set 2 (20:20–20:27)** ran with the scripts and verdict in the same commit as this file, so
+  replay evidence is scoped to the quiet reconnect's new connection. This is the result of record.
+- **Set 1 (19:58–20:05)** ran at `f46ec95`, before that scoping. Its kept logs, re-judged by this
+  commit's verdict, give the same results: every replayed frame was on the new connection.
 
-| Cut | Handling | Cut → reconnected | Reconnected → last gap event's turn | Condition 1 | Condition 2 | Replay seen on the quiet reconnect |
-|---|---|---|---|---|---|---|
-| drop | steer | 19:58:35 → 19:58:42, 7 s | 3.0 s | **PASS** | **PASS** | 5 processed events re-sent, 5 duplicate drops, no turn |
-| drop | queue | 19:59:39 → 19:59:46, 7 s | 3.0 s | **PASS** | **PASS** | 5 re-sent, 5 dropped, no turn |
-| blackhole | steer | 20:00:46 → 20:01:37, **51 s** | **32.6 s** | **PASS** | **PASS** | 5 re-sent, 5 dropped, no turn |
-| blackhole | queue | 20:03:04 → 20:03:54, **50 s** | **32.5 s** | **PASS** | **PASS** | 5 re-sent, 5 dropped, no turn |
+"Cut" is when the link was signalled, so it is accurate to about a second.
+
+| Set | Cut | Handling | Cut → reconnected | Reconnected → last gap event's turn | Condition 1 | Condition 2 | The quiet reconnect's new connection |
+|---|---|---|---|---|---|---|---|
+| 2 | drop | steer | 20:20:32 → 20:20:39, 7 s | 3.0 s | **PASS** | **PASS** | 5 processed events re-sent; 5 duplicate drops; none on an older connection; no turn |
+| 2 | drop | queue | 20:21:40 → 20:21:47, 7 s | 3.0 s | **PASS** | **PASS** | the same |
+| 2 | blackhole | steer | 20:22:47 → 20:23:38, **51 s** | **32.6 s** | **PASS** | **PASS** | the same |
+| 2 | blackhole | queue | 20:25:10 → 20:26:01, **51 s** | **32.6 s** | **PASS** | **PASS** | the same |
+| 1 | drop | steer | 19:58:34 → 19:58:42, 8 s | 3.0 s | PASS | PASS | the same |
+| 1 | drop | queue | 19:59:38 → 19:59:46, 8 s | 3.0 s | PASS | PASS | the same |
+| 1 | blackhole | steer | 20:00:45 → 20:01:37, 52 s | 32.6 s | PASS | PASS | the same |
+| 1 | blackhole | queue | 20:03:03 → 20:03:54, 51 s | 32.5 s | PASS | PASS | the same |
 
 **In every run:**
 - **Condition 1:** each of the five gap events was processed exactly once. None reached the agent
@@ -75,7 +88,7 @@ commit as this file.
 - **No compression:** no connection negotiated `permessage-deflate`, so the link read the frames as
   sent.
 
-**Drop/steer** steered once. The replay delivered a thread reply, and the older reply in the same thread
+**Drop/steer** steered once in each set. The replay delivered a thread reply, and the older reply in the same thread
 arrived just after. Steer cancelled the first turn and re-sent both events together. As on
 2026-12-16, the cancelled event is reported under `steered`, not as a duplicate. It had not been
 processed when it was re-sent.
@@ -91,7 +104,7 @@ The same limits as 2026-12-16:
   - a drop in the middle of a replay;
   - a relay restart (close 1012);
   - the live relay, a real model or a real role.
-- **Each combination ran once.**
+- **Each combination ran twice,** as above.
 - **The replay evidence is for the quiet reconnect,** as the review asked. On the first restore the
   gap events are new to the harness, so what happened there is shown by condition 1.
 

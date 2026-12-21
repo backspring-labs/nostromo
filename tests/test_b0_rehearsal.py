@@ -186,6 +186,42 @@ def test_only_new_events_on_the_wire_are_not_replay_evidence():
     assert v["condition_2"]["status"] == "INCONCLUSIVE"
 
 
+def test_replay_only_on_the_old_connection_is_inconclusive():
+    # Review of 2026-12-20 at f46ec95: a processed event replayed on the connection from before the
+    # second cut, with its one duplicate drop; then the quiet reconnect's new WebSocket, which
+    # carries nothing. The window holds replay evidence, but not from the reconnect.
+    wire = WIRE[:2] + [
+        {"conn": 2, "ws": True, "deflate": False},
+        {"conn": 2, "sub": "ch", "id": B, "kind": 9},   # old connection, inside the window
+        {"conn": 3, "ws": True, "deflate": False},      # the quiet reconnect: nothing replayed
+    ]
+    run = {**RUN, "wire_marks": {"restored": 3, "quiet": 5}, "dup_marks": {"restored": 1, "quiet": 2}}
+    v = judge(CLEAN, run, wire)
+    assert v["condition_2"]["status"] == "INCONCLUSIVE"
+    ev = v["condition_2"]["quiet_replay"]
+    assert ev["new_connections"] == [3] and ev["replayed_frames"] == 0
+    assert ev["processed_frames_on_older_connections"] == 1
+    assert "older connection only" in ev["why_not"]
+
+
+def test_replay_on_the_new_connection_alongside_an_old_one_passes():
+    wire = WIRE[:2] + [
+        {"conn": 2, "sub": "ch", "id": B, "kind": 9},
+        {"conn": 3, "ws": True, "deflate": False},
+        {"conn": 3, "sub": "ch", "id": C, "kind": 9},
+    ]
+    run = {**RUN, "wire_marks": {"restored": 2, "quiet": 5}, "dup_marks": {"restored": 1, "quiet": 3}}
+    ev = judge(CLEAN, run, wire)["condition_2"]["quiet_replay"]
+    assert ev["present"] and ev["replayed_processed"] == [C] and ev["processed_frames_on_older_connections"] == 1
+
+
+def test_no_new_connection_during_the_quiet_reconnect_is_inconclusive():
+    wire = WIRE[:2] + [{"conn": 1, "sub": "ch", "id": B, "kind": 9}]
+    v = judge(CLEAN, {**RUN, "wire_marks": {"restored": 2, "quiet": 3}}, wire)
+    assert v["condition_2"]["status"] == "INCONCLUSIVE"
+    assert "no WebSocket connection" in v["condition_2"]["quiet_replay"]["why_not"]
+
+
 def test_a_stream_the_link_could_not_follow_is_inconclusive():
     wire = WIRE + [{"conn": 3, "error": "inflate failed"}]
     v = judge(CLEAN, {**RUN, "wire_marks": {"restored": 2, "quiet": 6}}, wire)

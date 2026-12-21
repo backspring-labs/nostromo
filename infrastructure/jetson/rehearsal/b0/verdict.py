@@ -30,7 +30,8 @@ exactly once: processed once, and in no duplicate.
 Condition 2: an event already processed never starts a second turn. No duplicate in the whole run,
 and no turn at all after the second, quiet, reconnect. That second half only means something if
 the quiet reconnect actually replayed processed events, so it needs positive evidence: the link saw
-the relay send the harness at least one already-processed event after the quiet reconnect, and the
+the relay send the harness at least one already-processed event on a WebSocket connection upgraded
+during the quiet reconnect (a frame still arriving on an older connection doesn't count), and the
 harness logged at least as many duplicate drops in that window as the link saw such frames. Without
 that evidence condition 2 is INCONCLUSIVE, never PASS.
 
@@ -105,16 +106,25 @@ def replay_evidence(records: list[dict], run: dict, wire: list[dict] | None) -> 
         return out
     window = wire[wm["restored"]:wm["quiet"]]
     errors = [w["error"] for w in window if "error" in w]
-    frames = [w for w in window if w.get("id") in processed]
+    # Only a WebSocket the quiet reconnect opened counts: one upgraded inside the window. A frame
+    # still arriving on the connection from before the second cut is not a replay by the reconnect.
+    new_conns = {w["conn"] for w in window if w.get("ws")}
+    frames = [w for w in window if w.get("id") in processed and w.get("conn") in new_conns]
+    stale = [w for w in window if w.get("id") in processed and w.get("conn") not in new_conns]
+    out["new_connections"] = sorted(new_conns)
     out["replayed_processed"] = sorted({w["id"] for w in frames})
     out["replayed_frames"] = len(frames)
-    out["upgrades"] = sum(1 for w in window if w.get("ws"))
+    out["processed_frames_on_older_connections"] = len(stale)
     drops = dm["quiet"] - dm["restored"] if "restored" in dm and "quiet" in dm else None
     out["harness_duplicate_drops"] = drops
     if errors:
         out["why_not"] = f"the link could not follow the stream: {errors[0]}"
+    elif not new_conns:
+        out["why_not"] = "no WebSocket connection was established during the quiet reconnect"
     elif not frames:
-        out["why_not"] = "the relay sent no already-processed event after the quiet reconnect"
+        out["why_not"] = ("the relay sent no already-processed event on the connection the quiet "
+                          "reconnect established" + (f" ({len(stale)} arrived on an older connection only)"
+                                                     if stale else ""))
     elif drops is None:
         out["why_not"] = "the harness's duplicate drops were not counted"
     elif drops < len(frames):
