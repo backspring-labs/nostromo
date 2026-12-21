@@ -9,6 +9,13 @@ the harness both stay up:
     SIGHUP   blackhole  hold every connection open and discard its bytes, and refuse new ones: the
                         harness sees nothing until its own ping times out
     SIGUSR2  restore    accept connections again (connections already dropped or blackholed stay so)
+    SIGTTIN  deafen     keep every connection up, but swallow the relay's EVENT messages to the harness;
+                        pings, pongs, AUTH, OK and EOSE still pass (wire_tap.FrameFilter). For the
+                        comms-watch rehearsal: a harness that is connected and pinging, and hears nothing
+    SIGTTOU  hear       stop swallowing (events already swallowed are gone; a reconnect replays them)
+
+    Deafening needs LINK_FILTER=1 in the environment, which puts a frame filter in the relay-to-harness
+    path. Without it (as rehearse-b0.sh runs) the link forwards bytes untouched, and SIGTTIN is refused.
 
     link_proxy.py <listen-port> <target-host> <target-port> [<wire-log>]
 
@@ -21,11 +28,14 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
 import signal
 import sys
 import time
 
-from wire_tap import WsTap, relay_events
+from wire_tap import FrameFilter, WsTap, relay_events
+
+FILTER = os.environ.get("LINK_FILTER") == "1"
 
 
 def log(msg: str) -> None:
@@ -37,6 +47,8 @@ class Link:
         self.port, self.host, self.target_port = port, host, target_port
         self.wire_log = wire_log
         self.conn_count = 0
+        self.deaf = False
+        self.filters: set[FrameFilter] = set()
         self.server: asyncio.base_events.Server | None = None
         self.conns: set[tuple[asyncio.StreamWriter, asyncio.StreamWriter]] = set()
         self.blackholed: set[asyncio.StreamWriter] = set()
@@ -80,8 +92,26 @@ class Link:
         self.conn_count += 1
         log(f"connected ({len(self.conns)} live)")
         tap = (self.conn_count, WsTap()) if self.wire_log else None
-        await asyncio.gather(self.pump(reader, up_w), self.pump(up_r, writer, tap), return_exceptions=True)
+        filt = None
+        if FILTER:
+            filt = FrameFilter()
+            filt.deaf = self.deaf
+            self.filters.add(filt)
+        await asyncio.gather(self.pump(reader, up_w), self.pump(up_r, writer, tap, filt), return_exceptions=True)
+        self.filters.discard(filt)
         self.conns.discard(pair)
+
+    async def set_deaf(self, deaf: bool) -> None:
+        if not FILTER:
+            log("deafen refused: started without LINK_FILTER=1")
+            return
+        self.deaf = deaf
+        for f in self.filters:
+            f.deaf = deaf
+        unfilterable = sum(1 for f in self.filters if f.unfilterable)
+        dropped = sum(f.dropped for f in self.filters)
+        log(f"{'deafened' if deaf else 'hearing'}: {len(self.filters)} connection(s), "
+            f"{unfilterable} unfilterable (deflate), {dropped} event(s) swallowed so far")
 
     def record(self, tap: tuple[int, WsTap], data: bytes) -> None:
         conn, ws = tap
@@ -102,11 +132,15 @@ class Link:
                     f.write(json.dumps({"t": t, "conn": conn, **r}) + "\n")
 
     async def pump(self, src: asyncio.StreamReader, dst: asyncio.StreamWriter,
-                   tap: tuple[int, WsTap] | None = None) -> None:
+                   tap: tuple[int, WsTap] | None = None, filt: FrameFilter | None = None) -> None:
         try:
             while data := await src.read(65536):
                 if dst in self.blackholed:
                     continue  # the bytes vanish; neither side is told
+                if filt is not None:
+                    data = filt.feed(data)
+                    if not data:
+                        continue
                 if tap:
                     self.record(tap, data)
                 dst.write(data)
@@ -124,6 +158,8 @@ async def main() -> None:
     for sig, action in ((signal.SIGUSR1, link.drop), (signal.SIGHUP, link.blackhole),
                         (signal.SIGUSR2, link.open)):
         loop.add_signal_handler(sig, lambda a=action: asyncio.ensure_future(a()))
+    loop.add_signal_handler(signal.SIGTTIN, lambda: asyncio.ensure_future(link.set_deaf(True)))
+    loop.add_signal_handler(signal.SIGTTOU, lambda: asyncio.ensure_future(link.set_deaf(False)))
     await link.open()
     await asyncio.Event().wait()
 
