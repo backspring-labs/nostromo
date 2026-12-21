@@ -1,7 +1,7 @@
 # B0 conditions 3–5: the communication health signal, detection and escalation
 
-**Status: proposed, 2026-12-20. Five decisions are the owner's (§5). Nothing here is built or
-installed yet.**
+**Status: decisions D1–D5 adopted by the owner, 2026-12-20 ("go with your recommendations on
+D1–D5"). Being built in the order of §4.**
 
 This is the design for the last three of B0's five conditions (commissioning plan §2.2). Conditions 1
 and 2, the dropped-connection and duplicate tests, are met on the rehearsal relay (PR #68; evidence
@@ -157,7 +157,7 @@ The evaluator is a pure function of journal lines and relay rows, so its unit te
 6. **Live acceptance:** a seeded failure on a live role, the owner's call when. For example, `crewctl
    stop` is *not* one (systemd shows it). A `SIGSTOP` of the role's agent process is.
 
-## 5. The owner's decisions
+## 5. The owner's decisions (adopted 2026-12-20, as recommended)
 
 - **D1. Mother's and Brett's harness log level.**
   - **Proposed:** `buzz_acp=debug` for every role, which changes the launcher's default for local
@@ -184,7 +184,9 @@ The evaluator is a pure function of journal lines and relay rows, so its unit te
   - **Alternative:** a new "Nostromo" system identity, a member of `#nostromo` only. Clearer
     authorship, but a new production identity.
 - **D5. The relay-down path.**
-  - **Proposed:** an out-of-band push to the owner, for example an ntfy topic or e-mail, used only
-    when Buzz can't take the post.
+  - **Proposed:** an out-of-band push to the owner, used only when Buzz can't take the post.
+  - **Concretely, ntfy:** one HTTPS POST to a topic whose name is a random secret, held like the
+    crew's other secrets; the owner subscribes in the ntfy app. The push carries only the role, the
+    state and its timestamps, never message content. That is the same as the `#nostromo` post.
   - **Alternative:** none. Then condition 5 doesn't hold while the relay itself is down. The owner
     would notice Buzz is down, but not from the service.
