@@ -49,11 +49,24 @@ Monitoring blindness: when any source can't be read for 10 min, or ticks keep fa
 watch opens its own incident (`comms-watch blind`), notified the same way, closed when every source
 reads again.
 
-The saved state. Only a watch.json that doesn't exist is a first run. One that exists but can't be read
-or parsed is never overwritten: no role is judged, and its incidents and outbox stay in the file until
-it reads again, when the watch resumes from them. After 10 min of that the watch says so, as `comms-watch's
-saved state`, from an incident and outbox held in memory, so the report doesn't depend on the file it
-is about. Restarting the service during such a fault starts its 10 min again.
+The saved state. Two faults of watch.json are told apart from blindness, which is about the evidence
+the watch reads. Each is reported after 10 min as `comms-watch's saved state`, hourly, and on recovery,
+from an incident and outbox held in memory, so the report doesn't depend on the file it is about.
+  not_usable  the file exists but can't be read or parsed. It is never overwritten: no role is judged,
+              and its incidents and outbox stay in it until it reads again, when the watch resumes from
+              them. Only a file that doesn't exist is a first run.
+  not_saved   the state can't be written: a full disk, a read-only or unwritable directory, or a file
+              gone bad since it was read. The tick's state is kept in memory and the next tick continues
+              from it, never from the older file, so roles are still judged and each notification still
+              goes out once. The first save that works writes the latest state.
+
+What a restart loses. State held only in memory goes with the process. Restarting this service while
+its state is not_saved resumes from the last state saved, so:
+  - notifications queued since then and not yet delivered are LOST. A failure that still holds is
+    detected and notified again; one that opened and recovered in between is never reported;
+  - notifications delivered since then may be delivered once more.
+In either fault, a restart also starts the 10 min again and drops an undelivered report of the fault.
+These are accepted limits (owner, 2026-12-21): no second store is kept.
 
 Delivery. Notifications go into a persisted outbox and are posted to #nostromo in order, as Mother's
 key (D4), mentioning the owner only. One that Buzz refuses stays queued, with everything after it, so a
@@ -113,10 +126,14 @@ READ_TIMEOUT = 30          # one journalctl or systemctl call
 FAILURES = ("unreachable", "not_receiving", "not_consuming")
 WATCH = "comms-watch"
 TICKS = "its own ticks"     # the blindness source for ticks that fail outright
-SAVED = "comms-watch's saved state"  # the subject when watch.json itself can't be used
+SAVED = "comms-watch's saved state"  # the subject when watch.json itself is at fault
+ALERTS = (*FAILURES, "blind", "not_usable", "not_saved")
 OUTBOX_KEYS = {"subject", "kind", "text", "push", "attempts", "delivered_at", "pushed_at"}
 INCIDENT_KEYS = {"state", "since", "notified"}
-# The saved-state fault, in memory only: it must not depend on the file it reports on.
+# In memory only, for this process's life ("What a restart loses", above).
+# The last tick's state when it couldn't be saved, and why the last save failed:
+UNSAVED: dict = {"state": None, "error": None}
+# The saved state's own incident and outbox, which must not depend on the file they report on:
 FAULT: dict = {"since": None, "incident": None, "outbox": []}
 
 ANSI = re.compile(r"\x1b\[[0-9;]*m")
@@ -297,8 +314,13 @@ def full_text(subject: str, kind: str, state: str, evidence: str, since: float, 
         return (f"[comms-watch, automated] {subject} has recovered ({state} since {et(since)}; "
                 f"healthy at {et(now)}).")
     if subject == SAVED:
-        lead = "still can't" if kind == "repeat" else "can't"
-        return (f"[comms-watch, automated] {WATCH} {lead} use its saved state: {evidence}. Since {et(since)}. "
+        still = "still " if kind == "repeat" else ""
+        if state == "not_saved":
+            return (f"[comms-watch, automated] {WATCH} {still}can't save its state: {evidence}. Since {et(since)}. "
+                    "It is not blind: roles are still judged and notices still go out, from memory. If the "
+                    "service restarts before it can save, undelivered notices are lost and delivered ones "
+                    "may repeat.")
+        return (f"[comms-watch, automated] {WATCH} {still}can't use its saved state: {evidence}. Since {et(since)}. "
                 "The file is left as it is. No role is judged until it can be used again.")
     if subject == WATCH:
         lead = "is still blind" if kind == "repeat" else "is blind"
@@ -327,7 +349,7 @@ def incident_step(incident: dict | None, state: str, evidence: str, subject: str
                        "push": push_text(subject, kind, inc_state, since, now),
                        "delivered_at": None, "attempts": 0, "last_attempt": None,
                        "push_attempts": 0, "push_next": None, "pushed_at": None})
-    if state in FAILURES or state == "blind":
+    if state in ALERTS:
         if incident is None or incident["state"] != state:
             since = incident["since"] if incident else now
             queue("failure", state, since)
@@ -496,6 +518,24 @@ def save(path: pathlib.Path, data: dict) -> None:
     tmp.replace(path)
 
 
+def resume(path: pathlib.Path) -> dict:
+    """The state to continue from: the one held in memory if the last couldn't be saved, else the file's.
+    Raises when there is none in memory and the file can't be used."""
+    return UNSAVED["state"] if UNSAVED["state"] is not None else load(path)
+
+
+def persist(path: pathlib.Path, state: dict) -> None:
+    """Save the state, or keep it in memory for the next tick. Never raises, and never saves over a file
+    that can't be read or parsed: load() is asked first."""
+    try:
+        load(path)
+        save(path, state)
+        UNSAVED.update(state=None, error=None)
+    except Exception as e:  # noqa: BLE001
+        UNSAVED.update(state=state, error=f"{type(e).__name__}: {e}")
+        log(f"the state can't be saved, and is kept in memory: {e}")
+
+
 def unit_status(role: str, local: bool) -> tuple[dict | None, float | None, str]:
     """(unit, started, invocation). unit is None when systemctl fails or times out; started is None
     when an active unit's start time is missing or unparseable (tick_state treats both as unread)."""
@@ -612,7 +652,7 @@ def post_ntfy(text: str) -> None:
 def tick(now: float, write: bool, out=None) -> dict:
     owner, keys, answered, local = crew()
     path = STATE / "watch.json"
-    state = load(path)
+    state = resume(path)
     units = {r: unit_status(r, r in local) for r in keys}
     running = [r for r, (u, s, i) in units.items() if u and u["active"] and s and i]
     # The relay first, then the journals: a mention stored after the relay read can't be admitted
@@ -626,16 +666,19 @@ def tick(now: float, write: bool, out=None) -> dict:
     state["owner"] = owner
     if write:
         state["outbox"] = deliver(state["outbox"], lambda text: post_buzz(text, owner), post_ntfy, now)
-        save(path, state)
-        for role, rec in state["roles"].items():  # the readable signal, for crewctl and the canvas
-            t = rec.get("tracker") or {}
-            save(STATE / f"{role}.json", {
-                "role": role, "state": rec.get("state"), "evidence": rec.get("evidence"), "at": et(now),
-                "incident": rec.get("incident"), "last_ping": et(t.get("last_ping")),
-                "last_admitted": et(t.get("last_admitted")), "last_returned": et(t.get("last_returned")),
-                "outstanding_mentions": sum(len(p) for p in t.get("pending", {}).values()),
-                "work_since": et(t.get("work_since")) if t.get("work_since") else None,
-                "metric_refused": t.get("metric_refused", 0)})
+        persist(path, state)
+        try:
+            for role, rec in state["roles"].items():  # the readable signal, for crewctl and the canvas
+                t = rec.get("tracker") or {}
+                save(STATE / f"{role}.json", {
+                    "role": role, "state": rec.get("state"), "evidence": rec.get("evidence"), "at": et(now),
+                    "incident": rec.get("incident"), "last_ping": et(t.get("last_ping")),
+                    "last_admitted": et(t.get("last_admitted")), "last_returned": et(t.get("last_returned")),
+                    "outstanding_mentions": sum(len(p) for p in t.get("pending", {}).values()),
+                    "work_since": et(t.get("work_since")) if t.get("work_since") else None,
+                    "metric_refused": t.get("metric_refused", 0)})
+        except OSError as e:  # the tick itself didn't fail: this is not blindness
+            UNSAVED["error"] = UNSAVED["error"] or f"{type(e).__name__}: {e}"
     if out:
         for role, rec in state["roles"].items():
             print(f"{role:8} {rec.get('state', '-'):14} {rec.get('evidence', '')}", file=out)
@@ -648,7 +691,7 @@ def failed_tick(now: float, error: str) -> None:
     as the owner last known (if none, the post fails and the items go to ntfy). Raises, having saved
     nothing, when the saved state can't be used."""
     path = STATE / "watch.json"
-    state = load(path)
+    state = resume(path)
     state = tick_state(state, now, {}, {}, {}, None, {}, {}, tick_error=error)
     owner = state.get("owner")
 
@@ -657,19 +700,18 @@ def failed_tick(now: float, error: str) -> None:
             raise RuntimeError("no owner known to mention")
         post_buzz(text, owner)
     state["outbox"] = deliver(state["outbox"], post, post_ntfy, now)
-    save(path, state)
+    persist(path, state)
 
 
-def saved_state_fault(now: float, error: str | None) -> None:
-    """Report a saved state that has been unusable for BLIND_BOUND, and its recovery, from memory alone.
-    error is None when this tick used the saved state."""
-    if error is None:
+def saved_state_fault(now: float, state: str, error: str = "") -> None:
+    """Report, from memory alone, a saved state that has been not_usable or not_saved for BLIND_BOUND, and
+    its recovery. state is "ok" when this tick both read and saved it."""
+    if state == "ok":
         FAULT["since"] = None
     elif FAULT["since"] is None:
         FAULT["since"] = now
-    if error is None or now - FAULT["since"] >= BLIND_BOUND:
-        FAULT["incident"] = incident_step(FAULT["incident"], "blind" if error else "ok", (error or "")[:200],
-                                          SAVED, now, FAULT["outbox"])
+    if state == "ok" or now - FAULT["since"] >= BLIND_BOUND:
+        FAULT["incident"] = incident_step(FAULT["incident"], state, error[:200], SAVED, now, FAULT["outbox"])
     if not FAULT["outbox"]:
         return
 
@@ -679,7 +721,7 @@ def saved_state_fault(now: float, error: str | None) -> None:
 
 
 def run_tick(now: float) -> None:
-    fault = None
+    unusable = None
     try:
         tick(now, write=True)
     except Exception as e:  # noqa: BLE001 - the watch must outlive one bad tick
@@ -688,9 +730,14 @@ def run_tick(now: float) -> None:
             failed_tick(now, f"{type(e).__name__}: {e}")
         except Exception as e2:  # noqa: BLE001
             log(f"the saved state can't be used, and is left as it is: {e2}")
-            fault = f"{type(e2).__name__}: {e2}"
+            unusable = f"{type(e2).__name__}: {e2}"
     try:
-        saved_state_fault(now, fault)
+        if unusable:
+            saved_state_fault(now, "not_usable", unusable)
+        elif UNSAVED["error"]:
+            saved_state_fault(now, "not_saved", UNSAVED["error"])
+        else:
+            saved_state_fault(now, "ok")
     except Exception as e:  # noqa: BLE001
         log(f"reporting on the saved state failed: {e}")
 
