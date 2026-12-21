@@ -8,6 +8,7 @@ loading it back each time, as a restart of the service would.
 
 import importlib.machinery
 import importlib.util
+import itertools
 import json
 import os
 import re
@@ -409,7 +410,8 @@ class Spark:
         self.started = {"ripley": T0, "brett": T0}
         keys = {"ripley": ROLE, "brett": "cc" * 32}
         monkeypatch.setattr(cw, "STATE", tmp_path)
-        monkeypatch.setattr(cw, "FAULT", {"since": None, "incident": None, "outbox": []}, raising=False)
+        monkeypatch.setattr(cw, "FAULT", {"since": None, "incident": None, "outbox": []})
+        monkeypatch.setattr(cw, "UNSAVED", {"state": None, "error": None}, raising=False)
 
         def crew():
             if self.crew_error:
@@ -622,7 +624,7 @@ def test_a_saved_state_fault_reaches_ntfy_when_buzz_is_down(tmp_path, monkeypatc
     monkeypatch.setattr(cw, "post_buzz", down)
     for k in range(2, 20):
         sp.tick(T0 + 60 * k)
-    assert len(sp.pushed) == 1 and sp.pushed[0].startswith("comms-watch's saved state blind since")
+    assert len(sp.pushed) == 1 and sp.pushed[0].startswith("comms-watch's saved state not_usable since")
     assert sp.path.read_text() == "{"
 
 
@@ -632,6 +634,276 @@ def test_a_first_run_with_no_saved_state_starts_empty_and_reports_no_fault(tmp_p
     for k in range(1, 15):
         state = sp.tick(T0 + 60 * k)
     assert state["roles"]["ripley"]["state"] == "healthy" and sp.posted == [] and sp.pushed == []
+
+
+# --- #84: a state that can't be saved is carried in memory ----------------------------------------------
+
+class Outage(Spark):
+    """Spark, with Buzz, ntfy and the state directory each able to go down, and the service to restart."""
+
+    def __init__(self, tmp_path, monkeypatch):
+        super().__init__(tmp_path, monkeypatch)
+        self.down = set()
+        self.relay = [{"recipient": ROLE, "author": OWNER, "id": "e1" * 32, "received": T0 + 5, "channel": CH}]
+        real = cw.save
+
+        def through(name, sent):
+            def send(text, *_):
+                if name in self.down:
+                    raise OSError(f"{name} is down")
+                sent.append(text)
+            return send
+
+        def save(path, data):
+            if "disk" in self.down:
+                raise OSError(28, "No space left on device")
+            real(path, data)
+        monkeypatch.setattr(cw, "post_buzz", through("buzz", self.posted))
+        monkeypatch.setattr(cw, "post_ntfy", through("ntfy", self.pushed))
+        monkeypatch.setattr(cw, "save", save)
+
+    def ticks(self, first, last):
+        for k in range(first, last + 1):
+            state = self.tick(T0 + 60 * k)
+        return state
+
+    def admit(self, role, ts):
+        """The role's harness admits a mention, which accounts for its oldest outstanding one."""
+        self.journal[role].append((ts, f"DEBUG buzz_acp: admitted event — resolved session scope channel_id={CH} "
+                                       "scope=x", f"c-{ts:014.3f}-a"))
+        self.journal[role].append((ts + 1, 'DEBUG buzz_acp: agent_returned agent=0 outcome="ok"',
+                                   f"c-{ts + 1:014.3f}-r"))
+        self.journal[role].append((ts + 1, "DEBUG buzz_acp: dispatch_pending dispatched=1 queue_depth=0",
+                                   f"c-{ts + 1:014.3f}-s"))
+
+    def restart(self):
+        """A new process: whatever was held only in memory is gone."""
+        cw.UNSAVED.update(state=None, error=None)
+        cw.FAULT.update(since=None, incident=None, outbox=[])
+
+
+def told(sent, *words):
+    return sum(all(w in text for w in words) for text in sent)
+
+
+RIPLEY_DOWN, RIPLEY_UP = "ripley is not receiving", "ripley has recovered"  # the first tick of each is 4 and 6
+
+
+def test_a_new_failure_is_posted_once_while_the_state_cannot_be_saved(tmp_path, monkeypatch):
+    sp = Outage(tmp_path, monkeypatch)
+    sp.ticks(1, 3)
+    sp.down = {"disk"}
+    sp.ticks(4, 13)
+    assert told(sp.posted, RIPLEY_DOWN) == 1
+
+
+def test_a_failure_already_queued_on_disk_is_posted_once(tmp_path, monkeypatch):
+    sp = Outage(tmp_path, monkeypatch)
+    sp.down = {"buzz", "ntfy"}
+    assert len(sp.ticks(1, 5)["outbox"]) == 1
+    sp.down = {"disk"}
+    sp.ticks(6, 15)
+    assert told(sp.posted, RIPLEY_DOWN) == 1
+
+
+def test_a_new_failure_is_pushed_once_when_buzz_is_down_too(tmp_path, monkeypatch):
+    sp = Outage(tmp_path, monkeypatch)
+    sp.ticks(1, 3)
+    sp.down = {"disk", "buzz"}
+    sp.ticks(4, 13)
+    assert told(sp.pushed, "ripley not_receiving") == 1 and sp.posted == []
+
+
+def test_a_recovery_is_posted_once_while_the_state_cannot_be_saved(tmp_path, monkeypatch):
+    sp = Outage(tmp_path, monkeypatch)
+    sp.ticks(1, 5)
+    sp.down = {"disk"}
+    sp.admit("ripley", T0 + 330)
+    sp.ticks(6, 15)
+    assert told(sp.posted, RIPLEY_DOWN) == 1 and told(sp.posted, RIPLEY_UP) == 1
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root writes to a read-only directory")
+def test_a_really_unwritable_directory_posts_once_and_is_saved_to_once_writable(tmp_path, monkeypatch):
+    sp = Outage(tmp_path, monkeypatch)
+    sp.ticks(1, 3)
+    before = sp.path.read_bytes()
+    tmp_path.chmod(0o500)
+    try:
+        sp.ticks(4, 13)
+        assert sp.path.read_bytes() == before
+    finally:
+        tmp_path.chmod(0o700)
+    state = sp.ticks(14, 14)
+    assert told(sp.posted, RIPLEY_DOWN) == 1
+    assert state["roles"]["ripley"]["incident"]["since"] == T0 + 240
+
+
+def test_a_failed_tick_continues_from_memory_too(tmp_path, monkeypatch):
+    sp = Outage(tmp_path, monkeypatch)
+    sp.down = {"buzz", "ntfy"}
+    sp.ticks(1, 5)
+    sp.down = {"disk"}
+    sp.ticks(6, 7)
+    sp.crew_error = RuntimeError("crew/allowlist.yaml unreadable")
+    sp.ticks(8, 12)
+    sp.crew_error = None
+    sp.ticks(13, 14)
+    assert told(sp.posted, RIPLEY_DOWN) == 1
+
+
+def test_the_first_save_that_works_writes_the_latest_state_not_the_file_it_left(tmp_path, monkeypatch):
+    sp = Outage(tmp_path, monkeypatch)
+    stale = sp.ticks(1, 5)  # ripley's incident is open, posted and saved
+    assert stale["roles"]["ripley"]["incident"]
+    sp.down = {"disk"}
+    sp.admit("ripley", T0 + 330)
+    sp.relay.append({"recipient": "cc" * 32, "author": OWNER, "id": "e2" * 32, "received": T0 + 400, "channel": CH})
+    assert sp.ticks(6, 20) == stale  # the file is as it was; ripley recovered at 6, brett failed at 10
+    latest = json.loads(json.dumps(cw.UNSAVED["state"]))
+    sp.down = {"buzz", "ntfy"}  # nothing is delivered on the tick that saves
+    saved = sp.ticks(21, 21)
+    assert cw.UNSAVED == {"state": None, "error": None}
+    assert saved["roles"]["ripley"]["incident"] is None and saved["roles"]["ripley"]["state"] == "healthy"
+    assert saved["roles"]["brett"]["incident"] == latest["roles"]["brett"]["incident"]
+    assert saved["roles"]["brett"]["incident"]["since"] == T0 + 600
+    for role in ("ripley", "brett"):  # the journal's place and the mentions known, too
+        old, new = latest["roles"][role]["tracker"], saved["roles"][role]["tracker"]
+        assert new["cursor"] > old["cursor"] > stale["roles"][role]["tracker"]["cursor"]
+        assert new["known"] == old["known"]
+    # A restart now resumes from what was saved: nothing already posted is posted again.
+    sp.restart()
+    sp.down = set()
+    sp.ticks(22, 40)
+    assert [told(sp.posted, w) for w in (RIPLEY_DOWN, RIPLEY_UP, "brett is not receiving")] == [1, 1, 1]
+
+
+@pytest.mark.parametrize("order", list(itertools.permutations(["buzz", "ntfy", "disk"])), ids="-".join)
+def test_buzz_ntfy_and_writes_all_down_then_back_in_each_order(order, tmp_path, monkeypatch):
+    sp = Outage(tmp_path, monkeypatch)
+    sp.ticks(1, 3)
+    sp.down = {"buzz", "ntfy", "disk"}
+    sp.ticks(4, 5)  # ripley fails at 4
+    sp.admit("ripley", T0 + 330)  # and recovers at 6
+    sp.relay.append({"recipient": "cc" * 32, "author": OWNER, "id": "e2" * 32, "received": T0 + 400, "channel": CH})
+    sp.ticks(6, 20)  # brett fails at 10; the fault is due from 14
+    assert sp.posted == sp.pushed == []
+    k = 20
+    for service in order:  # each comes back 17 min after the last: longer than ntfy's longest backoff
+        sp.down.remove(service)
+        state = sp.ticks(k + 1, k + 17)
+        k += 17
+    # Buzz has each notice once, each subject's failure before its recovery.
+    notices = [RIPLEY_DOWN, RIPLEY_UP, "brett is not receiving", "comms-watch can't save its state",
+               "comms-watch's saved state has recovered"]
+    assert [told(sp.posted, n) for n in notices] == [1] * 5
+    at = [next(i for i, text in enumerate(sp.posted) if n in text) for n in notices]
+    assert at[0] < at[1] < at[2] and at[3] < at[4]
+    # ntfy has each once if it was back before Buzz, and those queued in the outage not at all otherwise.
+    minimal = ["ripley not_receiving since", "ripley recovered", "brett not_receiving since",
+               "comms-watch's saved state not_saved since"]
+    assert [told(sp.pushed, n) for n in minimal] == [int(order.index("ntfy") < order.index("buzz"))] * 4
+    # The file holds the present, with nothing waiting, and a restart repeats nothing.
+    assert state["outbox"] == [] and state["roles"]["ripley"]["incident"] is None
+    assert state["roles"]["brett"]["incident"]["since"] == T0 + 600
+    sent = len(sp.posted), len(sp.pushed)
+    sp.restart()
+    sp.tick(T0 + 60 * (k + 1))
+    assert (len(sp.posted), len(sp.pushed)) == sent
+
+
+def test_a_restart_during_the_outage_repeats_a_delivered_notice_at_most_once(tmp_path, monkeypatch):
+    sp = Outage(tmp_path, monkeypatch)
+    sp.ticks(1, 3)
+    sp.down = {"disk"}
+    sp.ticks(4, 8)
+    assert told(sp.posted, RIPLEY_DOWN) == 1
+    sp.restart()
+    sp.ticks(9, 20)
+    assert told(sp.posted, RIPLEY_DOWN) == 2  # once more, not once a tick
+
+
+def test_a_restart_during_the_outage_loses_what_was_only_queued_in_memory(tmp_path, monkeypatch):
+    """The documented limit ("What a restart loses"), pinned: undelivered notices held only in memory go
+    with the process. A failure that still holds is found again; one that came and went is not."""
+    sp = Outage(tmp_path, monkeypatch)
+    sp.ticks(1, 3)
+    sp.down = {"buzz", "ntfy", "disk"}
+    sp.ticks(4, 5)
+    sp.admit("ripley", T0 + 330)
+    sp.relay.append({"recipient": "cc" * 32, "author": OWNER, "id": "e2" * 32, "received": T0 + 400, "channel": CH})
+    sp.ticks(6, 11)
+    assert [(o["subject"], o["kind"]) for o in cw.UNSAVED["state"]["outbox"]] == [
+        ("ripley", "failure"), ("ripley", "recovery"), ("brett", "failure")]
+    sp.restart()
+    sp.down = set()
+    sp.ticks(12, 20)
+    assert told(sp.posted, "ripley") == 0  # lost: it failed and recovered in the outage
+    assert told(sp.posted, "brett is not receiving") == 1  # still failing, so detected again
+
+
+@pytest.mark.parametrize("kind", DAMAGE)
+def test_a_file_that_goes_bad_while_the_state_is_in_memory_is_not_overwritten(kind, tmp_path, monkeypatch):
+    if kind == "unreadable" and os.geteuid() == 0:
+        pytest.skip("root reads a mode-0 file")
+    sp = Outage(tmp_path, monkeypatch)
+    sp.ticks(1, 3)
+    sp.down = {"disk"}
+    sp.ticks(4, 5)
+    repair = DAMAGE[kind](sp.path)
+    inode, damaged = sp.path.stat().st_ino, None if kind == "unreadable" else sp.path.read_bytes()
+    sp.down = set()  # writes work again, but the file is not one to write over
+    sp.admit("ripley", T0 + 330)
+    sp.ticks(6, 20)
+    assert sp.path.stat().st_ino == inode and (damaged is None or sp.path.read_bytes() == damaged)
+    assert told(sp.posted, RIPLEY_DOWN) == told(sp.posted, RIPLEY_UP) == 1  # still judged, from memory
+    assert told(sp.posted, "can't save its state") == 1
+    repair()
+    state = sp.ticks(21, 21)  # the repaired file is the older one: memory's state replaces it
+    assert state["roles"]["ripley"]["incident"] is None and state["roles"]["ripley"]["at"] == T0 + 60 * 21
+    assert told(sp.posted, "saved state has recovered") == 1 and cw.UNSAVED["state"] is None
+
+
+def test_the_owner_is_told_blindness_and_the_two_saved_state_faults_apart(tmp_path, monkeypatch):
+    def notices(name, begin):
+        with monkeypatch.context() as m:
+            (tmp_path / name).mkdir()
+            sp = Outage(tmp_path / name, m)
+            sp.relay = []
+            sp.ticks(1, 3)
+            begin(sp)
+            sp.ticks(4, 16)
+            buzz, sp.posted[:] = list(sp.posted), []
+            sp.restart()
+            sp.down.add("buzz")
+            sp.ticks(17, 29)
+            return buzz, list(sp.pushed)
+    blind, blind_push = notices("blind", lambda sp: sp.hung.add("ripley"))
+    unsaved, unsaved_push = notices("unsaved", lambda sp: sp.down.add("disk"))
+    unusable, unusable_push = notices("unusable", lambda sp: sp.path.write_text("{"))
+    assert [len(x) for x in (blind, unsaved, unusable, unsaved_push, unusable_push)] == [1] * 5
+    assert "comms-watch is blind: ripley's journal unreadable" in blind[0] and "sav" not in blind[0]
+    assert "comms-watch can't save its state: OSError" in unsaved[0] and "It is not blind" in unsaved[0]
+    assert "undelivered notices are lost" in unsaved[0] and "No role is judged" not in unsaved[0]
+    assert "comms-watch can't use its saved state" in unusable[0] and "No role is judged" in unusable[0]
+    assert unsaved_push[0].startswith("comms-watch's saved state not_saved since")
+    assert unusable_push[0].startswith("comms-watch's saved state not_usable since")
+    assert blind_push == []  # already posted, and its incident is on disk: a restart doesn't repeat it
+
+
+def test_only_the_readable_signal_failing_to_save_is_a_save_fault_not_blindness(tmp_path, monkeypatch):
+    sp = Outage(tmp_path, monkeypatch)
+    sp.relay = []
+    real = cw.save
+
+    def save(path, data):
+        if path.name != "watch.json":
+            raise OSError(28, "No space left on device")
+        real(path, data)
+    monkeypatch.setattr(cw, "save", save)
+    state = sp.ticks(1, 15)
+    assert state["watch"]["state"] == "ok" and state["roles"]["ripley"]["at"] == T0 + 900
+    assert len(sp.posted) == 1 and "can't save its state" in sp.posted[0]
 
 
 # --- what's never escalated -------------------------------------------------------------------
