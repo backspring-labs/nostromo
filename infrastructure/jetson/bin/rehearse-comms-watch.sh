@@ -8,25 +8,32 @@
 # Here the link runs with LINK_FILTER=1, so it can also deafen: keep the connection and its pings up,
 # and swallow the relay's events.
 #
-# Each tick, comms-watch's OWN code judges the role (rehearsal/comms/judge.py): its Harness, evaluate,
-# newest_for_role and step, fed the harness container's log and rows from the REAL
-# nostromo-relay-mentions, run against the throwaway Postgres. Bounds are shortened for the rehearsal
+# Each tick, comms-watch's OWN code runs (rehearsal/comms/judge.py, the one adapter): tick_state()
+# advances its persisted state from the relay rows and the new harness log lines, and deliver() sends
+# its outbox in order. The rows come from the REAL nostromo-relay-mentions, run against the throwaway
+# Postgres, read before the log as the service reads them. Bounds are shortened for the rehearsal
 # (BOUNDS, below); comms-watch's 30 s CLOCK_SLACK is unchanged.
 #
 # The seeds, in order, each to be detected within its bound and then to recover:
-#   baseline       a mention, admitted and answered: healthy, and it stays healthy for 60 s
-#   not_consuming  the stub agent stopped (SIGSTOP), then a mention: admitted, no turn finished
+#   baseline       a mention, admitted and answered: healthy for 60 s, every mention matched and no
+#                  work outstanding; then one tick with the relay unreadable: degraded, nothing posted
+#   not_consuming  the stub agent stopped (SIGSTOP), then a mention: admitted, no turn finished. In its
+#                  recovery, once the stub has answered, one tick with the relay unreadable: degraded,
+#                  the incident still open, no recovery posted
 #   not_receiving  the link deafened, then a mention: the relay holds it, the harness never hears it,
 #                  and its pings go on, so it must NOT read unreachable. Recovery: hear, then drop the
 #                  link so the harness reconnects and replays
 #   unreachable    the harness container frozen (docker pause): no pings
-# Every post step() asks for is sent with `buzz messages send` as a synthetic poster, mentioning the
-# synthetic owner, and read back from the channel as the owner. ntfy is not exercised here.
+# Each post the outbox delivers goes out with `buzz messages send` as a synthetic poster, mentioning
+# the synthetic owner, and the failure and recovery posts are read back from the channel as the
+# owner. ntfy is not exercised: a push would only go to a local file.
 #
-#   rehearse-comms-watch.sh [--keep DIR] [--bin DIR]
+#   caffeinate -s -i rehearse-comms-watch.sh [--keep DIR] [--bin DIR]
 #
-# Exit status: 0 when every seed was detected as its own state within its limit, recovered, and both
-# posts were read back; 1 otherwise.
+# Under caffeinate: a Mac that sleeps mid-run invalidates every timer, and the run is stopped as invalid.
+#
+# Exit status: 0 when every seed was detected as its own state within its limit and recovered, each
+# failure and recovery post was read back, and every degraded check held; 1 otherwise.
 set -euo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 B0="$HERE/rehearsal/b0"
@@ -170,7 +177,14 @@ done
 docker run -d --name "$N-link" --network "$N-link" --network-alias relay -e LINK_FILTER=1 -v "$B0:/s:ro" \
   "$PY_IMAGE" python3 -u /s/link_proxy.py 3000 "$N-relay" 3000 >/dev/null
 docker network connect "$N-back" "$N-link"
-STARTED="$(date +%s)"
+# One clock for everything judged: the Docker VM's, which stamps the relay's received_at and the
+# harness's log lines, as the Spark's one clock stamps the journal and comms-watch's "now" in
+# production. The Mac's clock is not it: in a run on 2026-12-20 the VM fell about 12 s behind the Mac
+# within a minute, then resynced, which shortened every detection by the skew.
+vm_now() { docker exec "$N-link" python3 -c 'import time, sys; print(time.time() if sys.argv[1:] else int(time.time()))' "$@"; }
+skew() { local m v; m="$(date +%s)"; v="$(vm_now)"; echo $((m - v)); }
+SKEW_START="$(skew)"
+STARTED="$(vm_now)"
 # The launcher's flags for a role, less the persona; idle and turn limits far above the bounds, so the
 # harness's own timers never end a stuck turn before comms-watch sees it.
 docker run -d --name "$N-harness" --network "$N-link" --env-file "$T/agent-harness.env" \
@@ -187,19 +201,48 @@ wait_for 60 "the harness to authenticate" authed
 sleep 3
 
 # --- judging, posting, reading back -------------------------------------------------------------
-judge() {  # -> one JSON record from comms-watch's code
+# The poster: each outbox text on stdin, the event id out, as the synthetic poster, mentioning the owner.
+cat > "$T/post.sh" <<EOF
+#!/usr/bin/env bash
+set -euo pipefail
+docker run --rm -i --network "$N-back" --env-file "$T/poster.env" -v "$T/bin:/b:ro" "$PY_IMAGE" \\
+  /b/buzz messages send --channel "$CHANNEL" --mention "$OWNER_PUB" --content - \\
+  | python3 -c 'import json,sys; d=json.load(sys.stdin); assert d.get("accepted"), d; print(d["event_id"])'
+EOF
+chmod 700 "$T/post.sh"
+judge() {  # [unreadable] -> one JSON summary from comms-watch's own tick; delivers its outbox
+  # Ticks come every few seconds; the longest planned gap is about 15 s. A gap over 30 s means the
+  # host itself was suspended (2026-12-20: the Mac slept lid-closed for 15 minutes mid-run, and every
+  # timer was judged across the gap). That run is evidence of nothing, so it stops here. Run it under
+  # `caffeinate -s -i`. The last tick is kept in a file: judge runs in a subshell.
+  local tick_at last; tick_at="$(vm_now)"
+  last="$(cat "$T/out/last_tick" 2>/dev/null || true)"
+  if [[ -n "$last" ]] && (( tick_at - last > 30 )); then
+    echo "the host was suspended for $((tick_at - last)) s at $(et "$last")" >> "$T/out/invalid"
+    die "the host was suspended for $((tick_at - last)) s between two ticks; this run is invalid"
+  fi
+  echo "$tick_at" > "$T/out/last_tick"
+  # The relay first, then the log, as the service reads them.
+  local extra=()
+  if [[ "${1:-}" == unreadable ]]; then
+    extra=(--relay-unreadable)
+  else
+    echo "$AGENT_PUB" | NOSTROMO_RELAY_PG_CONTAINER="$N-pg" bash "$HERE/bin/nostromo-relay-mentions" > "$T/out/rows.jsonl" \
+      || die "the relay query failed"
+  fi
   hlog > "$T/out/harness.log"
-  echo "$AGENT_PUB" | NOSTROMO_RELAY_PG_CONTAINER="$N-pg" bash "$HERE/bin/nostromo-relay-mentions" > "$T/out/rows.jsonl" \
-    || die "the relay query failed"
-  python3 "$CW/judge.py" --log "$T/out/harness.log" --started "$STARTED" --role "$AGENT_PUB" \
-    --owner "$OWNER_PUB" --rows "$T/out/rows.jsonl" --state "$T/out/state.json" --bounds "$BOUNDS"
+  local out
+  out="$(python3 "$CW/judge.py" --log "$T/out/harness.log" --rows "$T/out/rows.jsonl" --state "$T/out/state.json" \
+    --started "$STARTED" --role "$AGENT_PUB" --owner "$OWNER_PUB" --post-cmd "$T/post.sh" \
+    --push-log "$T/out/push.log" --bounds "$BOUNDS" --now "$(vm_now precise)" ${extra[@]+"${extra[@]}"} 2>>"$T/out/judge.log")" \
+    || die "the judge failed (see judge.log)"
+  # One JSON object, or the run stops: an unreadable tick must never read as an empty state.
+  python3 -c 'import json,sys; json.loads(sys.argv[1])' "$out" 2>/dev/null || die "the judge printed no summary: $out"
+  printf '%s\n' "$out"
 }
-field() { python3 -c 'import json,sys; v=json.loads(sys.argv[1]).get(sys.argv[2]); print("" if v is None else v)' "$1" "$2"; }
-post() {  # text -> the event id, posted as the synthetic poster, mentioning the owner only
-  cli poster messages send --channel "$CHANNEL" --mention "$OWNER_PUB" --content - <<<"$1" \
-    | python3 -c 'import json,sys; d=json.load(sys.stdin); assert d.get("accepted"), d; print(d["event_id"])'
-}
-read_back() {  # event id -> "yes" if the owner reads it in the channel, from the poster, with its text
+field() { python3 -c 'import json,sys; v=json.loads(sys.argv[1]).get(sys.argv[2]); print("" if v is None else (json.dumps(v) if isinstance(v,(dict,list,bool)) else v))' "$1" "$2"; }
+posted_ids() { python3 -c 'import json,sys; print(" ".join(p["id"] for p in json.loads(sys.argv[1])["posted"]))' "$1"; }
+read_back() {  # event id -> "yes" if the owner reads it in the channel, from the poster
   cli owner messages get --channel "$CHANNEL" --limit 50 </dev/null | python3 -c '
 import json, sys
 want, author = sys.argv[1], sys.argv[2]
@@ -211,27 +254,29 @@ for r in rows:
 else:
     print("no")' "$1" "$POSTER_PUB"
 }
-send() {  # content -> event id, as the owner, mentioning the agent, in a new thread
+send() {  # content -> event id, as the owner, mentioning the agent
   cli owner messages send --channel "$CHANNEL" --mention "$AGENT_PUB" --content "$1" </dev/null \
     | python3 -c 'import json,sys; d=json.load(sys.stdin); assert d.get("accepted"), d; print(d["event_id"])'
 }
 RESULTS="$T/out/results.jsonl"
-: > "$RESULTS"
+: > "$RESULTS"; : > "$T/out/posts"
 record() { python3 -c 'import json,sys; print(json.dumps(dict(zip(sys.argv[1::2], sys.argv[2::2]))))' "$@" >> "$RESULTS"; }
+LAST=""   # the last tick's summary
 
-# Poll until the role reads `want`; every post step() asks for along the way is sent and read back.
-# Prints "<epoch> <post event id or ->" for the first tick at `want`; returns 1 on timeout. Any state
-# other than `want` or healthy seen meanwhile is recorded in $T/out/seen.
+# Tick until the role reads `want`. Every post the outbox delivers on the way is logged to
+# $T/out/posts. Prints "<epoch> <ids posted on that tick, or ->"; returns 1 on timeout. Every state
+# seen is listed in $T/out/seen.
 await_state() {
-  local want="$1" limit="$2" t0 now rec state text id=-
-  t0="$(date +%s)"
+  local want="$1" limit="$2" t0 now state ids
+  t0="$(vm_now)"
   : > "$T/out/seen"
   while :; do
-    rec="$(judge)"; now="$(date +%s)"
-    state="$(field "$rec" state)"; text="$(field "$rec" post)"
+    LAST="$(judge)"; now="$(vm_now)"
+    printf '%s\n' "$LAST" > "$T/out/last.json"
+    state="$(field "$LAST" state)"; ids="$(posted_ids "$LAST")"
     echo "$state" >> "$T/out/seen"
-    if [[ -n "$text" ]]; then id="$(post "$text")"; echo "$id $text" >> "$T/out/posts"; fi
-    if [[ "$state" == "$want" ]]; then echo "$now $id"; return 0; fi
+    [[ -n "$ids" ]] && echo "$(et "$now") $state $ids" >> "$T/out/posts"
+    if [[ "$state" == "$want" ]]; then echo "$now ${ids:--}"; return 0; fi
     (( now - t0 > limit )) && { echo "$now -"; return 1; }
     sleep 2
   done
@@ -241,66 +286,121 @@ stub_signal() {  # STOP|CONT the stub agent's process inside the harness contain
 }
 et() { TZ=America/New_York date -r "$1" '+%H:%M:%S'; }
 FAILED=0
-seed() {  # name, how it was seeded (epoch), want, limit, recovery command
-  local name="$1" seeded="$2" want="$3" limit="$4" recover="$5" got det did rec_at rec_id seen
+# One tick with the relay unreadable. Expect `degraded`, nothing posted, and the incident as it was.
+degraded_tick() {  # label, "open" or "none" (whether an incident should still be open after it)
+  local label="$1" want_incident="$2" rec now state ids inc ok=yes
+  rec="$(judge unreadable)"; now="$(vm_now)"
+  state="$(field "$rec" state)"; ids="$(posted_ids "$rec")"; inc="$(field "$rec" incident)"
+  [[ "$state" == degraded && -z "$ids" ]] || ok=no
+  if [[ "$want_incident" == open ]]; then [[ -n "$inc" ]] || ok=no; else [[ -z "$inc" ]] || ok=no; fi
+  say "degraded ($label): state $state, posted '${ids:-nothing}', incident ${inc:-none}: $ok"
+  [[ "$ok" == yes ]] || FAILED=1
+  record seed "degraded ($label)" seeded "$(et "$now")" detected "$(et "$now")" state "$state" \
+    evidence "$(field "$rec" evidence)" posted "${ids:-nothing}" incident "${inc:-none}" pass "$ok"
+}
+seed() {  # name, seeded (epoch), want, limit, recovery command
+  local name="$1" seeded="$2" want="$3" limit="$4" recover="$5" got det ids seen evidence pending
   got="$(await_state "$want" "$limit")" || true
-  det="${got%% *}"; did="${got##* }"
+  det="${got%% *}"; ids="${got#* }"
   seen="$(sort -u "$T/out/seen" | tr '\n' ' ')"
-  local evidence; evidence="$(field "$(cat "$T/out/state.json")" evidence)"
-  if [[ "$did" == - ]]; then
-    say "$name: NOT detected within ${limit}s (states seen: $seen)"; FAILED=1
-    record seed "$name" seeded "$(et "$seeded")" detected "-" state "$(field "$(cat "$T/out/state.json")" state)" \
-      after_s "-" posted "-" seen "$seen"
-    eval "$recover"; return
-  fi
-  local back; back="$(read_back "$did")"
-  say "$name: detected at $(et "$det"), $((det - seeded)) s after the seed; posted $did, read back: $back"
-  [[ "$back" == yes ]] || FAILED=1
-  eval "$recover"
-  local r; r="$(await_state healthy "$RECOVER")" || true
-  rec_at="${r%% *}"; rec_id="${r##* }"
-  local rback=-; [[ "$rec_id" != - ]] && rback="$(read_back "$rec_id")"
-  if [[ "$(field "$(cat "$T/out/state.json")" state)" != healthy ]]; then
-    say "$name: did NOT recover within ${RECOVER}s"; FAILED=1
+  LAST="$(cat "$T/out/last.json")"
+  evidence="$(field "$LAST" evidence)"; pending="$(field "$LAST" pending)"
+  local back=-
+  if [[ "$ids" == - || "$(field "$LAST" state)" != "$want" ]]; then
+    # Still recover, and wait for it, so the next seed starts from a healthy role.
+    say "$name: NOT detected (or posted) within ${limit}s (states seen: $seen)"; FAILED=1
+    det="$seeded"
   else
-    say "$name: recovered at $(et "$rec_at"); recovery post $rec_id, read back: $rback"
+    back="$(read_back "${ids%% *}")"
+    say "$name: detected at $(et "$det"), $((det - seeded)) s after the seed; posted ${ids%% *}, read back: $back"
+    [[ "$back" == yes ]] || FAILED=1
+  fi
+  eval "$recover"
+  local r rec_at rec_ids rback=-
+  r="$(await_state healthy "$RECOVER")" || true
+  rec_at="${r%% *}"; rec_ids="${r#* }"
+  LAST="$(cat "$T/out/last.json")"
+  if [[ "$(field "$LAST" state)" != healthy || "$rec_ids" == - ]]; then
+    say "$name: did NOT recover (with a recovery post) within ${RECOVER}s"; FAILED=1
+  else
+    rback="$(read_back "${rec_ids%% *}")"
+    say "$name: recovered at $(et "$rec_at"); recovery post ${rec_ids%% *}, read back: $rback"
     [[ "$rback" == yes ]] || FAILED=1
   fi
   record seed "$name" seeded "$(et "$seeded")" detected "$(et "$det")" after_s "$((det - seeded))" state "$want" \
-    evidence "$evidence" posted "$back" recovered "$(et "${rec_at:-0}")" recovery_posted "$rback" seen "$seen"
+    evidence "$evidence" pending_at_detection "$pending" posted "$back" recovered "$(et "${rec_at:-0}")" \
+    recovery_posted "$rback" seen "$seen"
 }
 
-# 0. Baseline: a mention, admitted and answered, and 60 s of healthy.
+# 0. Baseline: a mention, admitted and answered; 60 s of healthy; every mention matched, nothing
+# outstanding; then one tick with the relay unreadable, which must post nothing.
 say "baseline: one mention, answered"
 send "cw baseline $(rnd 4)" >/dev/null
 for _ in $(seq 1 30); do grep -q '"event_ids"' "$T/out/turns.jsonl" 2>/dev/null && break; sleep 1; done
 base_seen=""
-base_t0="$(date +%s)"
-while (( $(date +%s) - base_t0 < 60 )); do base_seen+="$(field "$(judge)" state) "; sleep 3; done
+base_t0="$(vm_now)"
+while (( $(vm_now) - base_t0 < 60 )); do LAST="$(judge)"; base_seen+="$(field "$LAST" state) "; sleep 3; done
 base_states="$(tr ' ' '\n' <<<"$base_seen" | grep -v '^$' | sort -u | tr '\n' ' ')"
-say "baseline: states over 60 s: $base_states"
-[[ "$base_states" == "healthy " ]] || FAILED=1
-record seed baseline seeded "$(et "$base_t0")" detected "-" state "$base_states" posted "-" recovered "-"
+b_pending="$(field "$LAST" pending)"; b_credits="$(field "$LAST" credits)"; b_out="$(field "$LAST" outstanding)"
+b_posts="$(wc -l < "$T/out/posts" | tr -d ' ')"
+say "baseline: states over 60 s: $base_states; mentions outstanding $b_pending, admissions unmatched $b_credits, work outstanding $b_out, posts $b_posts"
+[[ "$base_states" == "healthy " && "$b_pending" == 0 && "$b_credits" == 0 && "$b_out" == false && "$b_posts" == 0 ]] || FAILED=1
+record seed baseline seeded "$(et "$base_t0")" detected "-" state "$base_states" pending "$b_pending" \
+  credits "$b_credits" outstanding "$b_out" posted "$b_posts"
+degraded_tick "healthy role" none
+LAST="$(judge)"
+say "after the degraded tick: $(field "$LAST" state), posted '$(posted_ids "$LAST")'"
+[[ "$(field "$LAST" state)" == healthy && -z "$(posted_ids "$LAST")" ]] || FAILED=1
 
-# 1. not_consuming: the agent stopped, then a mention.
+# 1. not_consuming: the agent stopped, then a mention. Its recovery has one degraded tick first, once
+# the stub has answered: that tick must not close the incident or post a recovery.
 say "not_consuming: stopping the stub agent ($(stub_signal STOP) process), then a mention"
-t="$(date +%s)"; send "cw not_consuming $(rnd 4)" >/dev/null
-seed not_consuming "$t" not_consuming $((B_CONSUME + MARGIN + 5)) 'stub_signal CONT >/dev/null'
+t="$(vm_now)"; send "cw not_consuming $(rnd 4)" >/dev/null
+answered_after_cont() {
+  stub_signal CONT >/dev/null
+  for _ in $(seq 1 20); do hlog | grep -q 'agent_returned' && [[ "$(hlog | grep -c agent_returned)" -ge 2 ]] && break; sleep 1; done
+  degraded_tick "open incident, stub answered" open
+}
+seed not_consuming "$t" not_consuming $((B_CONSUME + MARGIN + 5)) answered_after_cont
 
-# 2. not_receiving: deafened, then a mention. The mention must be received more than comms-watch's
-# 30 s CLOCK_SLACK after the last admission, or it reads as already received.
-sleep 35
+# 2. not_receiving: deafened, then a mention, with no wait: mentions are matched per channel, and the
+# earlier admissions are already matched (measured: the pending count at detection is recorded).
 say "not_receiving: deafening the link, then a mention"
 docker kill -s TTIN "$N-link" >/dev/null; sleep 1
-t="$(date +%s)"; send "cw not_receiving $(rnd 4)" >/dev/null
+t="$(vm_now)"; send "cw not_receiving $(rnd 4)" >/dev/null
 seed not_receiving "$t" not_receiving $((B_RECV + MARGIN)) \
   'docker kill -s TTOU "$N-link" >/dev/null; docker kill -s USR1 "$N-link" >/dev/null; sleep 2; docker kill -s USR2 "$N-link" >/dev/null'
 
 # 3. unreachable: the harness frozen, so no ping.
 say "unreachable: freezing the harness"
-t="$(date +%s)"; docker pause "$N-harness" >/dev/null
+t="$(vm_now)"; docker pause "$N-harness" >/dev/null
 seed unreachable "$t" unreachable $((B_UNREACH + MARGIN)) 'docker unpause "$N-harness" >/dev/null'
 
+# 4. not_receiving again, within comms-watch's 30 s CLOCK_SLACK of an admission in the same channel:
+# a mention answered, then the link deafened and a second mention 5 s after the first. Matching is
+# per mention, so the earlier admission, already matched to its own mention, must not hide this one.
+say "not_receiving within the slack: a mention answered, then deafened and a second mention 5 s later"
+returned_before="$(hlog | grep -c agent_returned || true)"
+t_first="$(vm_now)"; send "cw close-first $(rnd 4)" >/dev/null
+for _ in $(seq 1 20); do [[ "$(hlog | grep -c agent_returned || true)" -gt "$returned_before" ]] && break; sleep 0.5; done
+docker kill -s TTIN "$N-link" >/dev/null
+while (( $(vm_now) - t_first < 5 )); do sleep 0.2; done
+t="$(vm_now)"; send "cw close-second $(rnd 4)" >/dev/null
+say "   the second mention went $((t - t_first)) s after the first"
+seed "not_receiving (within the slack)" "$t" not_receiving $((B_RECV + MARGIN)) \
+  'docker kill -s TTOU "$N-link" >/dev/null; docker kill -s USR1 "$N-link" >/dev/null; sleep 2; docker kill -s USR2 "$N-link" >/dev/null'
+
+LAST="$(judge)"
+f_pending="$(field "$LAST" pending)"; f_credits="$(field "$LAST" credits)"; f_undel="$(field "$LAST" undelivered)"
+say "at the end: $(field "$LAST" state); mentions outstanding $f_pending, admissions unmatched $f_credits, outbox undelivered $f_undel; pushes $(wc -l < "$T/out/push.log" 2>/dev/null | tr -d ' ' || echo 0)"
+record seed end state "$(field "$LAST" state)" pending "$f_pending" credits "$f_credits" undelivered "$f_undel"
+
+if [[ -f "$T/out/invalid" ]]; then
+  say "INVALID RUN: $(cat "$T/out/invalid")"; FAILED=1
+fi
+SKEW_END="$(skew)"
+say "clock skew, Mac minus Docker VM: ${SKEW_START} s at the start, ${SKEW_END} s at the end"
+record seed clock skew_start_s "$SKEW_START" skew_end_s "$SKEW_END"
 say "results"
 cat "$RESULTS"
 # The deafened stretch must never have read unreachable: pings went on.
@@ -319,7 +419,8 @@ if [[ -n "$KEEP" ]]; then
     for f in harness.log link.log; do grep -qF "$(cat "$T/$k.sec")" "$T/out/$f" && die "$f holds the $k key; not kept"; done
   done
   cp "$RESULTS" "$T/out/harness.log" "$T/out/link.log" "$T/out/turns.jsonl" "$KEEP/"
-  cp "$T/out/posts" "$KEEP/" 2>/dev/null || true
+  cp "$T/out/posts" "$T/out/state.json" "$KEEP/" 2>/dev/null || true
+  cp "$T/out/push.log" "$T/out/judge.log" "$KEEP/" 2>/dev/null || true
   echo "   kept in $KEEP"
 fi
 exit $FAILED

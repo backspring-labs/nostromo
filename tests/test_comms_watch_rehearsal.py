@@ -50,24 +50,71 @@ def _stamp(t):
     return dt.datetime.fromtimestamp(t, dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%fZ")
 
 
-def test_judge_uses_comms_watch_and_asks_for_one_post_per_transition():
-    bounds = {"unreachable": 45, "not_receiving": 20, "not_consuming": 30}
+BOUNDS = {"unreachable": 45, "not_receiving": 20, "not_consuming": 30}
+
+
+class Poster:
+    def __init__(self):
+        self.texts = []
+
+    def __call__(self, text):
+        self.texts.append(text)
+        return f"id{len(self.texts)}"
+
+
+def _push(text):
+    raise AssertionError("no push while Buzz takes every post")
+
+
+def test_journal_after_feeds_only_new_lines_and_advances_past_untimed_ones():
+    lines = [f"{_stamp(T0 + 1)} DEBUG buzz_acp::relay: sent ping to relay", "stub stderr, no stamp",
+             f"{_stamp(T0 - 50)} DEBUG buzz_acp::relay: sent ping to relay",  # before the start
+             f"{_stamp(T0 + 3)} DEBUG buzz_acp::relay: sent ping to relay"]
+    assert [c for _, _, c in judge.journal_after(lines, None, T0)] == [1, 4]
+    assert [c for _, _, c in judge.journal_after(lines, 1, T0)] == [4]
+    tail = judge.journal_after(lines[:2], 1, T0)  # only an untimed line is new: the cursor still moves
+    assert tail == [(T0, "", 2)]
+    assert judge.journal_after(lines, 4, T0) == []
+
+
+def test_tick_runs_comms_watch_posts_a_failure_once_and_keeps_the_cursor():
+    poster = Poster()
     lines = [f"{_stamp(T0 + 5)} DEBUG buzz_acp::relay: sent ping to relay",
-             f"{_stamp(T0 + 6)} DEBUG buzz_acp: admitted event — resolved session scope channel_id=c",
-             f"{_stamp(T0 - 50)} DEBUG buzz_acp::relay: sent ping to relay"]  # before the start: ignored
-    first = judge.judge(cw, lines, T0, AGENT, OWNER, [], None, T0 + 40, bounds)
-    assert first["state"] == "not_consuming" and first["post"] and first["posted_at"] == T0 + 40
-    again = judge.judge(cw, lines, T0, AGENT, OWNER, [], first, T0 + 42, bounds)
-    assert again["state"] == "not_consuming" and again["post"] is None
+             f"{_stamp(T0 + 6)} DEBUG buzz_acp: admitted event — resolved session scope channel_id="
+             "0f8e6c1a-1111-4222-8333-444455556666 scope=thread:x",
+             f"{_stamp(T0 + 6)} DEBUG buzz_acp: agent_claimed agent=0 channel=c"]
+    rows = [{"recipient": AGENT, "author": OWNER, "id": "e1", "received": T0 + 6,
+             "channel": "0f8e6c1a-1111-4222-8333-444455556666"}]
+    state, first = judge.tick(cw, {}, T0 + 40, lines, rows, T0, AGENT, OWNER, BOUNDS, poster, _push)
+    assert first["state"] == "not_consuming" and len(first["posted"]) == 1
+    assert first["pending"] == 0 and first["outstanding"] is True
+    assert state["roles"]["agent"]["tracker"]["cursor"] == 3
+    state, again = judge.tick(cw, state, T0 + 42, lines, rows, T0, AGENT, OWNER, BOUNDS, poster, _push)
+    assert again["state"] == "not_consuming" and again["posted"] == []
 
 
-def test_judge_counts_only_the_owners_mentions():
-    bounds = {"unreachable": 45, "not_receiving": 20, "not_consuming": 30}
+def test_tick_counts_only_the_owners_mentions():
     lines = [f"{_stamp(T0 + 100)} DEBUG buzz_acp::relay: sent ping to relay"]
-    rows = [{"recipient": AGENT, "author": OTHER, "received": T0 + 50, "channel": "c"}]
-    assert judge.judge(cw, lines, T0, AGENT, OWNER, rows, None, T0 + 101, bounds)["state"] == "healthy"
+    rows = [{"recipient": AGENT, "author": OTHER, "id": "e1", "received": T0 + 50, "channel": "c"}]
+    _, s = judge.tick(cw, {}, T0 + 101, lines, rows, T0, AGENT, OWNER, BOUNDS, Poster(), _push)
+    assert s["state"] == "healthy" and s["pending"] == 0
     rows[0]["author"] = OWNER
-    assert judge.judge(cw, lines, T0, AGENT, OWNER, rows, None, T0 + 101, bounds)["state"] == "not_receiving"
+    _, s = judge.tick(cw, {}, T0 + 101, lines, rows, T0, AGENT, OWNER, BOUNDS, Poster(), _push)
+    assert s["state"] == "not_receiving" and s["pending"] == 1
+
+
+def test_an_unreadable_relay_is_degraded_and_never_posts_a_recovery():
+    poster = Poster()
+    claimed = [f"{_stamp(T0 + 5)} DEBUG buzz_acp::relay: sent ping to relay",
+               f"{_stamp(T0 + 6)} DEBUG buzz_acp: agent_claimed agent=0 channel=c"]
+    state, s = judge.tick(cw, {}, T0 + 40, claimed, [], T0, AGENT, OWNER, BOUNDS, poster, _push)
+    assert s["state"] == "not_consuming" and len(poster.texts) == 1
+    done = claimed + [f"{_stamp(T0 + 41)} DEBUG buzz_acp: agent_returned agent=0 outcome=\"ok\"",
+                      f"{_stamp(T0 + 42)} DEBUG buzz_acp::relay: sent ping to relay"]
+    state, s = judge.tick(cw, state, T0 + 43, done, None, T0, AGENT, OWNER, BOUNDS, poster, _push)
+    assert s["state"] == "degraded" and s["posted"] == [] and s["incident"] is not None
+    state, s = judge.tick(cw, state, T0 + 45, done, [], T0, AGENT, OWNER, BOUNDS, poster, _push)
+    assert s["state"] == "healthy" and len(s["posted"]) == 1 and "recovered" in poster.texts[-1]
 
 
 # --- the link's deafen filter -------------------------------------------------------------------
@@ -166,3 +213,26 @@ def test_signal_proc_skips_itself_and_its_parent(tmp_path):
     _proc(tmp_path, 30, b"/b/buzz-acp\x00--relay-url")
     (tmp_path / "self").mkdir()  # non-numeric entries are ignored
     assert signal_proc.targets(b"stub_agent.py", str(tmp_path), skip={20, 21}) == [10]
+
+
+def test_judge_prints_only_its_summary_even_on_a_posting_tick(tmp_path):
+    # comms-watch's log() prints "posted: ..." to stdout. In the first run of record that line came
+    # ahead of the summary on every posting tick, so those ticks were unreadable (2026-12-20).
+    import subprocess
+    log = tmp_path / "harness.log"
+    log.write_text(f"{_stamp(T0 + 5)} DEBUG buzz_acp::relay: sent ping to relay\n"
+                   f"{_stamp(T0 + 6)} DEBUG buzz_acp: agent_claimed agent=0 channel=c\n")
+    rows = tmp_path / "rows.jsonl"
+    rows.write_text("")
+    post = tmp_path / "post.sh"
+    post.write_text("#!/usr/bin/env bash\ncat > /dev/null\necho ev123\n")
+    post.chmod(0o755)
+    out = subprocess.run([sys.executable, str(COMMS / "judge.py"), "--log", str(log), "--rows", str(rows),
+                          "--state", str(tmp_path / "state.json"), "--started", str(T0), "--role", AGENT,
+                          "--owner", OWNER, "--post-cmd", str(post), "--push-log", str(tmp_path / "push"),
+                          "--now", str(T0 + 40)], capture_output=True, text=True, check=True)
+    lines = out.stdout.splitlines()
+    assert len(lines) == 1
+    summary = json.loads(lines[0])
+    assert summary["state"] == "not_consuming" and [p["id"] for p in summary["posted"]] == ["ev123"]
+    assert "posted:" in out.stderr
