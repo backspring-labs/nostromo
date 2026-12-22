@@ -90,10 +90,14 @@ for i in "${!ORDERED[@]}"; do
   # that point (--since, a full read, a long --tail) ends there, so nothing logged since is visible to
   # it. A --tail short enough to start after the damage reads fine. 1000 lines is hours of relay log,
   # far more than one rollout. A canary that had re-authenticated failed the --since check for this.
-  auths="$(ssh "$NANO" "cd /mnt/ssd/buzz/deploy && ./buzzctl logs relay --tail 1000 2>/dev/null" \
-           | grep -a 'NIP-42 auth successful' | grep -a "${key:0:8}" \
-           | sed -nE 's/.*"timestamp":"([^"]+)".*/\1/p' | awk -v s="${since/ /T}" '$1 >= s' | wc -l | tr -d ' ')"
-  [[ "$auths" -gt 0 ]] || problems+=" did not re-authenticate on the relay;"
+  # A read that fails is a failed check, never a silent exit: under set -e and pipefail a grep that
+  # matched nothing used to end the whole rollout after the canary, with no message (2026-12-20).
+  if relay_log="$(ssh "$NANO" "cd /mnt/ssd/buzz/deploy && ./buzzctl logs relay --tail 1000 2>/dev/null")"; then
+    auths="$(awk -v key="$key" -v since="${since/ /T}" -f "$ROOT/infrastructure/spark/bin/relay-auths.awk" <<<"$relay_log")"
+    [[ "$auths" -gt 0 ]] || problems+=" did not re-authenticate on the relay;"
+  else
+    problems+=" could not read the relay's log to check re-authentication;"
+  fi
   # The colour codes are stripped on the Spark: GNU sed reads \x1b, the Mac's does not.
   stop="$(ssh "$OWN" "journalctl -u nostromo@$r --since '$since UTC' --no-pager -o cat 2>/dev/null | sed -E 's/\x1b\[[0-9;]*m//g'" \
           | grep -E 'reaped (checked-out|idle) agent on shutdown|grace period expired' || true)"

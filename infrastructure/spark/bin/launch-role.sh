@@ -223,16 +223,16 @@ export BUZZ_GIT_IDENTITY=user
 # error anywhere and nothing in Ollama's journal. Fail closed instead.
 PROVIDER="$(yaml_agent provider)"
 
-# A role nobody can count is a role nobody can budget. buzz-acp logs turn dispatch and completion at
-# debug and nothing at info, so at the default level a metered role's activity is invisible — which
-# is how a day's spend becomes a surprise. Metered roles default to debug; local roles cost nothing
-# per turn and stay quiet.
+# Every role logs buzz_acp at debug unless told otherwise. buzz-acp logs an admitted event, a finished
+# turn and its 30 s relay ping at debug and none of them at info. A metered role needs them to be
+# counted (a role nobody can count is a role nobody can budget). Every role needs them for B0's
+# communication health signal (docs/specs/b0-health-signal.md), which reads them from the journal to
+# tell a deaf or stuck role from an idle one. Local roles used to stay at info because their turns
+# cost nothing; the owner moved them to debug on 2026-12-20 (D1), so Mother and Brett are watched too.
 [[ -n "$PROVIDER" ]] || die "no provider for $ROLE in the manifest"
 LOCAL_PROVIDER=""
 case "$PROVIDER" in ollama|tensorfold) LOCAL_PROVIDER=1 ;; esac
-if [[ -z "${NOSTROMO_LOG_LEVEL:-}" && -z "$LOCAL_PROVIDER" ]]; then
-  NOSTROMO_LOG_LEVEL=debug
-fi
+: "${NOSTROMO_LOG_LEVEL:=debug}"
 
 # ---- the Spark's mode (Operating Model §36) -------------------------------------------------------
 # Crew local inference and counted SquadOps work never share the box. `crewctl mode counted` records
@@ -641,9 +641,15 @@ PERM="$(yaml_agent permission_mode)"
 # between a relay problem, an allowlist problem and a harness problem. Raise it to see the
 # dispatch path. Off by default; debug is noisy and most of it is only interesting when something
 # is wrong.
-export RUST_LOG="${NOSTROMO_LOG_LEVEL:+buzz_acp=$NOSTROMO_LOG_LEVEL}"
-[[ -z "$RUST_LOG" ]] && unset RUST_LOG \
-  || echo "launch-$ROLE: log level $RUST_LOG" >&2
+#
+# `warn` first, for every other target. buzz-acp's default filter is `buzz_acp=info`, and its
+# warnings under its own custom targets (pool::prompt, pool::session, pool::model, pool::metrics,
+# canvas::fetch and others: 45 warn/error sites at cc28660) matched no directive and were dropped.
+# The per-turn 403 was one of them: the relay refusing the NIP-AM turn metric (kind:44200), whose own
+# warning, "NIP-AM: publish failed", never reached the journal. B0's health signal has to tell a
+# refused metric from a refused reply, and it can only do that if the warning is logged.
+export RUST_LOG="warn,buzz_acp=${NOSTROMO_LOG_LEVEL:-info}"
+echo "launch-$ROLE: log level $RUST_LOG" >&2
 
 AGENT_CMD="$HARNESS"
 AGENT_ARGS=()

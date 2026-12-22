@@ -81,7 +81,7 @@ realm:
 | Broker principal | API roles | Use |
 |---|---|---|
 | `campaign-operations` | `campaign-supervisor` | Campaign lifecycle and owner-bounded gate operations routed through the broker |
-| `campaign-review` | `campaign-supervisor`, `operator` | Separate review-side operations required by the deployed API contract |
+| `campaign-review` | `campaign-supervisor` | Plan and increment gate rulings, under an identity of their own |
 | `campaign-evidence` | `campaign-triage` | Read campaign evidence and status |
 
 Provisioning checks that none of these service accounts has the realm `admin` role. The broker

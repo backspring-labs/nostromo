@@ -1,6 +1,6 @@
 # Jetson: Buzz relay appliance
 
-Runbook for WP-2 of Bootstrap Plan. The Jetson Orin Nano Super (`nano`, Tailscale `nano.tailc69e7d.ts.net`, `100.98.252.95`) runs the pinned Buzz production Compose stack and nothing else of Nostromo's. Everything here is driven from the owner's Mac over Tailscale SSH. The Nostromo repo is never cloned on the Jetson and no GitHub credential is placed there (Jetson handoff pack, plan §20).
+Runbook for WP-2 of Bootstrap Plan. The Jetson Orin Nano Super (`nano`, Tailscale `nano.tailc69e7d.ts.net`, `100.98.252.95`) runs the pinned Buzz production Compose stack and, of Nostromo's, only one read-only query beside it ([The Spark's read path](#the-sparks-read-path)). Everything here is driven from the owner's Mac over Tailscale SSH. The Nostromo repo is never cloned on the Jetson and no GitHub credential is placed there (Jetson handoff pack, plan §20).
 
 ## What is where
 
@@ -19,7 +19,10 @@ Repo (`infrastructure/jetson/`):
 | `bin/probe.sh` | Mac side: health and boundary probes, including that the relay runs the pinned image; prints evidence |
 | `bin/resolve-pin.sh` | Mac side: resolve an image (`main` or a digest) to the `upstream.lock` it implies |
 | `bin/rehearse-upgrade.sh` | Mac side, Docker: restore a backup set and rehearse the pinned migration on it |
+| `bin/rehearse-object-store.sh` | Mac side, Docker: restore a backup set's object volume and prove the pinned object-storage server lists and reads every object |
+| `bin/rehearse-rollback.sh` | Mac side, Docker: bring up the rollback configuration on a backup set and prove the old relay serves its objects |
 | `bin/upgrade.sh` | Mac side: backup, off-host copy, rehearsal, install, probe, in that order |
+| `bin/rehearse-b0.sh`, `rehearsal/b0/` | Mac side, Docker: B0's dropped-connection and duplicate tests (1.0 plan §2.2) against a fresh relay at the pin, with the crew's own `buzz-acp` and a stub agent |
 | `evidence/` | Captured WP-2 evidence (plan §9.10), no secrets |
 
 Jetson (`/mnt/ssd/buzz/`, NVMe, mode 700):
@@ -53,26 +56,108 @@ infrastructure/jetson/bin/upgrade.sh                    # backup -> off-host cop
 ```
 
 - **`resolve-pin.sh`** reads the commit an image was built from out of its OCI revision label; ghcr publishes no per-commit tags. Track `main`: on 2026-09-23 `latest` pointed at a build from 2026-08-08. Given a digest instead of `main`, it re-verifies an existing pin, and it reproduces the current `upstream.lock` exactly.
-- **`upgrade.sh`** refuses uncommitted changes, backs up on the Jetson, copies the set to `~/.nostromo/backups/jetson/` and checks its hashes, then runs `rehearse-upgrade.sh` on that copy before `install.sh`. Each step gates the next.
+- **`upgrade.sh`** refuses uncommitted changes, backs up on the Jetson, copies the set to `~/.nostromo/backups/jetson/` and checks its hashes, then runs the rehearsals below on that copy before `install.sh`. Each step gates the next.
 - **`rehearse-upgrade.sh <set>`** runs on the Mac in Docker and never touches the Jetson. It restores the set into the pinned Postgres (a restore test), checks that the old relay accepts it, migrates it with the new image and compares row counts, then asks whether the old relay would start on the result. Run it alone on any set to prove the set restores.
+- **`rehearse-object-store.sh <set>`** restores the set's `minio.tgz` into a throwaway volume, starts the pinned object-storage server on it with the set's own credentials, and runs upstream's bucket init against it. Every object in the archive must be listed and read back whole through S3, and the bucket must stay private. `upgrade.sh` runs it whenever the object-storage image changes.
+- **`rehearse-rollback.sh <set>`** brings up the rollback configuration below as a throwaway Compose project on an internal network: the set's own relay, the object storage the repo pins now, and the set's database, objects, git and redis data. A synthetic member, added to the throwaway database only, must read every media blob and thumbnail through the relay's own `GET /media`, each blob hashing to its name. `upgrade.sh` runs it on every upgrade, so the way back is proven on the same copy before the way forward.
+- **When the object-storage image changes**, `upgrade.sh` stops that one container (`minio`) for the seconds its backup takes, so the volume copy is offline and consistent, then restarts it on the image it was running. Relay 0.3.0 replaces MinIO with Silo, a maintained fork that reuses the volume in place (block/buzz #8023; silo.pgsty.com/compatibility/migration/).
+- **`rehearse-b0.sh [--cut drop|blackhole] [--handling steer|queue]`** runs on the Mac in Docker and never touches the Jetson or a crew unit. It starts a fresh, closed relay at the pinned image with keys generated for the run, copies `buzz-acp` from the Spark and checks it against the Spark's build record, and runs it with a stub agent in place of a model. It cuts the harness's link while five events are published to it, restores it, cuts it again with nothing new sent, and judges the stub's turn log: every event sent during the cut received exactly once (condition 1); no prompt, completed or cancelled, for an event already processed, and no turn after the second reconnect (condition 2). The link records every event the relay sends the harness, so condition 2 also needs the second reconnect to have replayed processed events and the harness to have dropped them; without that it is inconclusive (exit 2), not a pass. Evidence: `evidence/b0-rehearsal-2026-12-16.md` (relay 0.2.1) and `evidence/b0-rehearsal-2026-12-20.md` (relay 0.3.0).
+- **`rehearse-owner-link.sh <C1..C6|all>`** runs on the Mac in Docker and never touches the Jetson,
+  a crew unit, Desktop or a real identity. It is the relay side of the owner-link experiment matrix
+  (`docs/specs/buzz-1-0-alignment.md` §4). Each configuration gets a fresh, closed relay at the pin,
+  synthetic identities (an admin, an owner, two agents, an outsider), and the crew's own harness over
+  a stub that reports usage and acts through the `buzz` CLI. Every change goes through a supported
+  path: `buzz-admin`, the CLI, or signed events. It measures delivery, DMs, siblings, `kind:44200`
+  accounting, `kind:24200` observation, `kind:30177` records, restarts and the synthetic owner's
+  revocation. `OL_ONLY=<sections>` re-runs only some sections. Evidence:
+  `evidence/owner-link-rehearsal-2026-12-20.md`.
+- **`rehearse-comms-watch.sh`** runs on the Mac in Docker, under `caffeinate -s -i`, and never touches
+  the Jetson or a crew unit. It is comms-watch's seeded-failure rehearsal (B0 conditions 3-5;
+  `docs/specs/b0-health-signal.md` §4). It reuses rehearse-b0.sh's topology, with the link able to
+  deafen (`LINK_FILTER=1`). comms-watch's own `tick_state()` and `deliver()` judge the crew's harness,
+  fed by the real `nostromo-relay-mentions` against the throwaway Postgres, through one adapter,
+  `rehearsal/comms/judge.py`. It seeds not_consuming (the stub stopped), not_receiving (the link
+  deafened), unreachable (the harness frozen), and a relay unreadable for one tick. Each failure must be
+  detected within a shortened bound and recovered, with exactly one failure and one recovery posted and
+  read back as the owner, and nothing else posted in the whole run. A run in which the
+  host slept is stopped as invalid. Evidence: `evidence/comms-watch-rehearsal-2026-12-21.md`.
 
-**Migrations are one-way.** A relay refuses to start on a schema with migrations it does not know (sqlx: `migration 45 was previously applied but is missing in the resolved migrations`, measured 2026-09-23). Starting the old relay with `BUZZ_AUTO_MIGRATE=false` gets past that, but it cannot verify audit entries the new relay hashed, so don't. Rolling back means the old pin plus that upgrade's backup, and **anything written after the upgrade is lost**:
+**Migrations are one-way.** A relay refuses to start on a schema with migrations it does not know (sqlx: `migration 54 was previously applied but is missing in the resolved migrations`, measured for 0.3.0 on 2026-12-20). Starting the old relay with `BUZZ_AUTO_MIGRATE=false` gets past that, but it cannot verify audit entries the new relay hashed, so don't.
+
+### Rollback
+
+**The rollback configuration:**
+- **The relay:** at the rollback set's own pin. Its `upstream.lock` names the commit and digest, and `buzz.env`'s `BUZZ_IMAGE` matches it.
+- **Object storage, server and client:** as the repo pins them now (`compose.nostromo.yml`, Silo). They are **not** reverted. Quay's MinIO no longer pulls, so a rollback that needed it could not start. `install.sh` refuses a rollback whose overlay names it.
+- **Postgres, Redis and the pairing service:** as pinned. `rehearse-rollback.sh` shows that the old relay (`fccc07eb`) serves its objects from Silo.
+- **The data:** the set's database, and its object, git and redis volumes. **Anything written after the upgrade is lost.**
+
+**In order:**
 
 ```bash
-# Mac: put the old pin back. The rollback set's upstream.lock names the digest.
-infrastructure/jetson/bin/resolve-pin.sh sha256:<old index digest> --write   # then commit
-# Jetson: replace the database with the pre-upgrade dump
+# 1. Mac: pin the relay back to the set's revision, and nothing else. Then commit it on a branch.
+SET=~/.nostromo/backups/jetson/<stamp>            # the set upgrade.sh named as its rollback point
+infrastructure/jetson/bin/resolve-pin.sh "$(sed -n 's/^BUZZ_IMAGE_INDEX_DIGEST=//p' "$SET/upstream.lock")" \
+  --expect "$(sed -n 's/^BUZZ_COMMIT=//p' "$SET/upstream.lock")" --write
+infrastructure/jetson/bin/rehearse-rollback.sh "$SET"   # if it wasn't run on this set already
+
+# 2. Jetson: stop the stack, then restore the database and the volumes from the same set.
 cd /mnt/ssd/buzz/deploy
 ./buzzctl stop
 ./buzzctl compose up -d --wait postgres
 ./buzzctl compose exec -T postgres dropdb -U buzz buzz
 ./buzzctl compose exec -T postgres createdb -U buzz buzz
 ./buzzctl compose exec -T postgres pg_restore -U buzz -d buzz --exit-on-error < ../backups/<stamp>/postgres.dump
-# Mac
-infrastructure/jetson/bin/install.sh && infrastructure/jetson/bin/probe.sh
+./buzzctl compose stop postgres
+for v in minio git redis; do
+  vol=$(docker volume ls -q --filter "label=com.buzz.volume=$v")
+  docker run --rm --entrypoint sh -v "$vol:/data" -v /mnt/ssd/buzz/backups/<stamp>:/bk:ro \
+    postgres:17-alpine@sha256:18cfe3ef5e6815560c98237d6216d1e5119702fb0f3894c8785dd58b8bbe5d73 \
+    -c "find /data -mindepth 1 -delete && tar -xzf /bk/$v.tgz -C /data"
+done
+
+# 3. Mac: install the rollback. The set is what permits the revision change: it must pass its
+#    checksums and have been taken from the pinned commit. An ordinary install still refuses.
+NOSTROMO_RELAY_ROLLBACK_SET="$SET" infrastructure/jetson/bin/install.sh
+infrastructure/jetson/bin/probe.sh
 ```
 
-The restore itself is what `rehearse-upgrade.sh` exercises. The drop-and-recreate on the Jetson has not been run. Redis, MinIO and git volumes are untouched by relay migrations and stay as they are; media uploaded after the upgrade is left orphaned, not lost.
+Then check what the live day checks below: steps 4 to 6.
+
+- **What has been rehearsed:** the configuration and the data restore, by `rehearse-rollback.sh` on the Mac.
+- **What has been tested:** `install.sh`'s guard, by `tests/test_jetson_infra.py`.
+- **What has not been run on the Jetson:** the drop-and-recreate and the volume restores.
+
+### The live day: relay 0.3.0
+
+Each step gates the next. The owner approves the day; nothing here runs unasked.
+
+1. **The crew is idle.** No turns in the role journals for the last hour, no Campaign window open (`crewctl mode`, the broker's tracked list), and the squad quiet. The relay restart drops every role's connection, and a turn in flight may be cut.
+2. **The pin is merged.** `upgrade.sh` refuses uncommitted changes, and it deploys what `main` records.
+3. **`infrastructure/jetson/bin/upgrade.sh`.** It runs, in order:
+   - an offline backup of the object volume;
+   - the off-host copy and its checksums;
+   - `rehearse-upgrade.sh`, `rehearse-object-store.sh` and `rehearse-rollback.sh` on that copy;
+   - `install.sh`;
+   - readiness, then `probe.sh`.
+
+   Note the rollback set it names.
+4. **The probes pass,** including:
+   - the pinned image (`75d38b6c`);
+   - NIP-11 from the Mac and from the Spark.
+
+   NIP-11 must still name the same community: `read_state_snapshot.community_id` was `856f479e-1f59-4720-8768-1d44f7085f53` before. Relay 0.3.0 answers 404 for a host bound to no community, so check that `nostromo.backspring.xyz` answers.
+5. **Every role re-authenticates.**
+   - Each active role's journal shows a reconnect and a NIP-42 authentication after the restart.
+   - No role restarted itself: `crewctl --json status` shows the restart counts unchanged.
+   - Each role answers one owner message in `#nostromo`.
+   - Buzz Desktop reconnects.
+6. **Media still reads.** Open an existing attachment in Desktop.
+7. **Record it:**
+   - an evidence file under `evidence/`;
+   - the ledger's relay rows marked as running.
+
+If a step after the install fails, follow **Rollback** above with the set from step 3.
 
 On the Jetson, `buzzctl` gives `start`, `stop`, `restart`, `status`, `logs`, `config`, `admin <buzz-admin args>`, and `backup`.
 
@@ -109,6 +194,27 @@ If nothing has been stored yet, the cleaner alternative is to stop the stack, re
 ## Secrets
 
 `secrets.env` holds the relay signing key, git hook HMAC secret, Postgres and Redis passwords, and MinIO credentials. Generated once on first bootstrap, mode 600, owner `jladd`. Rotating any of them is a deliberate operation: back up first, edit, `buzzctl restart` (relay) or recreate the affected service. Rotating the relay signing key changes the relay's identity and breaks NIP-43 membership events, so treat it as a rebuild.
+
+## The Spark's read path
+
+comms-watch, on the Spark, asks the relay which mentions it holds (`docs/specs/b0-health-signal.md`, D2). `bin/install-relay-mentions.sh` creates the account `nostromo-watch`, whose one key can run only `/usr/local/sbin/nostromo-relay-mentions`, a fixed read-only query. Installed 2026-12-21.
+
+To install or update it, copy just the two files. `COMMIT` is the merged commit live on the Spark, and `KEY` the key line `install-comms-watch.sh` prints there.
+
+```bash
+# On the Mac, from the repo. Note the sum it prints.
+COMMIT=...
+D=$(mktemp -d)   # private to you
+git archive -o "$D/relay-mentions.tar" "$COMMIT" infrastructure/jetson/bin/install-relay-mentions.sh infrastructure/jetson/bin/nostromo-relay-mentions
+shasum -a 256 "$D/relay-mentions.tar"
+ssh nano 'umask 077; cat > ~/relay-mentions.tar' < "$D/relay-mentions.tar"
+
+# On the Jetson. SUM is that sum: root checks its own copy, and unpacks it only if they match.
+sudo install -d -m 700 /root/relay-mentions
+sudo install -m 600 ~/relay-mentions.tar /root/relay-mentions/files.tar
+sudo sh -c 'cd /root/relay-mentions && echo "SUM  files.tar" | sha256sum -c && tar -x --no-same-owner -f files.tar' &&
+  sudo bash /root/relay-mentions/infrastructure/jetson/bin/install-relay-mentions.sh 'KEY'
+```
 
 ## Backup and restore
 
