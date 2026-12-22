@@ -1,16 +1,26 @@
 #!/usr/bin/env python3
 """Owner-side preparation: create three scoped JWT-authenticated clients; never print credentials.
 
+  prepare-campaign-auth.py --channels UUID...   create the clients that don't exist; check the ones that do
+  prepare-campaign-auth.py --check              check all three; change nothing
+  prepare-campaign-auth.py --remove-operator    take `operator` off campaign-review, after asking
+
 Runs as the owner on the Spark. The existing Keycloak bootstrap admin credential is read in
 memory from its container. New signing keys remain in a 0700 staging directory until the root
 installer moves them to the broker. No client is given admin or campaigns:control.
+
+A client that exists is checked, never changed. One with any role more or less than CLIENTS gives it is
+refused, and the owner decides. --remove-operator is the only thing here that changes an existing grant.
 """
 import argparse
+import base64
 import json
 import os
 import pwd
 import subprocess
 import sys
+import time
+import urllib.error
 import urllib.parse
 import urllib.request
 from pathlib import Path
@@ -18,28 +28,32 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT))
 from runtime.campaigns.auth import API
+from runtime.campaigns.core import Refused
 
 # The review client is not an `operator`: that role would let it answer a plan gate SquadOps escalated on
 # a campaign that never delegated one (squad-ops #2760).
 CLIENTS = {"control": ("campaign-operations", ["campaign-supervisor"]),
            "review": ("campaign-review", ["campaign-supervisor"]),
            "read": ("campaign-evidence", ["campaign-triage"])}
+# With either of these, SquadOps doesn't ask whether a Campaign delegated its escalated plan gate.
+BYPASS = {"cycles:write", "campaigns:control"}
 
 
-def main():
-    p = argparse.ArgumentParser(description=__doc__)
-    p.add_argument("--realm", default="squadops-local")
-    p.add_argument("--keycloak", default="http://spark:8180")
-    p.add_argument("--keycloak-connect", default="http://127.0.0.1:8180", help="host-local transport; issuer stays --keycloak")
-    p.add_argument("--api", default="http://127.0.0.1:8001")
-    p.add_argument("--staging", default=str(Path.home()/".config/nostromo/campaign-provision"))
-    p.add_argument("--channels", nargs="+", required=True, help="decision channel UUIDs, not names")
-    args = p.parse_args()
-    os.umask(0o077)
-    staging = Path(args.staging)
-    staging.mkdir(parents=True, exist_ok=True, mode=0o700)
-    if staging.is_symlink() or staging.stat().st_mode & 0o077:
-        raise SystemExit("staging directory must be owner-only and not a symlink")
+def fetch(open_request, request, server):
+    """One answer, parsed. A failure names the server and the route, and never the body or its credentials."""
+    route = f"{request.get_method()} {urllib.parse.urlsplit(request.full_url).path}"
+    try:
+        with open_request(request, timeout=20) as response:
+            data = response.read()
+    except urllib.error.HTTPError as e:
+        raise Refused(f"{server} refused {route} (HTTP {e.code})") from None
+    except OSError as e:
+        raise Refused(f"{server} didn't answer {route} ({getattr(e, 'reason', None) or type(e).__name__})") from None
+    return json.loads(data) if data else None
+
+
+def connect(args):
+    """The realm's admin API, as Keycloak's own bootstrap admin."""
     info = json.loads(subprocess.run(["docker", "inspect", "squadops-keycloak"],
                                     capture_output=True, text=True, check=True).stdout)[0]
     env = dict(x.split("=", 1) for x in info["Config"]["Env"] if "=" in x)
@@ -49,17 +63,170 @@ def main():
                                    "username": username, "password": password}).encode()
     headers = {"Host": urllib.parse.urlsplit(args.keycloak).netloc}
     req = urllib.request.Request(args.keycloak_connect + "/realms/master/protocol/openid-connect/token", data=form, headers=headers)
-    with urllib.request.urlopen(req, timeout=15) as response:
-        admin = json.load(response)["access_token"]
+    admin = fetch(urllib.request.urlopen, req, "Keycloak")["access_token"]
 
     def kc(method, suffix, body=None):
         raw = None if body is None else json.dumps(body).encode()
         req = urllib.request.Request(args.keycloak_connect + "/admin/realms/" + args.realm + suffix,
             data=raw, method=method, headers={**headers, "Authorization": "Bearer " + admin, "Content-Type": "application/json"})
-        with urllib.request.urlopen(req, timeout=20) as response:
-            data = response.read()
-        return json.loads(data) if data else None
+        return fetch(urllib.request.urlopen, req, "Keycloak")
+    return kc
 
+
+def registered(kc, client_id):
+    """The client as the realm holds it, or None. Never one that this script didn't make."""
+    held = kc("GET", "/clients?clientId=" + client_id)
+    if held and held[0].get("attributes", {}).get("nostromo.managed_by") != "campaign-broker-v1":
+        raise Refused("existing client is not owned by this installer: " + client_id)
+    return held[0] if held else None
+
+
+def account(kc, client):
+    return "/users/" + kc("GET", "/clients/" + client["id"] + "/service-account-user")["id"]
+
+
+def effective(kc, realm, client):
+    """The roles a client has, in the two places a token needs them. Both are Keycloak's effective
+    readings, so a role that comes through a composite, a group or full scope counts."""
+    usual = {"default-roles-" + realm, "offline_access", "uma_authorization"}  # every account's; no use in SquadOps
+    paths = {"service account": account(kc, client) + "/role-mappings/realm/composite",
+             "scope mappings": "/clients/" + client["id"] + "/evaluate-scopes/scope-mappings/" + realm + "/granted"}
+    return {place: {role["name"] for role in kc("GET", path)} - usual for place, path in paths.items()}
+
+
+def differences(client_id, roles, has):
+    """Every place that doesn't have exactly `roles`, in words."""
+    return [f"{client_id}: {what} in its {place}: {', '.join(sorted(names))}" for place, held in has.items()
+            for what, names in (("extra", held - set(roles)), ("missing", set(roles) - held)) if names]
+
+
+def reason(e):
+    """This code's own refusals in full. Of anything else only the type, since its text could hold a credential."""
+    return str(e) if isinstance(e, Refused) else type(e).__name__
+
+
+def credentials(args, staging, principal, client_id):
+    return {"client_id": client_id, "key_file": str(staging/(principal + ".pem")), "kid": "campaign-" + principal + "-v1",
+            "token_url": args.keycloak + "/realms/" + args.realm + "/protocol/openid-connect/token",
+            "token_connect_url": args.keycloak_connect + "/realms/" + args.realm + "/protocol/openid-connect/token"}
+
+
+def permissions(api, principal):
+    """What SquadOps itself reads in a client's token: its roles and what they permit. And the token's times."""
+    token = api.token(principal)
+    request = urllib.request.Request(api.config["api_url"].rstrip("/") + "/auth/userinfo",
+                                     headers={"Authorization": "Bearer " + token})
+    seen = fetch(api.opener.open, request, "SquadOps")
+    claims = token.split(".")[1]
+    claims = json.loads(base64.urlsafe_b64decode(claims + "=" * (-len(claims) % 4)))
+    return set(seen["roles"]), set(seen["scopes"]), claims["iat"], claims["exp"]
+
+
+def report(kc, args, config):
+    """Print each client's roles, and what SquadOps lets a fresh token do. Returns what is wrong."""
+    api = API(config)  # new each time, because it keeps tokens, and an older token keeps its older roles
+    wrong = []
+    for principal, (client_id, roles) in CLIENTS.items():
+        client = registered(kc, client_id)
+        if client is None:
+            wrong.append(client_id + ": not in the realm")
+            continue
+        has = effective(kc, args.realm, client)
+        carried, permitted, issued, expires = permissions(api, principal)
+        has["fresh token"] = carried
+        print(client_id)
+        for place, names in has.items():
+            print(f"  {place:<16} {', '.join(sorted(names))}")
+        print(f"  {'SquadOps permits':<16} {', '.join(sorted(permitted))}")
+        print(f"  {'token issued':<16} {time.strftime('%Y-%m-%d %H:%M:%S %Z', time.localtime(issued))}, for {(expires - issued) // 60} min", flush=True)
+        wrong += differences(client_id, roles, has)
+        if permitted & BYPASS:
+            wrong.append(f"{client_id}: SquadOps permits it {', '.join(sorted(permitted & BYPASS))}")
+    return wrong
+
+
+def no_campaign_running(config):
+    """Refuse while SquadOps has any Campaign under way, the crew's or not. A draft hasn't started."""
+    api, size, running = API(config), 20, []
+    for project in api("read", "GET", "/api/v1/projects", None):
+        offset = 0
+        while True:
+            page = api("read", "GET", "/api/v1/campaigns", None,
+                       query={"project_id": project["project_id"], "limit": str(size), "offset": str(offset)})
+            running += [c["campaign_id"] + " (" + c["state"] + ")" for c in page if c["state"] not in ("draft", "completed")]
+            if len(page) < size:
+                break
+            offset += size
+    if running:
+        raise Refused("a Campaign is running: " + ", ".join(running) + ". Nothing was changed")
+
+
+def remove_operator(kc, config):
+    """Take `operator` off campaign-review in both places, once the owner says so at a terminal."""
+    client_id = CLIENTS["review"][0]
+    client = registered(kc, client_id)
+    if client is None:
+        raise Refused(client_id + " is not in the realm")
+    places = {"service account": account(kc, client) + "/role-mappings/realm",
+              "scope mappings": "/clients/" + client["id"] + "/scope-mappings/realm"}
+    grants = {place: [r for r in kc("GET", path) if r["name"] == "operator"] for place, path in places.items()}
+    grants = {place: found for place, found in grants.items() if found}
+    if not grants:
+        print("\n" + client_id + " has no operator grant of its own to remove.\n")
+        return
+    no_campaign_running(config)
+    if not sys.stdin.isatty():
+        raise Refused("the owner confirms this at a terminal. Nothing was changed")
+    if input(f"\nNo Campaign is running. Take operator off {client_id}, in its {' and its '.join(grants)}? Type remove: ").strip() != "remove":
+        raise Refused("not confirmed. Nothing was changed")
+    no_campaign_running(config)
+    for place, found in grants.items():
+        kc("DELETE", places[place], found)
+        print("Removed operator from its " + place, flush=True)
+    print(flush=True)
+
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    p.add_argument("--realm", default="squadops-local")
+    p.add_argument("--keycloak", default="http://spark:8180")
+    p.add_argument("--keycloak-connect", default="http://127.0.0.1:8180", help="host-local transport; issuer stays --keycloak")
+    p.add_argument("--api", default="http://127.0.0.1:8001")
+    p.add_argument("--staging", default=str(Path.home()/".config/nostromo/campaign-provision"))
+    mode = p.add_mutually_exclusive_group(required=True)
+    mode.add_argument("--channels", nargs="+", help="decision channel UUIDs, not names")
+    mode.add_argument("--check", action="store_true")
+    mode.add_argument("--remove-operator", action="store_true")
+    args = p.parse_args()
+    os.umask(0o077)
+    staging = Path(args.staging)
+    if args.channels:
+        staging.mkdir(parents=True, exist_ok=True, mode=0o700)
+    if staging.is_symlink() or not staging.is_dir() or staging.stat().st_mode & 0o077:
+        raise SystemExit("staging directory must exist, be owner-only and not be a symlink")
+    if args.channels:
+        return prepare(args, staging)
+    config = {"api_url": args.api, "clients": {principal: credentials(args, staging, principal, client_id)
+                                               for principal, (client_id, _roles) in CLIENTS.items()}}
+    missing = [c["key_file"] for c in config["clients"].values() if not Path(c["key_file"]).exists()]
+    if missing:
+        raise SystemExit("no staged signing key: " + ", ".join(missing))
+    try:
+        kc = connect(args)
+        wrong = report(kc, args, config)
+        if args.remove_operator:
+            remove_operator(kc, config)
+            wrong = report(kc, args, config)
+    except (Exception, KeyboardInterrupt) as e:
+        print("\nStopped: " + reason(e), file=sys.stderr)
+        if args.remove_operator:
+            print("Anything done is marked Removed above, and --check shows where it stands. It is safe to run this again.", file=sys.stderr)
+        return 1
+    print("\n".join(["", *("WRONG  " + line for line in wrong)]) if wrong else "\nEvery client has exactly the roles it should.")
+    return 1 if wrong else 0
+
+
+def prepare(args, staging):
     config = {"api_url": args.api, "clients": {}, "public_keys": {}, "callers": {},
               "decision_channels": args.channels, "decision_ttl_s": 1800,
               "database": "/var/lib/nostromo-campaign-broker/control.sqlite3",
@@ -78,6 +245,12 @@ def main():
     config["callers"][str(os.getuid())] = "owner"
     created = []
     try:
+        kc = connect(args)
+        # Before anything is written: what is already there has to be right as it stands.
+        wrong = [line for client_id, roles in CLIENTS.values() if (client := registered(kc, client_id))
+                 for line in differences(client_id, roles, effective(kc, args.realm, client))]
+        if wrong:
+            raise Refused("; ".join(wrong) + ". An existing client's grants are never changed here: docs/runbooks/campaign-control.md")
         for principal, (client_id, roles) in CLIENTS.items():
             key = staging/(principal + ".pem")
             if not key.exists():
@@ -87,21 +260,19 @@ def main():
             public = subprocess.run(["openssl", "pkey", "-in", str(key), "-pubout"],
                                     capture_output=True, text=True, check=True).stdout
             encoded = "".join(line for line in public.splitlines() if not line.startswith("---"))
-            kid = "campaign-" + principal + "-v1"
-            held = kc("GET", "/clients?clientId=" + client_id)
-            if held:
-                client = held[0]
-                if client.get("attributes", {}).get("nostromo.managed_by") != "campaign-broker-v1":
-                    raise RuntimeError("existing client is not owned by this installer: " + client_id)
+            config["clients"][principal] = credentials(args, staging, principal, client_id)
+            client = registered(kc, client_id)
+            if client:
                 # Refuse key replacement: rerunning preparation must not silently rotate credentials.
-                if client.get("attributes", {}).get("jwt.credential.public.key") != encoded:
-                    raise RuntimeError("registered client key differs from staging: " + client_id)
+                if client["attributes"].get("jwt.credential.public.key") != encoded:
+                    raise Refused("registered client key differs from staging: " + client_id)
             else:
                 client = {"clientId": client_id, "name": client_id, "enabled": True, "protocol": "openid-connect",
                     "publicClient": False, "clientAuthenticatorType": "client-jwt", "serviceAccountsEnabled": True,
                     "standardFlowEnabled": False, "directAccessGrantsEnabled": False, "fullScopeAllowed": False,
                     "attributes": {"nostromo.managed_by": "campaign-broker-v1", "use.jwks.url": "false",
-                                   "jwt.credential.public.key": encoded, "jwt.credential.kid": kid,
+                                   "jwt.credential.public.key": encoded,
+                                   "jwt.credential.kid": config["clients"][principal]["kid"],
                                    "token.endpoint.auth.signing.alg": "RS256"},
                     "defaultClientScopes": ["roles"],
                     "protocolMappers": [{"name": "runtime-api-audience", "protocol": "openid-connect",
@@ -110,34 +281,30 @@ def main():
                 kc("POST", "/clients", client)
                 client = kc("GET", "/clients?clientId=" + client_id)[0]
                 created.append(client["id"])
-            account = kc("GET", "/clients/" + client["id"] + "/service-account-user")
-            resolved = [kc("GET", "/roles/" + role) for role in roles]
-            kc("POST", "/users/" + account["id"] + "/role-mappings/realm", resolved)
-            kc("POST", "/clients/" + client["id"] + "/scope-mappings/realm", resolved)
-            actual = kc("GET", "/users/" + account["id"] + "/role-mappings/realm/composite")
-            names = {role["name"] for role in actual}
-            if "admin" in names or not set(roles) <= names:
-                raise RuntimeError("service role mapping failed")
-            config["clients"][principal] = {"client_id": client_id, "key_file": str(key), "kid": kid,
-                "token_url": args.keycloak + "/realms/" + args.realm + "/protocol/openid-connect/token",
-                "token_connect_url": args.keycloak_connect + "/realms/" + args.realm + "/protocol/openid-connect/token"}
+                resolved = [kc("GET", "/roles/" + role) for role in roles]
+                kc("POST", account(kc, client) + "/role-mappings/realm", resolved)
+                kc("POST", "/clients/" + client["id"] + "/scope-mappings/realm", resolved)
             if principal == "control":
-                config["control_principal"] = account["id"]
+                config["control_principal"] = account(kc, client).removeprefix("/users/")
             print(principal + ": separate signed-JWT client, roles " + ", ".join(roles), flush=True)
         api = API(config)
         for principal in CLIENTS:
             api(principal, "GET", "/api/v1/projects", None)
             print(principal + ": authenticated read through deployed API succeeded", flush=True)
+        wrong = report(kc, args, config)  # and after: every client, new or not, as SquadOps will see it
+        if wrong:
+            raise Refused("; ".join(wrong))
         (staging/"config.json").write_text(json.dumps(config, indent=2) + "\n")
         print("Prepared configuration and owner-only keys at " + str(staging))
-    except Exception as e:
-        # A partial first provisioning is not left with enabled, unverified client grants.
+    except (Exception, KeyboardInterrupt) as e:
+        # A partial first provisioning is not left with enabled, unverified client grants. Nor without its
+        # grants: the next run would refuse that client, not finish it.
         for cid in created:
             try:
                 kc("DELETE", "/clients/" + cid)
             except Exception:
                 pass
-        print("Provisioning failed; newly created clients removed. " + type(e).__name__, file=sys.stderr)
+        print("Provisioning failed; " + ("newly created clients removed. " if created else "no client was created. ") + reason(e), file=sys.stderr)
         return 1
     return 0
 
