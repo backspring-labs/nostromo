@@ -1,7 +1,7 @@
 # Nostromo's release roadmap: 0.1 to 1.0
 
-**Status: PROPOSED, 2026-12-20. For the owner's adoption, which comes before any tag.** It comes
-from the owner's direction of 2026-12-20, and it amends one line of the
+**Status: PROPOSED, 2026-12-20; conflict 6 rewritten 2026-12-22. For the owner's adoption, which comes
+before any tag.** It comes from the owner's direction of 2026-12-20, and it amends one line of the
 [1.0 commissioning plan](nostromo-1-0-commissioning-plan.md) §2.12 (conflict 1 below). Adopting it
 is decision D-N20. Nothing here is tagged, and no release is declared complete, until its evidence
 is read.
@@ -18,7 +18,7 @@ is read.
 - **A release doesn't pass a graduation row.** A graduation row is read once, in the handover record,
   at N11 (plan §6). A release can show only that the row's evidence is part-way there. The status
   assessment
-  ([nostromo-1-0-status-2026-12-20.md](nostromo-1-0-status-2026-12-20.md)) uses the same
+  ([nostromo-1-0-status-2026-12-22.md](nostromo-1-0-status-2026-12-22.md)) uses the same
   vocabulary.
 - **Who does what.**
   - **The owner tags.** The owner keeps tagging and releasing (D-N4 for SquadOps; for Nostromo, the
@@ -93,11 +93,18 @@ in at least a minor Nostromo release.
    doesn't mean the crew is independent for every row. The stage of each matrix row stays the
    matrix's reading (2.11 §4; squad-ops #3531).
 
-6. **Gate item 3 may change 0.3's content.** Matrix §7.1 (squad-ops, revision 5) recommends that
-   the crew's implementing identities hold no write access and work from forks. The plan's §2.6
-   assumes namespaced branches (DEV-006). Whichever the owner rules, 0.3 is accepted on §2.6 as it
-   then stands. The roadmap doesn't choose. D-N15 also cites "squad-ops #3537/#3538's workspace",
-   which is now squad-ops #3601. That is a stale reference, to correct in the plan.
+6. **Gate item 3 would change how 0.3 is met on squad-ops, and it touches the merge executor.** SquadOps's
+   change-control design (revision 2, 2026-12-21) waits for the owner's ruling.
+   - **What changes:** one required check, from an App of its own, reads who wrote and pushed a commit, which
+     paths it touches, and who reviewed that exact commit. The plan's §2.6 asks for the same results from
+     GitHub's own settings: a required approval, voided by a later push. Once the owner rules, §2.6's
+     squad-ops column is amended to match, and 0.3 is accepted on §2.6 as it then stands.
+   - **What has to be settled with it:** both plans set a bounded merge delegation at graduation (2.11's §5
+     and D10; §2.6 and D-N5 here). Here it runs through the merge executor, built before graduation with its
+     grant off. The design lets no App of the operator's merge into `main`, and doesn't mention the delegation.
+   - **The roadmap chooses neither.**
+   - **A stale reference, to correct in the plan:** D-N15 cites "squad-ops #3537/#3538's workspace", which is
+     now squad-ops #3601.
 
-None of these adds a graduation requirement. Conflict 1 needs the owner's ruling. Conflict 6 is the gate's. Conflicts 2–5 are
-how the roadmap stays inside the plan.
+None of these adds a graduation requirement. Conflict 1 needs the owner's ruling. Conflict 6 is the gate's.
+Conflicts 2–5 are how the roadmap stays inside the plan.
