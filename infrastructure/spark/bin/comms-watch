@@ -26,8 +26,23 @@ read, the role is `degraded`, nothing fails and nothing recovers.
               already known is overdue.
   consuming   work is outstanding while an agent is claimed, the queue is non-empty, or an admission
               has had no dispatch line after it. Failing (not_consuming) when work has been
-              outstanding for 15 min with no progress: a tool call, a finished model call or a finished
-              turn. New admissions never move the deadline; progress does.
+              outstanding for 15 min with no progress: a tool call, a finished model call or a turn that
+              ended ok. New admissions never move the deadline; progress does.
+
+How a turn ends. Every ending frees its own agent, and only `ok` is progress. After any other, work is
+taken as still outstanding until the harness's next dispatch line, written at once, gives the queue.
+  failed      it timed out, lost its agent or got an error, and the harness requeued its work. That work
+              keeps the deadline it had, until one of its turns ends ok or the harness gives it up. A
+              turn's progress counts against that deadline only if the turn began before it. So one
+              failure and a long, good retry stay healthy, and repeated failures can delay the alarm by
+              no more than the turn then running. After a single failure, another conversation's turn
+              ending ok moves the deadline too: the work may only have been waiting its turn.
+  cancelled   a newer message in its thread replaced it, or the owner stopped it, whether or not the
+              agent stopped in time. Not a failure: the progress it made still counts, and the turn that
+              replaces it counts as having begun when it did. Until that turn is claimed, the cancelled
+              one's start still counts, for its own work and for other work that has failed only once. That
+              lasts 15 min from the cancellation, and longer only while a turn begun in that time runs.
+Work the harness gives up on is no longer outstanding. The harness says so in the channel; this doesn't.
 
 The role's state: the first failing of unreachable, not_receiving, not_consuming; else `degraded` if
 anything is unknown; else `healthy`. And without judging: `paused` (budget-watch, counted mode),
@@ -143,10 +158,14 @@ PING = re.compile(r"sent ping to relay")
 LOST = re.compile(r"relay connection lost|relay event stream ended|relay reconnect failed")
 CONNECTED = re.compile(r"connected to relay at")
 ADMITTED = re.compile(r"admitted event.*?channel_id=([0-9a-f-]{36})")
-CLAIMED = re.compile(r"agent_claimed agent=(\d+)")
-RETURNED = re.compile(r"agent_returned agent=(\d+)")
+CLAIMED = re.compile(r"agent_claimed agent=(\d+)(?: (channel=\S+ scope=\S+))?")
+# Every way a turn ends: "agent_returned", "agent_returned (cancelled)", "agent_returned — respawning", …
+# and a transport error, the one that doesn't say "returned".
+ENDED = re.compile(r'(?:agent_returned|transport/protocol error)[^=]* agent=(\d+) outcome="(\w+)"')
+REQUEUED = re.compile(r"requeueing failed batch with backoff")  # just before the ending it belongs to
 DISPATCH = re.compile(r"dispatch_pending dispatched=(\d+) queue_depth=(\d+)")
 PROGRESS = re.compile(r"idle clock reset|llm: call completed")
+CANCELLED = ("cancelled", "cancel_drain_timeout")
 METRIC_REFUSED = re.compile(r"POST /events returned non-retriable HTTP 403|NIP-AM: publish failed")
 
 
@@ -170,6 +189,10 @@ def new_tracker(invocation: str, started: float) -> dict:
     return {"invocation": invocation, "started": started, "cursor": None, "log_level": None,
             "last_ping": None, "last_lost": None, "last_connected": None,
             "busy": [], "queue_depth": 0, "undispatched": False, "work_since": None, "last_progress": None,
+            "turns": {},      # agent -> [the conversation it was claimed for, when]
+            "replaced": {},   # conversation -> [when its cancelled turn began, when it ended], until replaced
+            "failing": {},    # conversation -> [where its deadline counts from, how often it has failed]
+            "requeued": False,
             "last_admitted": None, "last_returned": None, "metric_refused": 0,
             "pending": {}, "credits": {}, "known": {}}
 
@@ -184,10 +207,32 @@ def feed(t: dict, ts: float, message: str) -> None:
     if (m := LOG_LEVEL.search(message)):
         t["log_level"] = m.group(1)
         return
-    if METRIC_REFUSED.search(message):
+    if (m := ENDED.search(message)):  # first: an error's own text could hold any wording below
+        t["busy"] = [a for a in t["busy"] if a != int(m.group(1))]
+        work, began = t["turns"].pop(m.group(1), (None, None))
+        t["last_returned"] = ts
+        if m.group(2) == "ok":
+            t["last_progress"] = ts
+            t["failing"].pop(work, None)
+            for failed in t["failing"].values():
+                if failed[1] == 1:
+                    failed[0] = ts
+        else:
+            t["undispatched"] = True
+            if m.group(2) in CANCELLED:
+                if work:
+                    t["replaced"][work] = [began, ts]
+            elif work and t["requeued"]:
+                since = max(t["work_since"] or 0, t["last_progress"] or 0)
+                t["failing"].setdefault(work, [since, 0])[1] += 1
+            else:
+                t["failing"].pop(work, None)  # given up
+        t["requeued"] = False
+    elif METRIC_REFUSED.search(message):
         t["metric_refused"] += 1
-        return
-    if PING.search(message):
+    elif REQUEUED.search(message):
+        t["requeued"] = True
+    elif PING.search(message):
         t["last_ping"] = ts
     elif LOST.search(message):
         t["last_lost"] = ts
@@ -200,13 +245,15 @@ def feed(t: dict, ts: float, message: str) -> None:
     elif (m := CLAIMED.search(message)):
         if int(m.group(1)) not in t["busy"]:
             t["busy"].append(int(m.group(1)))
+        t["turns"][m.group(1)] = [m.group(2), t["replaced"].pop(m.group(2), [ts])[0]]
         t["undispatched"] = False
     elif (m := DISPATCH.search(message)):
         t["queue_depth"] = int(m.group(2))
-        t["undispatched"] = False
-    elif (m := RETURNED.search(message)):
-        t["busy"] = [a for a in t["busy"] if a != int(m.group(1))]
-        t["last_returned"] = t["last_progress"] = ts
+        t["undispatched"] = t["requeued"] = False
+        if not t["queue_depth"]:  # nothing waits: only what is running now can still be failing
+            running = [work for work, _ in t["turns"].values()]
+            t["failing"] = {work: failed for work, failed in t["failing"].items() if work in running}
+            t["replaced"] = {}
     elif PROGRESS.search(message):
         t["last_progress"] = ts
     else:
@@ -298,10 +345,27 @@ def evaluate(t: dict | None, unit: dict, now: float, journal_ok: bool, relay_ok:
         unknown.append("the relay can't be read")
     # consuming
     if outstanding(t) and t["work_since"] is not None:
+        bound = bounds["not_consuming"]
         since = max(t["work_since"], t["last_progress"] or 0)
-        if now - since > bounds["not_consuming"]:
+        if now - since > bound:
             return "not_consuming", (f"work outstanding since {et(t['work_since'])} with no progress since "
                                      f"{et(since)}")
+        # Failed work keeps its deadline: only a turn that began before it can still put it off. That is a
+        # turn running now, or a cancelled one whose replacement hasn't been claimed yet.
+        running = [began for _, began in t["turns"].values()]
+
+        def overdue(since: float, awaited: list) -> bool:
+            return now - since > bound and not any(began - since <= bound for began in running + awaited)
+
+        awaited = {}
+        for work, (began, ended) in sorted(t["replaced"].items(), key=lambda r: r[1][1], reverse=True):
+            if not overdue(ended, list(awaited.values())):  # else the replacement isn't coming
+                awaited[work] = began
+        late = [since for work, (since, times) in t["failing"].items()
+                if overdue(since, [began for other, began in awaited.items() if other == work or times == 1])]
+        if late:
+            return "not_consuming", (f"work outstanding since {et(t['work_since'])}, failed and retried, with "
+                                     f"no lasting progress since {et(min(late))}")
     if unknown:
         return "degraded", "; ".join(unknown)
     return "healthy", ""
