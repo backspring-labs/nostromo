@@ -215,19 +215,25 @@ ends, from the harness's own log lines.
 | Step | What | Status |
 |---|---|---|
 | 1 | The evaluator and its unit tests | Merged (#82) |
-| 2 | The seeded failures on the rehearsal relay, with evidence | Run on the code as merged in #86, 2026-12-21, 19:07–19:11 ET, with the checks tightened after the review of #83: every seed detected and recovered in time, with exactly one failure and one recovery posted and read back. The script and its evidence are merged (#83) |
+| 2 | The seeded failures on the rehearsal relay, with evidence | Run on the code as merged in #86, 2026-12-21, 19:07–19:11 ET, with the checks tightened after the review of #83: every seed detected and recovered in time, with exactly one failure and one recovery posted and read back. The script and its evidence are merged (#83). Run again on the code as merged in #88, 20:59–21:02 ET, with the same result (that PR's description) |
 | 3 | The relay read path from the Spark (D2) | Merged (#82). Not installed: `install-relay-mentions.sh`, with the owner's `sudo` on the Jetson |
-| 4 | The service, its unit and its install script (D4, D5) | Merged (#82, #85, #86). Not installed: `install-comms-watch.sh`, with the owner's `sudo` on the Spark |
+| 4 | The service, its unit and its install script (D4, D5) | Merged (#82, #85, #86, #88), not deployed: on 2026-12-21 the live release was `5b6b1a3`, which has no comms-watch, and the installer refuses until it does. Not installed: `install-comms-watch.sh`, with the owner's `sudo` on the Spark. The Jetson's step (3) follows it within 10 min, or the watch reports itself blind once |
 | 5 | Mother's and Brett's log level (D1) | Merged (#81) and deployed on 2026-12-20 at 22:53 ET, with both harnesses restarted onto it. To check before installing: that both journals show relay pings. A role without them reads `unwatched` or `unreachable` |
-| 6 | Live acceptance: a seeded failure on a live role | Not started. The owner's call when. The seed is a `SIGSTOP` of an idle role's harness, its main process, and then `SIGCONT`: `unreachable`, while systemd still says active. `crewctl stop` is *not* one (systemd shows it). Nor is stopping the role's agent process, as first planned here: the harness restarts it after 60 s and answers (#83's evidence) |
+| 6 | Live acceptance: a seeded failure on a live role | Not started. The owner's call when. The seed is a `SIGSTOP` of an idle role's harness, its main process, and then `SIGCONT`: `unreachable`, while systemd still says active. `nostromo@spark` can do both without `sudo`: `systemctl kill --kill-whom=main --signal=SIGSTOP nostromo@ROLE`. `crewctl stop` is *not* one (systemd shows it). Nor is stopping the role's agent process, as first planned here: the harness restarts it after 60 s and answers (#83's evidence) |
 
 **Before the service is activated** (the owner, 2026-12-21):
 1. the rehearsal's evidence is reviewed (#83, approved and merged 2026-12-21);
 2. the repeated notifications of #84 are corrected: **done**, merged in #85;
-3. **every way a turn ends is recognised (#87).** Corrected in #88, awaiting review. As merged in #86,
+3. every way a turn ends is recognised (#87): **done**, merged in #88 on 2026-12-21. As merged in #86,
    a turn counted as finished only when it ended `ok`: after any other ending, an idle role would read
    `not_consuming` 15 min later, and a message failing on every retry could read `healthy`;
 4. the owner approves the installation.
+
+**The installers, tried on throwaway hosts** (2026-12-21, 21:14–21:22 ET, `3418c83`): Ubuntu 24.04 with real
+systemd, journald and polkit as the Spark, and 22.04 with real sshd and sudo as the Jetson, with no
+way out. The harness, `buzz` and the relay's database were stand-ins. Both installers ran, all six
+roles read `healthy` over the real SSH path, and step 6's freeze and thaw gave one `unreachable` post
+and one recovery, with no `sudo`, and none repeated when the service restarted in between.
 
 **After it is installed, a deploy doesn't restart it.** `deploy-spark.sh` restarts a fixed list of
 services, and `nostromo-comms-watch` isn't on it, nor in the supervisor's polkit rule. Until both
