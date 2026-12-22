@@ -9,6 +9,9 @@ Runs as the owner on the Spark. The existing Keycloak bootstrap admin credential
 memory from its container. New signing keys remain in a 0700 staging directory until the root
 installer moves them to the broker. No client is given admin or campaigns:control.
 
+A config.json in that directory means that the last preparation succeeded, with the keys it names. The
+installer refuses any other.
+
 A client that exists is checked, never changed. One with any role more or less than CLIENTS gives it is
 refused, and the owner decides. --remove-operator is the only thing here that changes an existing grant.
 """
@@ -17,8 +20,10 @@ import base64
 import json
 import os
 import pwd
+import shutil
 import subprocess
 import sys
+import tempfile
 import time
 import urllib.error
 import urllib.parse
@@ -105,8 +110,30 @@ def reason(e):
     return str(e) if isinstance(e, Refused) else type(e).__name__
 
 
-def credentials(args, staging, principal, client_id):
-    return {"client_id": client_id, "key_file": str(staging/(principal + ".pem")), "kid": "campaign-" + principal + "-v1",
+def public_half(key):
+    """The public half of a signing key, in the form Keycloak holds it. The installer compares it too."""
+    done = subprocess.run(["openssl", "pkey", "-in", str(key), "-pubout"], capture_output=True, text=True)
+    if done.returncode:
+        raise Refused("not a private key that openssl can read: " + str(key))
+    return "".join(line for line in done.stdout.splitlines() if not line.startswith("---"))
+
+
+def not_ready(kc, realm, staging, principal):
+    """Why a client that exists can't be used as it stands: its roles, and the staged key it was made with."""
+    client_id, roles = CLIENTS[principal]
+    client, key = registered(kc, client_id), staging/(principal + ".pem")
+    if client is None:
+        return []
+    wrong = differences(client_id, roles, effective(kc, realm, client))
+    if not key.exists():
+        return [*wrong, f"{client_id}: its signing key is not in {staging}, and a new one would not be accepted. Copy the broker's back"]
+    if client["attributes"].get("jwt.credential.public.key") != public_half(key):
+        wrong.append("registered client key differs from staging: " + client_id)
+    return wrong
+
+
+def credentials(args, folder, principal, client_id):
+    return {"client_id": client_id, "key_file": str(folder/(principal + ".pem")), "kid": "campaign-" + principal + "-v1",
             "token_url": args.keycloak + "/realms/" + args.realm + "/protocol/openid-connect/token",
             "token_connect_url": args.keycloak_connect + "/realms/" + args.realm + "/protocol/openid-connect/token"}
 
@@ -210,7 +237,7 @@ def main():
                                                for principal, (client_id, _roles) in CLIENTS.items()}}
     missing = [c["key_file"] for c in config["clients"].values() if not Path(c["key_file"]).exists()]
     if missing:
-        raise SystemExit("no staged signing key: " + ", ".join(missing))
+        raise SystemExit("no staged signing key: " + ", ".join(missing) + ". To copy the broker's back: docs/runbooks/campaign-control.md")
     try:
         kc = connect(args)
         wrong = report(kc, args, config)
@@ -227,6 +254,9 @@ def main():
 
 
 def prepare(args, staging):
+    """Make what is missing, check everything, and only then put the keys and config.json where the installer looks."""
+    ready = staging/"config.json"
+    ready.unlink(missing_ok=True)  # the last preparation's: if this one fails, neither can be installed
     config = {"api_url": args.api, "clients": {}, "public_keys": {}, "callers": {},
               "decision_channels": args.channels, "decision_ttl_s": 1800,
               "database": "/var/lib/nostromo-campaign-broker/control.sqlite3",
@@ -243,44 +273,38 @@ def prepare(args, staging):
         config["callers"][str(pwd.getpwnam(role).pw_uid)] = role
     config["public_keys"]["owner"] = manifest["owner"]["buzz_pubkey"]
     config["callers"][str(os.getuid())] = "owner"
-    created = []
+    made, new = {}, Path(tempfile.mkdtemp(prefix="unfinished-", dir=staging))  # new keys stay in here until all is well
     try:
         kc = connect(args)
-        # Before anything is written: what is already there has to be right as it stands.
-        wrong = [line for client_id, roles in CLIENTS.values() if (client := registered(kc, client_id))
-                 for line in differences(client_id, roles, effective(kc, args.realm, client))]
+        # Before anything is made: what is already there has to be right as it stands.
+        wrong = [line for principal in CLIENTS for line in not_ready(kc, args.realm, staging, principal)]
         if wrong:
-            raise Refused("; ".join(wrong) + ". An existing client's grants are never changed here: docs/runbooks/campaign-control.md")
+            raise Refused("; ".join(wrong) + ". An existing client is never changed here: docs/runbooks/campaign-control.md")
         for principal, (client_id, roles) in CLIENTS.items():
-            key = staging/(principal + ".pem")
-            if not key.exists():
+            folder = staging if (staging/(principal + ".pem")).exists() else new
+            key = folder/(principal + ".pem")
+            if folder is new:
                 subprocess.run(["openssl", "genpkey", "-algorithm", "RSA", "-pkeyopt", "rsa_keygen_bits:2048", "-out", str(key)],
                                capture_output=True, check=True)
             key.chmod(0o600)
-            public = subprocess.run(["openssl", "pkey", "-in", str(key), "-pubout"],
-                                    capture_output=True, text=True, check=True).stdout
-            encoded = "".join(line for line in public.splitlines() if not line.startswith("---"))
-            config["clients"][principal] = credentials(args, staging, principal, client_id)
+            public = public_half(key)
+            config["clients"][principal] = {**credentials(args, folder, principal, client_id), "public_key": public}
             client = registered(kc, client_id)
-            if client:
-                # Refuse key replacement: rerunning preparation must not silently rotate credentials.
-                if client["attributes"].get("jwt.credential.public.key") != encoded:
-                    raise Refused("registered client key differs from staging: " + client_id)
-            else:
+            if client is None:
                 client = {"clientId": client_id, "name": client_id, "enabled": True, "protocol": "openid-connect",
                     "publicClient": False, "clientAuthenticatorType": "client-jwt", "serviceAccountsEnabled": True,
                     "standardFlowEnabled": False, "directAccessGrantsEnabled": False, "fullScopeAllowed": False,
                     "attributes": {"nostromo.managed_by": "campaign-broker-v1", "use.jwks.url": "false",
-                                   "jwt.credential.public.key": encoded,
+                                   "jwt.credential.public.key": public,
                                    "jwt.credential.kid": config["clients"][principal]["kid"],
                                    "token.endpoint.auth.signing.alg": "RS256"},
                     "defaultClientScopes": ["roles"],
                     "protocolMappers": [{"name": "runtime-api-audience", "protocol": "openid-connect",
                         "protocolMapper": "oidc-audience-mapper", "consentRequired": False,
                         "config": {"included.client.audience": "squadops-runtime", "id.token.claim": "false", "access.token.claim": "true"}}]}
+                made[client_id] = public
                 kc("POST", "/clients", client)
                 client = kc("GET", "/clients?clientId=" + client_id)[0]
-                created.append(client["id"])
                 resolved = [kc("GET", "/roles/" + role) for role in roles]
                 kc("POST", account(kc, client) + "/role-mappings/realm", resolved)
                 kc("POST", "/clients/" + client["id"] + "/scope-mappings/realm", resolved)
@@ -294,18 +318,32 @@ def prepare(args, staging):
         wrong = report(kc, args, config)  # and after: every client, new or not, as SquadOps will see it
         if wrong:
             raise Refused("; ".join(wrong))
-        (staging/"config.json").write_text(json.dumps(config, indent=2) + "\n")
-        print("Prepared configuration and owner-only keys at " + str(staging))
+        for principal, client in config["clients"].items():
+            client["key_file"] = str(staging/(principal + ".pem"))
+        (new/"config.json").write_text(json.dumps(config, indent=2) + "\n")
+        for key in new.glob("*.pem"):
+            key.replace(staging/key.name)
+        (new/"config.json").replace(ready)  # last: the installer goes by this file
     except (Exception, KeyboardInterrupt) as e:
+        ready.unlink(missing_ok=True)
         # A partial first provisioning is not left with enabled, unverified client grants. Nor without its
-        # grants: the next run would refuse that client, not finish it.
-        for cid in created:
+        # grants, or its key: the next run would refuse that client, not finish it.
+        removed, left = [], []
+        for client_id, public in made.items():
             try:
-                kc("DELETE", "/clients/" + cid)
+                client = registered(kc, client_id)
+                if client and client["attributes"].get("jwt.credential.public.key") == public:
+                    kc("DELETE", "/clients/" + client["id"])
+                    removed.append(client_id)
             except Exception:
-                pass
-        print("Provisioning failed; " + ("newly created clients removed. " if created else "no client was created. ") + reason(e), file=sys.stderr)
+                left.append(client_id)
+        print("Provisioning failed; " + ("newly created clients removed. " if removed else "" if left else "no client was created. ")
+              + "".join(f"Couldn't confirm that {c} was removed again: if it is in Keycloak, delete it there first. " for c in left)
+              + reason(e) + "\nNothing can be installed until a preparation succeeds.", file=sys.stderr)
         return 1
+    finally:
+        shutil.rmtree(new, ignore_errors=True)
+    print("Prepared configuration and owner-only keys at " + str(staging))
     return 0
 
 

@@ -1,5 +1,5 @@
-"""The broker's three SquadOps clients: what they may hold, and what is done about one that holds more
-(prepare-campaign-auth.py).
+"""The broker's three SquadOps clients: what they may hold, what is done about one that holds more, and
+which prepared keys the installer takes (prepare-campaign-auth.py, install-campaign-control.sh).
 
 `Realm` answers the few Keycloak admin routes the script uses. How it treats composites, scope mappings
 and repeated grants was read from Keycloak 24.0.5, the version SquadOps runs.
@@ -7,6 +7,8 @@ and repeated grants was read from Keycloak 24.0.5, the version SquadOps runs.
 import base64
 import importlib.util
 import json
+import os
+import pwd
 import shutil
 import subprocess
 from pathlib import Path
@@ -15,6 +17,8 @@ from types import SimpleNamespace
 import pytest
 
 SCRIPT = Path(__file__).resolve().parents[1] / "infrastructure" / "spark" / "bin" / "prepare-campaign-auth.py"
+INSTALLER = SCRIPT.with_name("install-campaign-control.sh")
+SOMEBODY = pwd.getpwnam("nobody").pw_uid  # an account every machine has, with an ID the installer takes for an owner's
 spec = importlib.util.spec_from_file_location("prepare_campaign_auth", SCRIPT)
 provisioning = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(provisioning)
@@ -360,3 +364,206 @@ def test_check_needs_the_staged_keys_and_makes_none(spark):
     with pytest.raises(SystemExit, match="no staged signing key: .*review.pem"):
         spark.run("--check")
     assert not (spark.staging / "review.pem").exists()
+
+
+# Which keys a preparation leaves for the installer, and which the installer takes (#96).
+
+def staged(spark):
+    return {path.name: path.read_bytes() for path in spark.staging.iterdir()}
+
+
+def public_half(pem):
+    out = subprocess.run(["openssl", "pkey", "-in", str(pem), "-pubout"], capture_output=True, text=True, check=True).stdout
+    return "".join(line for line in out.splitlines() if not line.startswith("---"))
+
+
+def another_key(path):
+    subprocess.run(["openssl", "genpkey", "-algorithm", "RSA", "-pkeyopt", "rsa_keygen_bits:2048", "-out", str(path)],
+                   capture_output=True, check=True)
+    path.chmod(0o600)
+
+
+def test_an_existing_client_without_its_staged_key_is_refused_before_any_key_is_made(spark, monkeypatch, capsys):
+    (spark.staging / "review.pem").unlink()
+    overprivileged(spark)
+    before, run = staged(spark), subprocess.run
+    monkeypatch.setattr(provisioning.subprocess, "run", lambda cmd, **kw: pytest.fail("made a key") if "genpkey" in cmd else run(cmd, **kw))
+    assert spark.run(*PREPARE) == 1
+    err = capsys.readouterr().err
+    assert "campaign-review: its signing key is not in " + str(spark.staging) in err and "Copy the broker's back" in err
+    assert "campaign-review: extra in its service account: operator" in err  # everything that is wrong, at once
+    assert staged(spark) == before and spark.realm.writes == []
+
+
+def lost_key(spark, _):
+    (spark.staging / "review.pem").unlink()
+
+
+def replaced_key(spark, _):
+    another_key(spark.staging / "review.pem")
+
+
+def unreadable_key(spark, _):
+    (spark.staging / "review.pem").write_text("not a key")
+
+
+def keycloak_down(spark, monkeypatch):
+    monkeypatch.setattr(provisioning, "connect", lambda args: (_ for _ in ()).throw(provisioning.Refused("Keycloak didn't answer")))
+
+
+def bypass(spark, _):
+    spark.scopes["campaign-supervisor"] = SCOPES["campaign-supervisor"] | {"cycles:write"}
+
+
+def ctrl_c(spark, monkeypatch):
+    monkeypatch.setattr(provisioning, "report", lambda *a: (_ for _ in ()).throw(KeyboardInterrupt))
+
+
+FAILURES = [lost_key, replaced_key, unreadable_key, lambda spark, _: overprivileged(spark), keycloak_down, bypass, ctrl_c]
+
+
+@pytest.mark.parametrize("fail", FAILURES, ids=lambda f: f.__name__.replace("<lambda>", "extra_role"))
+def test_after_a_failed_preparation_nothing_can_be_installed_not_even_the_one_before(spark, install, monkeypatch, capsys, fail):
+    # As found: the lost key's new one stayed beside the last good config.json, and the installer would have used it.
+    assert spark.run(*PREPARE) == 0 and install().went_ahead
+    fail(spark, monkeypatch)
+    keys = {name: key for name, key in staged(spark).items() if name.endswith(".pem")}
+    assert spark.run(*PREPARE) == 1
+    assert "Nothing can be installed until a preparation succeeds." in capsys.readouterr().err
+    assert staged(spark) == keys  # no config.json, no new key, nothing half-made; and no key taken away
+    refused = install()
+    assert refused.said == "prepare-campaign-auth.py must succeed first" and not refused.went_ahead
+
+
+def test_a_preparation_cut_off_without_its_clean_up_leaves_nothing_to_install(spark, monkeypatch):
+    # A dropped connection kills it. A client may be registered with a new key by then, and the old configuration
+    # still agrees with the old keys. So that has to be gone from the start.
+    assert spark.run(*PREPARE) == 0
+    monkeypatch.setattr(provisioning, "connect", lambda args: (_ for _ in ()).throw(SystemExit("killed")))
+    with pytest.raises(SystemExit, match="killed"):
+        spark.run(*PREPARE)
+    assert "config.json" not in staged(spark)
+
+
+def test_a_first_setup_leaves_its_keys_and_configuration_only_once_everything_has_passed(spark, monkeypatch):
+    spark.realm.clients.clear()
+    for path in spark.staging.iterdir():
+        path.unlink()
+    good = spark.scopes["campaign-triage"]
+    spark.scopes["campaign-triage"] = {"campaigns:control"}  # found last, when all three clients and keys are made
+    assert spark.run(*PREPARE) == 1
+    assert staged(spark) == {} and spark.realm.clients == {}
+    spark.scopes["campaign-triage"] = good
+    assert spark.run(*PREPARE) == 0
+    assert set(staged(spark)) == {"config.json", "control.pem", "review.pem", "read.pem"}
+    clients = json.loads((spark.staging / "config.json").read_text())["clients"]
+    for principal, name in PRINCIPALS.items():
+        pem = spark.staging / (principal + ".pem")
+        assert clients[principal]["key_file"] == str(pem) and pem.stat().st_mode & 0o777 == 0o600
+        assert clients[principal]["public_key"] == public_half(pem) == spark.realm.clients[name].body["attributes"]["jwt.credential.public.key"]
+    assert len({c["public_key"] for c in clients.values()}) == 3
+
+
+def test_a_staged_key_is_registered_with_a_new_client_and_kept(spark):
+    # A realm made again: the broker's keys still work, without a new installation.
+    spark.realm.clients.clear()
+    before = staged(spark)
+    assert spark.run(*PREPARE) == 0
+    assert {name: key for name, key in staged(spark).items() if name != "config.json"} == before
+    assert spark.realm.clients["campaign-review"].body["attributes"]["jwt.credential.public.key"] == public_half(spark.staging / "review.pem")
+
+
+def test_an_interruption_at_the_very_last_step_leaves_nothing_to_install(spark, monkeypatch):
+    # The clients are removed again, so a config.json already in place would name clients that aren't there.
+    spark.realm.clients.clear()
+    replace = Path.replace
+
+    def interrupted(self, target):
+        replace(self, target)
+        if Path(target).name == "config.json":
+            raise KeyboardInterrupt
+    monkeypatch.setattr(provisioning.Path, "replace", interrupted)
+    assert spark.run(*PREPARE) == 1
+    assert spark.realm.clients == {} and "config.json" not in staged(spark)
+
+
+def test_a_client_that_could_not_be_removed_is_named_not_reported_as_gone(spark, monkeypatch, capsys):
+    del spark.realm.clients["campaign-review"]
+    (spark.staging / "review.pem").unlink()
+    bypass(spark, None)
+
+    def stuck(method, path, body=None):
+        if method == "DELETE":
+            raise provisioning.Refused("Keycloak refused")
+        return spark.realm(method, path, body)
+    monkeypatch.setattr(provisioning, "connect", lambda args: stuck)
+    assert spark.run(*PREPARE) == 1
+    err = capsys.readouterr().err
+    assert "Couldn't confirm that campaign-review was removed again: if it is in Keycloak, delete it there first" in err
+    assert "newly created clients removed" not in err and "no client was created" not in err
+
+
+def test_a_client_somebody_else_registered_meanwhile_is_not_removed(spark, monkeypatch):
+    made = spark.realm.clients.pop("campaign-review")
+
+    def taken(method, path, body=None):
+        if (method, path) == ("POST", "/clients"):
+            made.body["attributes"]["jwt.credential.public.key"] = "theirs"
+            spark.realm.clients["campaign-review"] = made
+            raise provisioning.Refused("Keycloak refused POST (HTTP 409)")
+        return spark.realm(method, path, body)
+    monkeypatch.setattr(provisioning, "connect", lambda args: taken)
+    assert spark.run(*PREPARE) == 1
+    assert "campaign-review" in spark.realm.clients
+
+
+@pytest.fixture
+def install(spark, tmp_path):
+    """The installer up to its first change, `usermod`, which only writes down that it was reached."""
+    bin, installed = tmp_path / "bin", tmp_path / "secrets"
+    bin.mkdir(), installed.mkdir()
+    for name, does in {"id": "echo 0", "getent": "exit 0", "usermod": f"echo reached >> {tmp_path}/reached; exit 9"}.items():
+        (bin / name).write_text("#!/bin/sh\n" + does + "\n")
+        (bin / name).chmod(0o755)
+    script = tmp_path / "install.sh"
+    script.write_text(INSTALLER.read_text().replace("/etc/nostromo/secrets/", str(installed) + "/"))
+
+    def run():
+        config = spark.staging / "config.json"
+        if config.exists():
+            config.write_text(json.dumps({**json.loads(config.read_text()), "callers": {str(SOMEBODY): "owner"}}))
+        (tmp_path / "reached").unlink(missing_ok=True)
+        done = subprocess.run(["bash", str(script), "a-clone", str(spark.staging)], capture_output=True, text=True,
+                              env={**os.environ, "PATH": f"{bin}:{os.environ['PATH']}"})
+        return SimpleNamespace(went_ahead=(tmp_path / "reached").exists(), said=done.stderr.strip(), code=done.returncode)
+    run.installed = installed
+    return run
+
+
+def _config(spark, change):
+    config = json.loads((spark.staging / "config.json").read_text())
+    change(config["clients"])
+    (spark.staging / "config.json").write_text(json.dumps(config))
+
+
+@pytest.mark.parametrize("spoil", [
+    lambda s, _: _config(s, lambda clients: [c.pop("public_key") for c in clients.values()]),  # prepared before keys were recorded
+    lambda s, _: _config(s, lambda clients: clients.pop("review")),
+    replaced_key, unreadable_key,
+    lost_key,  # and none is installed
+    lambda s, installed: (lost_key(s, None), another_key(installed / "campaign-review.pem")),
+    lambda s, installed: (replaced_key(s, None), shutil.copy(s.staging / "read.pem", installed / "campaign-review.pem")),
+], ids=["no_keys_recorded", "a_client_missing", "replaced", "unreadable", "lost", "lost_and_another_installed", "replaced_and_the_right_one_installed"])
+def test_the_installer_changes_nothing_unless_the_keys_are_the_ones_prepared(spark, install, spoil):
+    assert spark.run(*PREPARE) == 0
+    spoil(spark, install.installed)
+    refused = install()
+    assert refused.code != 0 and not refused.went_ahead
+    assert "wasn't prepared with the key at" in refused.said and "Run prepare-campaign-auth.py again; no changes made" in refused.said
+
+
+def test_an_upgrade_can_go_by_the_installed_keys(spark, install):
+    assert spark.run(*PREPARE) == 0
+    for principal in PRINCIPALS:
+        (spark.staging / (principal + ".pem")).rename(install.installed / f"campaign-{principal}.pem")
+    assert install().went_ahead
