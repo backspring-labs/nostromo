@@ -836,12 +836,17 @@ half in squad-ops #3531.
   with no raw API pass-through.
 - **Three `private_key_jwt` clients** in realm `squadops-local`:
   - `campaign-operations` → `campaign-supervisor` ("control");
-  - `campaign-review` → `campaign-supervisor` + `operator` ("review");
+  - `campaign-review` → `campaign-supervisor` ("review"), once the owner removes `operator` (below);
   - `campaign-evidence` → `campaign-triage` ("read").
 - **Provisioning refuses `admin`.**
-- **The review client's `operator` role is no longer needed.** It was granted before squad-ops
-  #2837, which lets `campaigns:supervise` rule a Campaign cycle's plan gate. The answer on squad-ops
-  #2760 recommends the owner remove it in the realm.
+- **The review client's `operator` role comes off.** It was granted before squad-ops #2837, which lets
+  `campaigns:supervise` rule a Campaign cycle's plan gate. Provisioning no longer grants it; the owner
+  removes it in the realm (squad-ops #2760).
+  - **It isn't only unneeded.** SquadOps lets a supervisor answer an *escalated* plan gate only if the
+    Campaign declares `plan_gate` in `unattended_resume`. A caller that is also an `operator` skips that
+    check (measured 2026-12-21 on squad-ops `3740c9baf`: 403 without the role, 200 with it).
+  - **So this changes one thing.** On a Campaign that doesn't declare it, an escalated plan gate waits for
+    the owner, in SquadOps. Increment rulings and plan gates that aren't escalated work as before.
 
 **The routes this client calls** are the interfaces 2.11 §8 announces before a change merges:
 - `POST /api/v1/campaigns`;
@@ -1049,6 +1054,15 @@ scratch workspaces are capped at $1 each.
 | §10A Lambert's source manifests and education | **Deferred.** §10A.6's release-cut steps are adopted, through D-N4 and D-N12. |
 | Bootstrap Plan WP-10 | **Superseded.** WP-7's open probes become G6 rows; WP-11 becomes §2.9 and the 1.0 tag |
 | §55 OD-1 to OD-5 | Resolved by exercise evidence, or carried in the handover record |
+
+**The conflicts N0b settles.** The rest wait for N11.
+
+| Conflict | Settled by |
+|---|---|
+| The Constitution's version 0 mission | **Resolved.** Version 1.0, loaded by all six active roles on 2026-12-16 |
+| Lambert's Navigator persona, and her line in Mother's roster | **Superseded** by D-N12: release engineer and bounded engineer (§2.14). Her unit is disabled, so nothing loads the persona. Mother does load the roster line, so until N3L she may still describe Lambert by her old role. Both texts change with N3L's manifest change. |
+| The review client's `operator` role | **Resolved once the owner removes it** in the realm (§2.13) |
+| D-N17's interim control | **Interim, and named so** (§2.6). `main`'s ruleset (#92) covers its checks once the owner applies it; the owner's approval of each merge stands in for the non-author approval until the sessions have their own identity |
 
 **What governs the crew** (G10, D-N19). The root `GOVERNANCE.md` is the governance map. It exists
 from N0b, not only at graduation, so the crew works under it through the exercises. It holds:

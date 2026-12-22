@@ -19,8 +19,10 @@ ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT))
 from runtime.campaigns.auth import API
 
+# The review client is not an `operator`: that role would let it answer a plan gate SquadOps escalated on
+# a campaign that never delegated one (squad-ops #2760).
 CLIENTS = {"control": ("campaign-operations", ["campaign-supervisor"]),
-           "review": ("campaign-review", ["campaign-supervisor", "operator"]),
+           "review": ("campaign-review", ["campaign-supervisor"]),
            "read": ("campaign-evidence", ["campaign-triage"])}
 
 
