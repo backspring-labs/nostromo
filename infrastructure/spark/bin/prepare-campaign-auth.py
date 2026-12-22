@@ -315,6 +315,7 @@ def prepare(args, staging):
         for principal in CLIENTS:
             api(principal, "GET", "/api/v1/projects", None)
             print(principal + ": authenticated read through deployed API succeeded", flush=True)
+        kc = connect(args)  # again: Keycloak's admin sign-in lasts a minute, and SquadOps may have been slow to answer
         wrong = report(kc, args, config)  # and after: every client, new or not, as SquadOps will see it
         if wrong:
             raise Refused("; ".join(wrong))
@@ -331,6 +332,7 @@ def prepare(args, staging):
         removed, left = [], []
         for client_id, public in made.items():
             try:
+                kc = connect(args)
                 client = registered(kc, client_id)
                 if client and client["attributes"].get("jwt.credential.public.key") == public:
                     kc("DELETE", "/clients/" + client["id"])

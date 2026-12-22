@@ -503,6 +503,32 @@ def test_a_client_that_could_not_be_removed_is_named_not_reported_as_gone(spark,
     assert "newly created clients removed" not in err and "no client was created" not in err
 
 
+@pytest.mark.parametrize("answers", [True, False])
+def test_a_slow_squadops_does_not_outlast_keycloaks_sign_in(spark, monkeypatch, answers):
+    # Measured on Keycloak 24.0.5: the admin sign-in lasts 60 seconds. SquadOps gets 30 for each of its three answers.
+    spark.realm.clients.clear()
+    signed_in, read = [], provisioning.API.__call__
+
+    def connect(args):
+        signed_in.append(mine := object())
+
+        def kc(*request):
+            if mine not in signed_in:
+                raise provisioning.Refused("Keycloak refused it (HTTP 401)")
+            return spark.realm(*request)
+        return kc
+
+    def slow(self, *request, **query):
+        signed_in.clear()
+        if not answers:
+            raise provisioning.Refused("SquadOps didn't answer")
+        return read(self, *request, **query)
+    monkeypatch.setattr(provisioning, "connect", connect)
+    monkeypatch.setattr(provisioning.API, "__call__", slow)
+    assert spark.run(*PREPARE) == (0 if answers else 1)
+    assert set(spark.realm.clients) == (set(EXPECTED) if answers else set())
+
+
 def test_a_client_somebody_else_registered_meanwhile_is_not_removed(spark, monkeypatch):
     made = spark.realm.clients.pop("campaign-review")
 
