@@ -65,6 +65,7 @@ sleep 3
 echo "nostromo-comms-watch: $(systemctl is-active nostromo-comms-watch)"
 journalctl -u nostromo-comms-watch -n 10 --no-pager -o cat
 echo
-echo "Next, on the Jetson, from a root-owned clone:"
-echo "  sudo bash infrastructure/jetson/bin/install-relay-mentions.sh '$(cat "$SECRETS/jetson-watch.key.pub")'"
+echo "Next, within 10 min, on the Jetson. Copy the two files there first, without a clone"
+echo "(infrastructure/jetson/README.md, \"The Spark's read path\"), then:"
+echo "  sudo bash /root/relay-mentions/infrastructure/jetson/bin/install-relay-mentions.sh '$(cat "$SECRETS/jetson-watch.key.pub")'"
 echo "Then subscribe to the ntfy topic in $SECRETS/ntfy-topic (read it there as root: sudo cat it)."

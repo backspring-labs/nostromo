@@ -1,8 +1,10 @@
 #!/usr/bin/env bash
 # Install the Spark's one read path to the relay (B0 health signal, D2; docs/specs/b0-health-signal.md).
-# Runs ON the Jetson, AS root, from a root-owned clone:
+# Runs ON the Jetson, AS root. The repo is never cloned there: copy this file and the query beside it, at
+# the merged commit, into a directory only root can write, and check their sums. The commands are in
+# infrastructure/jetson/README.md, "The Spark's read path". Then:
 #
-#   sudo bash infrastructure/jetson/bin/install-relay-mentions.sh '<ssh-ed25519 public key line>'
+#   sudo bash /root/relay-mentions/infrastructure/jetson/bin/install-relay-mentions.sh '<ssh-ed25519 public key line>'
 #
 # The key line is the one install-comms-watch.sh printed on the Spark. It creates:
 #   - the account `nostromo-watch`: no password, and one authorized key, whose only command is the
@@ -20,7 +22,7 @@ SUDOERS=/etc/sudoers.d/nostromo-watch
 die() { echo "install-relay-mentions: $*" >&2; exit 1; }
 [[ "$(id -u)" == 0 ]] || die "run as root"
 [[ "$KEYLINE" =~ ^ssh-ed25519\ [A-Za-z0-9+/=]+(\ [^\ ]+)?$ ]] || die "pass the one ssh-ed25519 public key line from the Spark"
-[[ -r "$REPO/infrastructure/jetson/bin/nostromo-relay-mentions" ]] || die "run this from a root-owned clone"
+[[ -r "$REPO/infrastructure/jetson/bin/nostromo-relay-mentions" ]] || die "nostromo-relay-mentions isn't beside this script: copy both (infrastructure/jetson/README.md)"
 
 id "$ACCOUNT" >/dev/null 2>&1 || useradd --system --create-home --shell /bin/sh "$ACCOUNT"
 passwd -l "$ACCOUNT" >/dev/null
