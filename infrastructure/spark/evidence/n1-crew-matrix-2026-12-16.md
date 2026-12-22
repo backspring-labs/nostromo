@@ -56,6 +56,8 @@ These findings are for the crew's knowledge (plan §2.11). None of them is a mat
     it.
 - **Row 3's gap** reads "Read the deploy record once served". The record isn't served. squad-ops
   #3504's fixes added fields to the record, not a route (#3532).
+- **The token-report wrapper was fixed** on 2026-12-20 (PRs #76 and #77). On the Spark it now reads the
+  role's own logs, with no ssh. Its price table is still the one last checked on 2026-10-30.
 
 ## The matrix, as Ripley posted it
 
