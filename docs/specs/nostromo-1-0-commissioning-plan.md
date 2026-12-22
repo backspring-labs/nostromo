@@ -885,6 +885,25 @@ half in squad-ops #3531.
 | 24 Context recovery | The API **plus the crew's own durable store**, never a model's memory | — | B0; §2.1; shown under B's fixture | Foundation |
 | 25 Dependency maintenance | The crew's own pins | — | The weekly refresh pull request becomes a routine duty: Lambert after activation, Parker until then. Dallas reviews. | Foundation |
 
+**N1's live reading, 2026-12-16.** The crew filled the live-verification column under N1's
+read-only limits: Ripley wrote it, Ash read the code, and Dallas challenged it. Their result is
+recorded verbatim, with its provenance, in
+`infrastructure/spark/evidence/n1-crew-matrix-2026-12-16.md`. In short:
+- **Working live:** only row 6's served surfaces. Broker caller Ripley read them through
+  `campaign-evidence`. Row 6 stays partial, because task state and logs aren't served.
+- **Not exercised:** the write rows, because N1 forbade writes. That covers rows 2, 5, 7, 9, 12,
+  15, 16 and 19. A historical record isn't counted as a present-tense proof, and Ripley's reads
+  don't certify Mother's caller allowlist.
+- **Refused:** row 17. GitHub refused Ripley's App a read of branch protection, with
+  "Resource not accessible by integration".
+- **Missing:** rows 10, 13 and 18.
+- **Row 21, issue #3:** squad-ops `main` at `e07f8251` merges the credentials file by label, and
+  keeps the crew's own TensorFold labels. That is code evidence. A live `ensure` writes, so it was
+  outside N1.
+- **Gate item 6:** what is measurable today is review-job usage and reservations. Their retained
+  reservations total $17.59, which is not a provider bill. Provider-billed cost and a representative
+  throughput need an observation window and a reconciliation first.
+
 ### 2.14 Lambert's activation, and the Claude Max credits (D-N10 superseded; D-N11 to D-N14)
 
 **Why it is proposed.**
