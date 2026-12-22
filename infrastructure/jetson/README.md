@@ -202,16 +202,17 @@ comms-watch, on the Spark, asks the relay which mentions it holds (`docs/specs/b
 To install or update it, copy just the two files. `COMMIT` is the merged commit live on the Spark, and `KEY` the key line `install-comms-watch.sh` prints there.
 
 ```bash
-# On the Mac, from the repo
+# On the Mac, from the repo. Note the sum it prints.
 COMMIT=...
-for f in install-relay-mentions.sh nostromo-relay-mentions; do git show "${COMMIT}:infrastructure/jetson/bin/$f" | shasum -a 256; done
-git archive "$COMMIT" infrastructure/jetson/bin/install-relay-mentions.sh infrastructure/jetson/bin/nostromo-relay-mentions | ssh nano 'cat > /tmp/relay-mentions.tar'
+git archive -o /tmp/relay-mentions.tar "$COMMIT" infrastructure/jetson/bin/install-relay-mentions.sh infrastructure/jetson/bin/nostromo-relay-mentions
+shasum -a 256 /tmp/relay-mentions.tar
+ssh nano 'umask 077; cat > ~/relay-mentions.tar' < /tmp/relay-mentions.tar
 
-# On the Jetson
+# On the Jetson. SUM is that sum: root checks its own copy, and unpacks it only if they match.
 sudo install -d -m 700 /root/relay-mentions
-sudo tar -x --no-same-owner -C /root/relay-mentions -f /tmp/relay-mentions.tar
-sudo sh -c 'sha256sum /root/relay-mentions/infrastructure/jetson/bin/*'   # the same two sums, or stop
-sudo bash /root/relay-mentions/infrastructure/jetson/bin/install-relay-mentions.sh 'KEY'
+sudo install -m 600 ~/relay-mentions.tar /root/relay-mentions/files.tar
+sudo sh -c 'cd /root/relay-mentions && echo "SUM  files.tar" | sha256sum -c && tar -x --no-same-owner -f files.tar' &&
+  sudo bash /root/relay-mentions/infrastructure/jetson/bin/install-relay-mentions.sh 'KEY'
 ```
 
 ## Backup and restore
