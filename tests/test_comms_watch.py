@@ -6,6 +6,7 @@ is tick_state() and deliver(), which these drive tick after tick, saving the sta
 loading it back each time, as a restart of the service would.
 """
 
+import datetime as dt
 import importlib.machinery
 import importlib.util
 import itertools
@@ -212,6 +213,193 @@ def test_a_completed_turn_closes_the_incident(tmp_path):
     now = T0 + 60 * 31
     assert w.tick(now, [returned(now - 5), dispatch(now - 5, 0, 0)] + pings(now - 60, now + 1))[0] == "healthy"
     assert "has recovered" in w.posted[-1] and "not_consuming" in w.posted[-1]
+
+
+# --- how a turn ends (issue #87) ------------------------------------------------------------------
+# The lines are the harness's own: tests/fixtures/buzz-acp-turn-endings.txt, from the crew's buzz-acp.
+
+def _harness_log():
+    runs, name = {}, None
+    for line in (ROOT / "tests" / "fixtures" / "buzz-acp-turn-endings.txt").read_text().splitlines():
+        if line.startswith("== "):
+            name = line[3:]
+            runs[name] = []
+        elif not line.startswith("#"):
+            stamp, message = line.split(None, 1)
+            at = dt.datetime.fromisoformat(stamp.replace("Z", "+00:00")).timestamp()
+            runs[name].append((at, message, f"{name}-{len(runs[name])}"))
+    return runs
+
+
+HARNESS_LOG = _harness_log()
+REQUEUE = next(m for _, m, _ in HARNESS_LOG["one-agent"] if "requeueing failed batch" in m)
+# outcome -> the harness's line for it. An error ends a turn in two ways, so it is keyed by both.
+ENDINGS = {}
+for _, _m, _ in [line for run in HARNESS_LOG.values() for line in run]:
+    if _found := re.search(r'outcome="(\w+)"', _m):
+        ENDINGS.setdefault(("transport " if "transport" in _m else "") + _found.group(1), _m)
+FAILED = ["project_context_indeterminate", "error", "transport error", "exited", "idle_timeout", "hard_timeout"]
+STOPPED = ["cancelled", "cancel_drain_timeout"]
+
+
+def claim(ts, agent=0, thread="d1eef847"):
+    return (ts, f"DEBUG buzz_acp: agent_claimed agent={agent} channel={CH} scope=thread:{thread} affinity_hit=false",
+            f"c-{ts}-c{agent}")
+
+
+def ended(ts, how, agent=0, requeued=False):
+    """The harness's line for that ending, after the one it writes first when it requeues the work."""
+    line = (ts, ENDINGS[how].replace("agent=0", f"agent={agent}").replace("agent=1", f"agent={agent}"), f"c-{ts}-e")
+    return ([(ts, REQUEUE, f"c-{ts}-q")] if requeued else []) + [line]
+
+
+def turn(start, end, how, depth=0, agent=0, thread="d1eef847", tools=True, waiting=0):
+    """One whole turn, with a tool call just before it ends. waiting and depth: the queue as it begins and
+    after it ends. A failed one's work is requeued if depth > 0."""
+    return ([claim(start, agent, thread), dispatch(start, 1, waiting)] + ([progress(end - 1)] if tools else [])
+            + ended(end, how, agent, requeued=depth > 0 and how in FAILED) + [dispatch(end, 0, depth)])
+
+
+def play(w, lines, until, start=T0):
+    """Tick each minute from start, each tick reading its own minute of the lines. Returns {minute: state}."""
+    states = {}
+    for k in range(1, int(until) + 1):
+        now = start + 60 * k
+        due = [line for line in lines if now - 60 <= line[0] < now]
+        states[k] = w.tick(now, sorted(pings(now - 60, now) + due, key=lambda line: line[0]))[0]
+    return states
+
+
+def test_the_harness_log_holds_every_ending():
+    assert set(ENDINGS) == {"ok", *FAILED, *STOPPED}
+
+
+@pytest.mark.parametrize("how", FAILED + STOPPED)
+def test_after_any_ending_an_idle_role_is_healthy(how, tmp_path):
+    w = World(tmp_path)
+    assert set(play(w, [admitted(T0 + 5), *turn(T0 + 6, T0 + 30, how)], 40).values()) == {"healthy"}
+    assert w.posted == []
+
+
+@pytest.mark.parametrize("how", FAILED + STOPPED)
+def test_an_ending_frees_only_its_own_agent(how):
+    t = cw.new_tracker("inv", T0)
+    for line in [claim(T0, 0, "aaaaaaaa"), claim(T0 + 1, 1, "bbbbbbbb"), dispatch(T0 + 1, 2, 0),
+                 *ended(T0 + 9, how, agent=1), dispatch(T0 + 9, 0, 0)]:
+        cw.feed(t, line[0], line[1])
+    assert t["busy"] == [0] and list(t["turns"]) == ["0"] and cw.outstanding(t) and t["work_since"] == T0
+    assert t["last_progress"] is None  # an ending isn't progress
+    assert cw.evaluate(t, UP, T0 + 901, True, True, {**cw.BOUNDS, "unreachable": 9999})[0] == "not_consuming"
+
+
+@pytest.mark.parametrize("how", FAILED + STOPPED)
+def test_requeued_work_never_answered_is_caught_at_its_first_deadline(how, tmp_path):
+    w = World(tmp_path)
+    states = play(w, [admitted(T0 + 5), *turn(T0 + 6, T0 + 300, how, depth=1, tools=False)], 30)
+    assert [k for k, s in states.items() if s != "healthy"] == list(range(16, 31))  # 15 min from T0 + 5
+
+
+@pytest.mark.parametrize("how", FAILED + STOPPED)
+def test_a_tick_between_an_ending_and_the_requeue_keeps_the_works_start(how, tmp_path):
+    w = World(tmp_path)
+    w.tick(T0 + 60, [*pings(T0, T0 + 60), claim(T0 + 6), dispatch(T0 + 6, 1, 0),
+                      *ended(T0 + 59, how, requeued=how in FAILED)])
+    _, state = w.tick(T0 + 120, [dispatch(T0 + 61, 0, 1), *pings(T0 + 60, T0 + 120)])
+    assert state["roles"]["ripley"]["tracker"]["work_since"] == T0 + 6
+
+
+@pytest.mark.parametrize("tools", [True, False], ids=["with-tool-calls", "with-none"])
+@pytest.mark.parametrize("how", FAILED)
+def test_repeated_failures_cannot_postpone_not_consuming(how, tools, tmp_path):
+    # A four-minute turn every five minutes, each failing, its work requeued. Then one ends ok.
+    w = World(tmp_path)
+    lines = [admitted(T0 + 1)]
+    for k in range(10):
+        lines += turn(T0 + 2 + 300 * k, T0 + 242 + 300 * k, how, depth=1, tools=tools)
+    states = play(w, lines + turn(T0 + 3002, T0 + 3242, "ok"), 60)
+    first = next(k for k, s in states.items() if s == "not_consuming")
+    # The deadline is 15 min after the first turn's last progress (at 241 s), or after the work's start.
+    # A turn that began before it may finish first: with tool calls, one fails at 19:02.
+    assert first == (20 if tools else 16)
+    assert {s for k, s in states.items() if first <= k <= 54} == {"not_consuming"}  # no flapping
+    assert {s for k, s in states.items() if k > 54} == {"healthy"}
+    assert len(w.posted) == 2 and "is not consuming" in w.posted[0] and "has recovered" in w.posted[1]
+    assert ("failed and retried" in w.posted[0]) == tools
+
+
+def test_a_stream_of_new_conversations_that_each_fail_cannot_postpone_it_either(tmp_path):
+    w = World(tmp_path)
+    lines = [line for k in range(12) for line in
+             [admitted(T0 + 1 + 240 * k), *turn(T0 + 2 + 240 * k, T0 + 200 + 240 * k, "error", depth=k + 1,
+                                               waiting=k, thread=f"{k:08x}")]]
+    states = play(w, lines, 48)
+    assert set(list(states.values())[20:]) == {"not_consuming"}
+
+
+def test_brief_failures_then_a_long_good_retry_stay_healthy(tmp_path):
+    w = World(tmp_path)
+    retry = [claim(T0 + 40), dispatch(T0 + 40, 1, 0), *[progress(T0 + s) for s in range(100, 3600, 300)],
+             *ended(T0 + 3600, "ok"), dispatch(T0 + 3600, 0, 0)]
+    lines = [admitted(T0 + 1), *turn(T0 + 2, T0 + 8, "error", depth=1), *turn(T0 + 14, T0 + 20, "exited", depth=1), *retry]
+    assert set(play(w, lines, 70).values()) == {"healthy"}
+
+
+def test_a_long_turn_that_fails_once_is_not_overdue_at_once(tmp_path):
+    w = World(tmp_path)
+    first = [claim(T0 + 2), dispatch(T0 + 2, 1, 0), *[progress(T0 + s) for s in range(100, 3600, 300)],
+             *ended(T0 + 3600, "idle_timeout", requeued=True), dispatch(T0 + 3600, 0, 1)]
+    states = play(w, [*first, *turn(T0 + 3606, T0 + 4000, "ok")], 80)
+    assert set(states.values()) == {"healthy"}
+
+
+@pytest.mark.parametrize("how", STOPPED)
+def test_a_turn_redirected_by_newer_messages_keeps_the_progress_it_made(how, tmp_path):
+    # Steering cancels the turn and restarts it with the new message: routine, and not a failure.
+    w = World(tmp_path)
+    lines = [line for k in range(12) for line in turn(T0 + 2 + 240 * k, T0 + 241 + 240 * k, how, depth=1)]
+    assert set(play(w, lines, 48).values()) == {"healthy"}
+    # With no tool call in any of them, the cancellations themselves are not progress.
+    stuck = [line for k in range(12) for line in turn(T0 + 2 + 240 * k, T0 + 241 + 240 * k, how, depth=1, tools=False)]
+    assert play(World(tmp_path / "stuck"), stuck, 48)[16] == "not_consuming"
+
+
+def test_one_agents_success_does_not_settle_anothers_failing_work(tmp_path):
+    w = World(tmp_path)
+    lines = []
+    for k in range(12):  # agent 0 keeps failing in one thread; agent 1 keeps succeeding in others
+        lines += turn(T0 + 2 + 300 * k, T0 + 60 + 300 * k, "error", depth=1, agent=0, thread="aaaaaaaa")
+        lines += turn(T0 + 90 + 300 * k, T0 + 280 + 300 * k, "ok", depth=1, waiting=1, agent=1, thread=f"{k:08x}")
+    lines += turn(T0 + 3602, T0 + 3650, "ok", agent=0, thread="aaaaaaaa")
+    states = play(w, lines, 65)
+    assert states[15] == "healthy" and {states[k] for k in range(20, 61)} == {"not_consuming"}
+    assert {states[k] for k in range(62, 66)} == {"healthy"}
+    assert sum("has recovered" in p for p in w.posted) == 1
+
+
+def test_work_the_harness_gave_up_on_does_not_count_against_the_rest_of_the_queue(tmp_path):
+    # One thread's work is dropped at its first failure (an auth error, say) while others wait behind it.
+    w = World(tmp_path)
+    dropped = [claim(T0 + 2, thread="aaaaaaaa"), dispatch(T0 + 2, 1, 4), *ended(T0 + 60, "error"),
+               dispatch(T0 + 60, 0, 4)]
+    rest = [line for k in range(4) for line in
+            turn(T0 + 61 + 600 * k, T0 + 650 + 600 * k, "ok", depth=3 - k, waiting=3 - k, thread=f"{k:08x}")]
+    assert set(play(w, [*dropped, *rest], 60).values()) == {"healthy"}
+
+
+def test_an_errors_own_text_is_not_read_as_another_line():
+    t = cw.new_tracker("inv", T0)
+    cw.feed(t, T0 + 1, claim(T0 + 1)[1])
+    cw.feed(t, T0 + 2, ENDINGS["error"] + ": relay connection lost; POST /events returned non-retriable HTTP 403")
+    assert t["busy"] == [] and t["last_lost"] is None and t["metric_refused"] == 0
+
+
+@pytest.mark.parametrize("run, later", [
+    ("cancelled", "healthy"), ("two-agents", "healthy"),
+    ("one-agent", "not_consuming")])  # the breaker opened with two messages still queued, and nobody to take them
+def test_the_harness_logs_replayed(run, later, tmp_path):
+    lines = [(ts - HARNESS_LOG[run][0][0] + T0, message, cursor) for ts, message, cursor in HARNESS_LOG[run]]
+    states = play(World(tmp_path), lines, 30)
+    assert {states[k] for k in range(1, 15)} == {"healthy"} and states[30] == later
 
 
 # --- review finding 3: missing evidence must never establish recovery ----------------------------
