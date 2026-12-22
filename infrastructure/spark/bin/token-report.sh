@@ -21,7 +21,10 @@
 # are shared with any other use of the same account. Every run prints where and when the prices were checked, and warns once they are stale: an
 # estimate, not the provider's bill.
 #
-# Reads as the role (ssh <role>@spark): the logs live in its 700 home, and nothing is copied off.
+# Reads as the role: the logs live in its 700 home, and nothing is copied off. From the Mac it does
+# so over ssh <role>@spark. Run by the role itself on the Spark, it reads directly: a role that
+# ssh'd to its own host failed host-key verification (N1, 2026-12-16). Run on the Spark as anyone
+# else, it refuses, because another role's home is not readable there and should not be.
 set -euo pipefail
 ROLE="${1:-}"; [[ -n "$ROLE" && "$ROLE" != -* ]] || { sed -n '2,22p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
 shift
@@ -38,7 +41,20 @@ done
 [[ -z "$USD" || "$USD" =~ ^[0-9.]+,[0-9.]+,[0-9.]+(,[0-9.]+)?$ ]] \
   || { echo "--usd wants IN,CACHED,OUT or IN,CACHED,OUT,CACHE_WRITE" >&2; exit 2; }
 
-ssh "$ROLE@spark" "python3 - '$ROLE' '$SINCE' '$TURNS' '$USD'" <<'PY'
+SPARK_REPO="${NOSTROMO_SPARK_REPO:-/opt/nostromo/nostromo-src}"
+reader() {  # the Python below, as the role
+  # Local only when both hold: this is the role, and this is the Spark. An account elsewhere that
+  # happens to share the role's name goes over ssh like any other.
+  if [[ "$(id -un)" == "$ROLE" && -d "$SPARK_REPO" ]]; then
+    python3 - "$ROLE" "$SINCE" "$TURNS" "$USD"
+  elif [[ -d "$SPARK_REPO" ]]; then   # on the Spark, as someone else
+    echo "token-report: on the Spark, run this as $ROLE itself (or from the Mac); $(id -un) cannot read $ROLE's home" >&2
+    return 2
+  else
+    ssh "$ROLE@spark" "python3 - '$ROLE' '$SINCE' '$TURNS' '$USD'"
+  fi
+}
+reader <<'PY'
 import datetime, glob, json, os, re, sys
 import yaml
 

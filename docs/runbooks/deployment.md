@@ -89,6 +89,8 @@ sudo rm -rf "$C"
 - **Examples:**
   - `sudo bash "$C/infrastructure/spark/bin/install-units.sh" mother brett`
   - `sudo bash "$C/infrastructure/spark/bin/install-budget-watch.sh"`
+  - `sudo bash "$C/infrastructure/spark/bin/install-comms-watch.sh"`, then its Jetson half, which needs no
+    clone there (`infrastructure/jetson/README.md`, "The Spark's read path")
   - campaign control: see `campaign-control.md`
 
 ## First adoption (once)
