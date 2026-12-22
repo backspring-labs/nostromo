@@ -2,7 +2,7 @@
 
 **Status: built and merged, not installed.** The owner adopted decisions D1–D5 on 2026-12-20 ("go with
 your recommendations on D1–D5"). D1 merged in #81, and the service, the relay query and their install
-scripts in #82, corrected in #85 (both 2026-12-21). This document describes what was built. §4 says what is left, and what
+scripts in #82, corrected in #85 and #86 (all 2026-12-21). This document describes what was built. §4 says what is left, and what
 must happen before it is activated.
 
 This is the design for the last three of B0's five conditions (commissioning plan §2.2). Conditions 1
@@ -191,8 +191,8 @@ topology with shortened bounds. comms-watch's own code judges each tick, fed by 
 | `unreachable` | the harness frozen (`docker pause`), so it sends no pings |
 | `degraded` | the relay unreadable for one tick: once on a healthy role, and once with an incident open, which must not close |
 
-Each failure must be detected within its bound as its own state, posted, read back as the owner, and
-then recovered, with the recovery posted.
+Each failure must be detected as its own state, in time, and then recovered, with exactly one failure
+and one recovery posted and read back as the owner. Any other post in the run fails it.
 
 **Unit-tested only, not rehearsed:** paused, disabled and unwatched roles; ntfy; Buzz refusing a
 post; the watch's own blindness; a saved state that can't be used or saved, alone and together with
@@ -214,16 +214,16 @@ failed Buzz, ntfy and journals; a harness restart; and progress keeping a long t
 | Step | What | Status |
 |---|---|---|
 | 1 | The evaluator and its unit tests | Merged (#82) |
-| 2 | The seeded failures on the rehearsal relay, with evidence | Run on the code as merged in #85, 2026-12-21, 18:41–18:44 ET: every seed detected, posted, read back and recovered. The script and its evidence are in #83, awaiting the owner's review |
+| 2 | The seeded failures on the rehearsal relay, with evidence | Run on the code as merged in #86, 2026-12-21, 19:07–19:11 ET, with the checks tightened after the review of #83: every seed detected and recovered in time, with exactly one failure and one recovery posted and read back. The script and its evidence are in #83, awaiting the owner's review |
 | 3 | The relay read path from the Spark (D2) | Merged (#82). Not installed: `install-relay-mentions.sh`, with the owner's `sudo` on the Jetson |
-| 4 | The service, its unit and its install script (D4, D5) | Merged (#82, #85). Not installed: `install-comms-watch.sh`, with the owner's `sudo` on the Spark |
+| 4 | The service, its unit and its install script (D4, D5) | Merged (#82, #85, #86). Not installed: `install-comms-watch.sh`, with the owner's `sudo` on the Spark |
 | 5 | Mother's and Brett's log level (D1) | Merged (#81) and deployed on 2026-12-20 at 22:53 ET, with both harnesses restarted onto it. To check before installing: that both journals show relay pings. A role without them reads `unwatched` or `unreachable` |
 | 6 | Live acceptance: a seeded failure on a live role | Not started. The owner's call when. The seed is a `SIGSTOP` of an idle role's harness, its main process, and then `SIGCONT`: `unreachable`, while systemd still says active. `crewctl stop` is *not* one (systemd shows it). Nor is stopping the role's agent process, as first planned here: the harness restarts it after 60 s and answers (#83's evidence) |
 
-**Before the service is activated** (1, 2 and 4 are the owner's conditions, 2026-12-21; 3 is proposed):
+**Before the service is activated** (the owner, 2026-12-21):
 1. the rehearsal's evidence is reviewed (#83);
 2. the repeated notifications of #84 are corrected: **done**, merged in #85;
-3. **every way a turn ends is recognised.** Found on 2026-12-21, not yet corrected: comms-watch counts a
+3. **every way a turn ends is recognised (#87).** Not yet corrected: comms-watch counts a
    turn as finished only when it ended `ok`. After a cancelled, timed-out or failed turn, an idle role
    would read `not_consuming` 15 min later, a false alarm repeated hourly until its next successful turn;
 4. the owner approves the installation.
