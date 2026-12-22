@@ -84,9 +84,9 @@ realm:
 | `campaign-review` | `campaign-supervisor` | Plan and increment gate rulings, under an identity of their own |
 | `campaign-evidence` | `campaign-triage` | Read campaign evidence and status |
 
-Provisioning checks that none of these service accounts has the realm `admin` role. The broker
-does not hold `campaigns:control`. The concrete API permission bundles are defined by SquadOps;
-Nostromo restricts which broker commands can exercise the clients.
+Provisioning refuses a client whose effective roles aren't exactly these, and never changes an
+existing client's grants. The broker does not hold `campaigns:control`. The concrete API permission
+bundles are defined by SquadOps; Nostromo restricts which broker commands can exercise the clients.
 
 ## Campaign definition and approval
 
@@ -434,8 +434,9 @@ harnesses or TensorFold.
 ## Provision, install, and update
 
 1. The owner runs `prepare-campaign-auth.py` on Spark. It reads the existing Keycloak bootstrap
-   credential from the Keycloak container in memory, provisions only the three scoped service
-   clients, checks role mappings and proves authenticated API reads. New private keys stay in a
+   credential from the Keycloak container in memory, creates whichever of the three scoped service
+   clients are missing, and checks every client's effective roles, in the realm and in a fresh token
+   as SquadOps reads it. New private keys stay in a
    `0700` owner staging directory. Provisioning does not grant service-account `admin` or
    `campaigns:control`.
 2. The owner runs `install-campaign-control.sh` with interactive sudo from the fresh, root-owned
