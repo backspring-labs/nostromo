@@ -19,7 +19,10 @@ def call(request, path="/run/nostromo-campaigns/control.sock"):
     with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
         sock.settimeout(90)
         sock.connect(path)
-        sock.sendall(canonical(request).encode() + b"\n")
+        try:
+            sock.sendall(canonical(request).encode() + b"\n")
+        except (BrokenPipeError, ConnectionResetError):
+            pass  # the broker refused this caller and hung up before reading: its answer is still there
         with sock.makefile("rb") as stream:
             raw = stream.readline(2097153)
         if len(raw) > 2097152 or not raw.endswith(b"\n"):
