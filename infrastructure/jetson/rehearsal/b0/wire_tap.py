@@ -115,3 +115,99 @@ def relay_events(message: str) -> tuple[str, str, int] | None:
             and isinstance(m[2].get("id"), str)):
         return str(m[1]), m[2]["id"], int(m[2].get("kind", -1))
     return None
+
+
+class FrameFilter:
+    """Forward one connection's relay-to-harness bytes, frame by frame, dropping Nostr EVENT messages
+    while `deaf` is set (the comms-watch rehearsal's not_receiving seed). Everything else passes whole:
+    the HTTP response, control frames (ping, pong, close) and every other message (AUTH, OK, EOSE,
+    NOTICE, CLOSED). So the harness stays connected and keeps its ping going, but hears no events.
+
+    A message is held until its last fragment, then forwarded or dropped as a whole; control frames
+    interleaved with its fragments pass at once. A compressed (permessage-deflate) message can't be
+    read without inflating, so a deflate connection is forwarded unfiltered and `unfilterable` is set:
+    the rehearsal must then say deafening didn't happen, not pretend it did.
+
+    Pure: no I/O. `dropped` counts the EVENT messages swallowed."""
+
+    def __init__(self) -> None:
+        self.buf = b""
+        self.mode = "http"  # http -> ws | other
+        self.deaf = False
+        self.unfilterable = False
+        self.held: list[bytes] = []
+        self.held_payload: list[bytes] = []
+        self.dropped = 0
+
+    def feed(self, data: bytes) -> bytes:
+        if self.mode == "other" or self.unfilterable:
+            return data
+        self.buf += data
+        out = b""
+        if self.mode == "http":
+            end = self.buf.find(b"\r\n\r\n")
+            if end < 0:
+                return b""
+            head, self.buf = self.buf[:end + 4], self.buf[end + 4:]
+            status = head.split(b"\r\n", 1)[0].split()
+            if len(status) < 2 or status[1] != b"101":
+                self.mode = "other"
+                rest, self.buf = self.buf, b""
+                return head + rest
+            self.mode = "ws"
+            if b"permessage-deflate" in head.lower():
+                self.unfilterable = True
+                rest, self.buf = self.buf, b""
+                return head + rest
+            out += head
+        while True:
+            frame = self._frame()
+            if frame is None:
+                return out
+            raw, fin, opcode, payload = frame
+            if opcode >= 8:
+                out += raw
+                continue
+            self.held.append(raw)
+            self.held_payload.append(payload)
+            if not fin:
+                continue
+            message, raws = b"".join(self.held_payload), b"".join(self.held)
+            self.held, self.held_payload = [], []
+            if self.deaf and _is_event(message):
+                self.dropped += 1
+                continue
+            out += raws
+
+    def _frame(self):
+        b = self.buf
+        if len(b) < 2:
+            return None
+        fin, opcode = bool(b[0] & 0x80), b[0] & 0x0F
+        masked, n, i = b[1] & 0x80, b[1] & 0x7F, 2
+        if n == 126:
+            if len(b) < 4:
+                return None
+            n, i = int.from_bytes(b[2:4], "big"), 4
+        elif n == 127:
+            if len(b) < 10:
+                return None
+            n, i = int.from_bytes(b[2:10], "big"), 10
+        key = b""
+        if masked:
+            if len(b) < i + 4:
+                return None
+            key, i = b[i:i + 4], i + 4
+        if len(b) < i + n:
+            return None
+        raw, payload, self.buf = b[:i + n], b[i:i + n], b[i + n:]
+        if key:
+            payload = bytes(c ^ key[j % 4] for j, c in enumerate(payload))
+        return raw, fin, opcode, payload
+
+
+def _is_event(message: bytes) -> bool:
+    try:
+        return relay_events(message.decode("utf-8")) is not None
+    except UnicodeDecodeError:
+        return False

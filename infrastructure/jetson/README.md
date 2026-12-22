@@ -71,6 +71,16 @@ infrastructure/jetson/bin/upgrade.sh                    # backup -> off-host cop
   accounting, `kind:24200` observation, `kind:30177` records, restarts and the synthetic owner's
   revocation. `OL_ONLY=<sections>` re-runs only some sections. Evidence:
   `evidence/owner-link-rehearsal-2026-12-20.md`.
+- **`rehearse-comms-watch.sh`** runs on the Mac in Docker, under `caffeinate -s -i`, and never touches
+  the Jetson or a crew unit. It is comms-watch's seeded-failure rehearsal (B0 conditions 3-5;
+  `docs/specs/b0-health-signal.md` §4). It reuses rehearse-b0.sh's topology, with the link able to
+  deafen (`LINK_FILTER=1`). comms-watch's own `tick_state()` and `deliver()` judge the crew's harness,
+  fed by the real `nostromo-relay-mentions` against the throwaway Postgres, through one adapter,
+  `rehearsal/comms/judge.py`. It seeds not_consuming (the stub stopped), not_receiving (the link
+  deafened), unreachable (the harness frozen), and a relay unreadable for one tick. Each failure must be
+  detected within a shortened bound and recovered, with exactly one failure and one recovery posted and
+  read back as the owner, and nothing else posted in the whole run. A run in which the
+  host slept is stopped as invalid. Evidence: `evidence/comms-watch-rehearsal-2026-12-21.md`.
 
 **Migrations are one-way.** A relay refuses to start on a schema with migrations it does not know (sqlx: `migration 54 was previously applied but is missing in the resolved migrations`, measured for 0.3.0 on 2026-12-20). Starting the old relay with `BUZZ_AUTO_MIGRATE=false` gets past that, but it cannot verify audit entries the new relay hashed, so don't.
 
