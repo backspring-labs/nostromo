@@ -1,6 +1,6 @@
 # Jetson: Buzz relay appliance
 
-Runbook for WP-2 of Bootstrap Plan. The Jetson Orin Nano Super (`nano`, Tailscale `nano.tailc69e7d.ts.net`, `100.98.252.95`) runs the pinned Buzz production Compose stack and nothing else of Nostromo's. Everything here is driven from the owner's Mac over Tailscale SSH. The Nostromo repo is never cloned on the Jetson and no GitHub credential is placed there (Jetson handoff pack, plan §20).
+Runbook for WP-2 of Bootstrap Plan. The Jetson Orin Nano Super (`nano`, Tailscale `nano.tailc69e7d.ts.net`, `100.98.252.95`) runs the pinned Buzz production Compose stack and, of Nostromo's, only one read-only query beside it ([The Spark's read path](#the-sparks-read-path)). Everything here is driven from the owner's Mac over Tailscale SSH. The Nostromo repo is never cloned on the Jetson and no GitHub credential is placed there (Jetson handoff pack, plan §20).
 
 ## What is where
 
@@ -194,6 +194,25 @@ If nothing has been stored yet, the cleaner alternative is to stop the stack, re
 ## Secrets
 
 `secrets.env` holds the relay signing key, git hook HMAC secret, Postgres and Redis passwords, and MinIO credentials. Generated once on first bootstrap, mode 600, owner `jladd`. Rotating any of them is a deliberate operation: back up first, edit, `buzzctl restart` (relay) or recreate the affected service. Rotating the relay signing key changes the relay's identity and breaks NIP-43 membership events, so treat it as a rebuild.
+
+## The Spark's read path
+
+comms-watch, on the Spark, asks the relay which mentions it holds (`docs/specs/b0-health-signal.md`, D2). `bin/install-relay-mentions.sh` creates the account `nostromo-watch`, whose one key can run only `/usr/local/sbin/nostromo-relay-mentions`, a fixed read-only query. Installed 2026-12-21.
+
+To install or update it, copy just the two files. `COMMIT` is the merged commit live on the Spark, and `KEY` the key line `install-comms-watch.sh` prints there.
+
+```bash
+# On the Mac, from the repo
+COMMIT=...
+for f in install-relay-mentions.sh nostromo-relay-mentions; do git show "${COMMIT}:infrastructure/jetson/bin/$f" | shasum -a 256; done
+git archive "$COMMIT" infrastructure/jetson/bin/install-relay-mentions.sh infrastructure/jetson/bin/nostromo-relay-mentions | ssh nano 'cat > /tmp/relay-mentions.tar'
+
+# On the Jetson
+sudo install -d -m 700 /root/relay-mentions
+sudo tar -x --no-same-owner -C /root/relay-mentions -f /tmp/relay-mentions.tar
+sudo sh -c 'sha256sum /root/relay-mentions/infrastructure/jetson/bin/*'   # the same two sums, or stop
+sudo bash /root/relay-mentions/infrastructure/jetson/bin/install-relay-mentions.sh 'KEY'
+```
 
 ## Backup and restore
 

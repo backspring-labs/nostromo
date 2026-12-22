@@ -1,9 +1,9 @@
 # B0 conditions 3–5: the communication health signal, detection and escalation
 
-**Status: built and merged, not installed.** The owner adopted decisions D1–D5 on 2026-12-20 ("go with
+**Status: installed and running since 2026-12-21.** The owner adopted decisions D1–D5 on 2026-12-20 ("go with
 your recommendations on D1–D5"). D1 merged in #81, and the service, the relay query and their install
-scripts in #82, corrected in #85 and #86 (all 2026-12-21). This document describes what was built. §4 says what is left, and what
-must happen before it is activated.
+scripts in #82, corrected in #85, #86 and #88 (all 2026-12-21). This document describes what was built.
+§4 records its installation and live acceptance.
 
 This is the design for the last three of B0's five conditions (commissioning plan §2.2). Conditions 1
 and 2, the dropped-connection and duplicate tests, are met on the rehearsal relay (PR #68; evidence
@@ -216,10 +216,10 @@ ends, from the harness's own log lines.
 |---|---|---|
 | 1 | The evaluator and its unit tests | Merged (#82) |
 | 2 | The seeded failures on the rehearsal relay, with evidence | Run on the code as merged in #86, 2026-12-21, 19:07–19:11 ET, with the checks tightened after the review of #83: every seed detected and recovered in time, with exactly one failure and one recovery posted and read back. The script and its evidence are merged (#83). Run again on the code as merged in #88, 20:59–21:02 ET, with the same result (that PR's description) |
-| 3 | The relay read path from the Spark (D2) | Merged (#82). Not installed: `install-relay-mentions.sh`, with the owner's `sudo` on the Jetson |
-| 4 | The service, its unit and its install script (D4, D5) | Merged (#82, #85, #86, #88), not deployed: on 2026-12-21 the live release was `5b6b1a3`, which has no comms-watch, and the installer refuses until it does. Not installed: `install-comms-watch.sh`, with the owner's `sudo` on the Spark. The Jetson's step (3) follows it within 10 min, or the watch reports itself blind once |
-| 5 | Mother's and Brett's log level (D1) | Merged (#81) and deployed on 2026-12-20 at 22:53 ET, with both harnesses restarted onto it. **Checked** on 2026-12-21 at 21:26 ET, from the journals since each harness started (22.5–23.8 h): all six roles log at debug, with a relay ping every 30 s. The merged comms-watch, run over those lines, reads every role `healthy` throughout. No role took a turn in that time, so live turns are still to be seen |
-| 6 | Live acceptance: a seeded failure on a live role | Not started. The owner's call when. The seed is a `SIGSTOP` of an idle role's harness, its main process, and then `SIGCONT`: `unreachable`, while systemd still says active. `nostromo@spark` can do both without `sudo`: `systemctl kill --kill-whom=main --signal=SIGSTOP nostromo@ROLE`. `crewctl stop` is *not* one (systemd shows it). Nor is stopping the role's agent process, as first planned here: the harness restarts it after 60 s and answers (#83's evidence) |
+| 3 | The relay read path from the Spark (D2) | Merged (#82). Installed by the owner, 2026-12-21 (`install-relay-mentions.sh`) |
+| 4 | The service, its unit and its install script (D4, D5) | Merged (#82, #85, #86, #88) and deployed (`55379c0`, 2026-12-21, 21:30 ET). Installed by the owner (`install-comms-watch.sh`), running since 21:52:37 ET. The owner then read all six roles as `healthy`, and Lambert as `disabled`. The Jetson's step (3) follows the Spark's within 10 min, or the watch reports itself blind once |
+| 5 | Mother's and Brett's log level (D1) | Merged (#81) and deployed on 2026-12-20 at 22:53 ET, with both harnesses restarted onto it. **Checked** on 2026-12-21 at 21:26 ET, from the journals since each harness started (22.5–23.8 h): all six roles log at debug, with a relay ping every 30 s. The merged comms-watch, run over those lines, reads every role `healthy` throughout. No role took a turn in that time |
+| 6 | Live acceptance: a seeded failure on a live role | **Passed,** 2026-12-21, as below. The seed is a `SIGSTOP` of an idle role's harness, its main process, and then `SIGCONT`: `unreachable`, while systemd still says active. `nostromo@spark` can do both without `sudo`: `systemctl kill --kill-whom=main --signal=SIGSTOP nostromo@ROLE`. `crewctl stop` is *not* one (systemd shows it). Nor is stopping the role's agent process, as first planned here: the harness restarts it after 60 s and answers (#83's evidence) |
 
 **Before the service is activated** (the owner, 2026-12-21):
 1. the rehearsal's evidence is reviewed (#83, approved and merged 2026-12-21);
@@ -227,7 +227,19 @@ ends, from the harness's own log lines.
 3. every way a turn ends is recognised (#87): **done**, merged in #88 on 2026-12-21. As merged in #86,
    a turn counted as finished only when it ended `ok`: after any other ending, an idle role would read
    `not_consuming` 15 min later, and a message failing on every retry could read `healthy`;
-4. the owner approves the installation.
+4. the owner approves the installation: **done**, 2026-12-21.
+
+**Live acceptance** (2026-12-21, ET):
+- **A silent role.** Ash's harness, idle, was frozen at 21:55:45 and thawed at 22:00:31, with the
+  owner's approval. systemd called it active throughout. The owner saw both posts in `#nostromo`:
+  unreachable, then recovered. Their times weren't noted. Ash was the same process afterwards, never
+  restarted.
+- **An ordinary turn.** Between 22:02 and 22:12 the owner mentioned Brett, who answered, with no other
+  post by 22:12. A false `not_consuming` would come 15 min after the turn, so that part is
+  **not yet confirmed**.
+- **Not exercised live:** a `not_receiving` or `not_consuming` alert, and an ntfy push, which is sent
+  only when Buzz can't take a post. The first two were seeded on the rehearsal relay (step 2). No ntfy
+  push has been received yet.
 
 **The installers, tried on throwaway hosts** (2026-12-21, 21:14–21:22 ET, `3418c83`): Ubuntu 24.04 with real
 systemd, journald and polkit as the Spark, and 22.04 with real sshd and sudo as the Jetson, with no
