@@ -1,0 +1,38 @@
+#!/usr/bin/env bash
+# Take `operator` off campaign-review in the live realm, once. The owner runs it on the Mac, when no Campaign is
+# running: docs/runbooks/campaign-control.md. If it stops, it can be run again.
+#
+#   remove-review-operator.sh COMMIT     the reviewed and merged commit to run, all 40 characters
+#
+# It asks for the Spark's sudo password, to copy that commit to where only root can change it, and later for the word
+# "remove". It holds SquadOps's box throughout, so that no Campaign can begin while SquadOps still takes a token from
+# before the change. What it prints is the evidence. That holds no key or token, and is saved in the current folder.
+set -euo pipefail
+[[ "${1:-}" =~ ^[0-9a-f]{40}$ ]] || { echo "usage: remove-review-operator.sh COMMIT (all 40 characters)" >&2; exit 2; }
+saved="$PWD/operator-removal-$(date +%Y-%m-%d-%H%M%S).txt"
+trap 'echo "Saved: $saved"' EXIT
+ssh -t jladd@spark "commit=$1; $(cat <<'SPARK'
+set -euo pipefail
+own=$(mktemp -d); clone=$(sudo mktemp -d /var/tmp/nostromo-root.XXXXXX)
+trap 'rm -rf "$own"; sudo rm -rf "$clone"' EXIT
+sudo chmod 755 "$clone"; sudo git -C "$clone" init -q
+sudo git -C "$clone" fetch -q --depth 1 https://github.com/backspring-labs/nostromo.git "$commit"
+sudo git -C "$clone" checkout -q FETCH_HEAD
+# SquadOps's own command line, in the folder its containers were started from. It gets a sign-in of its own here,
+# so that one this account already has isn't replaced.
+cd "$(docker inspect -f '{{index .Config.Labels "com.docker.compose.project.working_dir"}}' squadops-keycloak)"
+squadops() { XDG_CONFIG_HOME="$own" TERM=dumb .venv/bin/squadops "$@"; }  # and no colours in what is saved
+echo "Nostromo at $commit and SquadOps in $PWD, on $(hostname), $(date)"
+SQUADOPS_PASSWORD="$(grep '^SQUADOPS_ADMIN_PASSWORD=' .env | tail -1 | cut -d= -f2-)" squadops login -u squadops-admin --realm squadops-local
+squadops box lease acquire --for 1h --reason "maintenance: no Campaign may begin"
+ended=0
+python3 -u "$clone/infrastructure/spark/bin/prepare-campaign-auth.py" --remove-operator | tee "$own/said" || ended=$?
+if grep -q "SquadOps's box needn't be held any longer" "$own/said"; then
+  squadops box lease release --reason "maintenance finished"
+else
+  echo "SquadOps's box stays held until its hour is up: a token from before the removal may still be accepted."
+fi
+squadops --format json box lease show
+exit "$ended"
+SPARK
+)" | tee "$saved"; exit  # on this line: bash reads as it goes, and an update may change this file during the wait

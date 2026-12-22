@@ -3,7 +3,8 @@
 
   prepare-campaign-auth.py --channels UUID...   create the clients that don't exist; check the ones that do
   prepare-campaign-auth.py --check              check all three; change nothing
-  prepare-campaign-auth.py --remove-operator    take `operator` off campaign-review, after asking
+  prepare-campaign-auth.py --remove-operator    take `operator` off campaign-review, after asking, while an operator
+                                                holds SquadOps's box
 
 Runs as the owner on the Spark. The existing Keycloak bootstrap admin credential is read in
 memory from its container. New signing keys remain in a 0700 staging directory until the root
@@ -14,6 +15,7 @@ refused, and the owner decides. --remove-operator is the only thing here that ch
 """
 import argparse
 import base64
+import datetime
 import json
 import os
 import pwd
@@ -37,6 +39,8 @@ CLIENTS = {"control": ("campaign-operations", ["campaign-supervisor"]),
            "read": ("campaign-evidence", ["campaign-triage"])}
 # With either of these, SquadOps doesn't ask whether a Campaign delegated its escalated plan gate.
 BYPASS = {"cycles:write", "campaigns:control"}
+# Said once no token from before a removal can matter. remove-review-operator.sh gives the box back on it.
+BOX_IS_FREE = "SquadOps's box needn't be held any longer."
 
 
 def fetch(open_request, request, server):
@@ -122,6 +126,10 @@ def permissions(api, principal):
     return set(seen["roles"]), set(seen["scopes"]), claims["iat"], claims["exp"]
 
 
+def clock(moment):
+    return time.strftime("%Y-%m-%d %H:%M:%S %Z", time.localtime(moment))
+
+
 def report(kc, args, config):
     """Print each client's roles, and what SquadOps lets a fresh token do. Returns what is wrong."""
     api = API(config)  # new each time, because it keeps tokens, and an older token keeps its older roles
@@ -138,7 +146,7 @@ def report(kc, args, config):
         for place, names in has.items():
             print(f"  {place:<16} {', '.join(sorted(names))}")
         print(f"  {'SquadOps permits':<16} {', '.join(sorted(permitted))}")
-        print(f"  {'token issued':<16} {time.strftime('%Y-%m-%d %H:%M:%S %Z', time.localtime(issued))}, for {(expires - issued) // 60} min", flush=True)
+        print(f"  {'token issued':<16} {clock(issued)}, for {(expires - issued) // 60} min", flush=True)
         wrong += differences(client_id, roles, has)
         if permitted & BYPASS:
             wrong.append(f"{client_id}: SquadOps permits it {', '.join(sorted(permitted & BYPASS))}")
@@ -161,8 +169,42 @@ def no_campaign_running(config):
         raise Refused("a Campaign is running: " + ", ".join(running) + ". Nothing was changed")
 
 
-def remove_operator(kc, config):
-    """Take `operator` off campaign-review in both places, once the owner says so at a terminal."""
+def box_held(config, seconds):
+    """Until when an operator holds SquadOps's box. Refused unless that is at least `seconds` from now. While it is
+    held SquadOps launches no Campaign, so none can begin between a check here and what follows it."""
+    lease = API(config)("read", "GET", "/api/v1/box/lease", None)["lease"]
+    held = lease is not None and lease["operator_holds"]
+    until = datetime.datetime.fromisoformat(lease["expires_at"]).timestamp() if held else 0
+    if until < time.time() + seconds:
+        now = f"{lease['held_by']} holds it only until {clock(until)}" if held else "no operator does"
+        raise Refused(f"an operator has to hold SquadOps's box for the next {seconds // 60} minutes, and {now}. "
+                      "How to take it: docs/runbooks/campaign-control.md. Nothing was changed")
+    return until
+
+
+def everything(kc):
+    """All that the realm holds, one line for each setting and grant, to compare before and after a change. Keycloak's
+    own export blanks the secrets, and has the clients' accounts but not the people's."""
+    realm = kc("POST", "/partial-export?exportClients=true&exportGroupsAndRoles=true")  # a POST, but it only reads
+    realm["people"] = [{**person, "grants": kc("GET", "/users/" + person["id"] + "/role-mappings"),
+                        "groups": kc("GET", "/users/" + person["id"] + "/groups")} for person in kc("GET", "/users?max=100000")]
+
+    def lines(value, where):
+        if isinstance(value, dict):
+            return {line for key, part in value.items() for line in lines(part, f"{where}/{key}")}
+        if isinstance(value, list):
+            return {line for i, part in enumerate(value) for line in lines(part, f"{where}/{name(part, i)}" if isinstance(part, dict) else where)}
+        return {f"{where}: {value}"}
+
+    def name(part, i):
+        return next((part[key] for key in ("username", "clientId", "client", "clientScope", "id") if key in part), i)
+    return lines(realm, "")
+
+
+def remove_operator(args, config):
+    """Take `operator` off campaign-review in both places, once the owner says so at a terminal, and wait until no older
+    token carries it. Returns whatever else changed in the realm meanwhile."""
+    kc = connect(args)
     client_id = CLIENTS["review"][0]
     client = registered(kc, client_id)
     if client is None:
@@ -172,18 +214,36 @@ def remove_operator(kc, config):
     grants = {place: [r for r in kc("GET", path) if r["name"] == "operator"] for place, path in places.items()}
     grants = {place: found for place, found in grants.items() if found}
     if not grants:
-        print("\n" + client_id + " has no operator grant of its own to remove.\n")
-        return
+        print("\n" + client_id + " has no operator grant of its own to remove. If a run took it off in the last few minutes, "
+              "keep SquadOps's box until its hour is up: an older token may still carry the role.\n")
+        return []
+    _, _, issued, expires = permissions(API(config), "review")
+    last = expires - issued + 120  # how long an older token can matter: SquadOps takes one for a minute after it expires
+    until = box_held(config, last + 300)
     no_campaign_running(config)
     if not sys.stdin.isatty():
         raise Refused("the owner confirms this at a terminal. Nothing was changed")
-    if input(f"\nNo Campaign is running. Take operator off {client_id}, in its {' and its '.join(grants)}? Type remove: ").strip() != "remove":
+    before = everything(kc)
+    if input(f"\nNo Campaign is running, and none can begin before {clock(until)}. "
+             f"Take operator off {client_id}, in its {' and its '.join(grants)}? Type remove: ").strip() != "remove":
         raise Refused("not confirmed. Nothing was changed")
+    kc = connect(args)  # again: Keycloak's admin sign-in lasts a minute, and reading the question may take longer
+    until = box_held(config, last)
     no_campaign_running(config)
     for place, found in grants.items():
         kc("DELETE", places[place], found)
         print("Removed operator from its " + place, flush=True)
-    print(flush=True)
+    waiting = time.time() + last
+    after = everything(kc)
+    changed = ["gone  " + line for line in sorted(before - after)] + ["new   " + line for line in sorted(after - before)]
+    print(f"\nThe whole realm was compared, before and after: {len(before)} settings and grants. What changed:")
+    print("\n".join("  " + line for line in changed))
+    print(f"\nWaiting until {clock(waiting)}. By then SquadOps takes no token from before this. The box is held until "
+          f"{clock(until)}, so no Campaign can begin meanwhile. Leave this open.\n", flush=True)
+    time.sleep(max(0, waiting - time.time()))
+    print(BOX_IS_FREE + "\n")
+    meant = (f"gone  /users/service-account-{client_id}/realmRoles: operator", f"gone  /scopeMappings/{client_id}/roles: operator")
+    return ["also changed in the realm: " + line for line in changed if line not in meant]
 
 
 def main():
@@ -212,14 +272,14 @@ def main():
     if missing:
         raise SystemExit("no staged signing key: " + ", ".join(missing))
     try:
-        kc = connect(args)
-        wrong = report(kc, args, config)
+        wrong = report(connect(args), args, config)
         if args.remove_operator:
-            remove_operator(kc, config)
-            wrong = report(kc, args, config)
+            wrong = remove_operator(args, config) + report(connect(args), args, config)
     except (Exception, KeyboardInterrupt) as e:
         print("\nStopped: " + reason(e), file=sys.stderr)
-        if args.remove_operator:
+        if args.remove_operator and "Nothing was changed" in reason(e):
+            print(BOX_IS_FREE)
+        elif args.remove_operator:
             print("Anything done is marked Removed above, and --check shows where it stands. It is safe to run this again.", file=sys.stderr)
         return 1
     print("\n".join(["", *("WRONG  " + line for line in wrong)]) if wrong else "\nEvery client has exactly the roles it should.")

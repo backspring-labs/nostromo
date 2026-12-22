@@ -5,6 +5,7 @@
 and repeated grants was read from Keycloak 24.0.5, the version SquadOps runs.
 """
 import base64
+import datetime
 import importlib.util
 import json
 import shutil
@@ -31,6 +32,7 @@ class Realm:
 
     def __init__(self):
         self.clients, self.writes, self.composites = {}, [], {}
+        self.people = {"squadops-admin": {"admin", "viewer"}, "squadops-supervisor": {"campaign-supervisor"}}
 
     def add(self, name, key, roles):
         self.clients[name] = SimpleNamespace(held=set(roles), allowed=set(roles), body={
@@ -44,7 +46,23 @@ class Realm:
     def expand(self, roles):
         return set(roles).union(*(self.composites.get(r, set()) for r in roles))
 
+    def export(self):
+        """Keycloak's partial export, in the shape 24.0.5 gives it: a client's grants are in two places, neither in the client."""
+        named = sorted(self.clients.items())
+        return {"realm": "squadops-local", "accessTokenLifespan": 600, "clients": [{**c.body, "secret": "**********"} for _, c in named],
+                "roles": {"realm": [{"id": "r-" + r, "name": r, "composite": r in self.composites} for r in [*SCOPES, *self.composites]]},
+                "users": [{"id": "account-" + c.body["id"], "username": "service-account-" + n, "serviceAccountClientId": n,
+                           "realmRoles": sorted(c.held | {"default-roles-squadops-local"}), "groups": []} for n, c in named],
+                "scopeMappings": [{"client": n, "roles": sorted(c.allowed)} for n, c in named] + [{"clientScope": "offline_access", "roles": ["offline_access"]}]}
+
     def __call__(self, method, path, body=None):
+        if (method, path) == ("POST", "/partial-export?exportClients=true&exportGroupsAndRoles=true"):
+            return self.export()  # it changes nothing, so it isn't one of the writes
+        if path == "/users?max=100000":
+            return [{"id": "person-" + name, "username": name} for name in self.people]
+        if path.startswith("/users/person-"):
+            name, what = path.removeprefix("/users/person-").split("/")
+            return [] if what == "groups" else {"realmMappings": [{"id": "r-" + r, "name": r} for r in sorted(self.people[name])]}
         if method != "GET":
             self.writes.append((method, path, body))
         named = {c.body["id"]: c for c in self.clients.values()}
@@ -86,6 +104,13 @@ def signing_key(tmp_path_factory):
     return pem, "".join(line for line in public.splitlines() if not line.startswith("---"))
 
 
+def held(minutes, by="operator"):
+    """SquadOps's answer on its box, held for that long. It says who holds it now, and past the expiry nobody does."""
+    until = datetime.datetime.now(datetime.UTC) + datetime.timedelta(minutes=minutes)
+    return {"holder": by, "held_by": "the-owner", "campaign_id": None, "expires_at": until.isoformat().replace("+00:00", "Z"),
+            "operator_holds": by == "operator" and minutes > 0, "supervisor_holds": by == "supervisor" and minutes > 0}
+
+
 @pytest.fixture
 def spark(tmp_path, monkeypatch, signing_key):
     """The owner's staging folder, a realm whose three clients are right, and SquadOps with no Campaign."""
@@ -96,7 +121,7 @@ def spark(tmp_path, monkeypatch, signing_key):
     for principal, name in PRINCIPALS.items():
         shutil.copy(pem, staging / (principal + ".pem"))
         realm.add(name, public, EXPECTED[name])
-    s = SimpleNamespace(realm=realm, staging=staging, campaigns=[], scopes=dict(SCOPES), asked=[], answer="remove", tty=True)
+    s = SimpleNamespace(realm=realm, staging=staging, campaigns=[], scopes=dict(SCOPES), asked=[], answer="remove", tty=True, lease=held(30), slept=[])
 
     class API:
         """Like the broker's own client, it keeps the first token it takes, with the roles of that moment."""
@@ -120,6 +145,8 @@ def spark(tmp_path, monkeypatch, signing_key):
             assert method == "GET"
             if path == "/api/v1/projects":
                 return [{"project_id": "empty"}, {"project_id": "group_run"}]
+            if (principal, path) == ("read", "/api/v1/box/lease"):
+                return {"lease": s.lease, "log": []}
             assert (principal, path) == ("read", "/api/v1/campaigns")
             rows = s.campaigns if query["project_id"] == "group_run" else []
             return rows[int(query["offset"]):][:int(query["limit"])]
@@ -129,6 +156,7 @@ def spark(tmp_path, monkeypatch, signing_key):
         return s.answer() if callable(s.answer) else s.answer
     monkeypatch.setattr(provisioning, "API", API)
     monkeypatch.setattr(provisioning, "connect", lambda args: realm)
+    monkeypatch.setattr(provisioning.time, "sleep", lambda seconds: s.slept.append((seconds, len(realm.writes))))
     monkeypatch.setattr(provisioning.pwd, "getpwnam", lambda role: SimpleNamespace(pw_uid=9000 + len(role)))
     monkeypatch.setattr(provisioning.sys, "stdin", SimpleNamespace(isatty=lambda: s.tty))
     monkeypatch.setattr("builtins.input", ask)
@@ -304,6 +332,127 @@ def test_a_campaign_that_starts_while_the_owner_decides_stops_the_removal(spark)
     spark.answer = answer
     assert spark.run("--remove-operator") == 1
     assert spark.realm.writes == []
+
+
+@pytest.mark.parametrize("lease, said", [
+    (None, "no operator does"),
+    (held(30, "squad") | {"expires_at": None}, "no operator does"),
+    (held(30, "supervisor"), "no operator does"),
+    (held(-1), "no operator does"),
+    (held(16), "the-owner holds it only until"),  # a token matters for twelve minutes, and there are five to decide in
+])
+def test_removal_needs_the_box_held_until_older_tokens_have_expired(spark, capsys, lease, said):
+    # A look at the Campaigns only says that none is running now. The held box is what keeps one from beginning.
+    overprivileged(spark)
+    spark.lease = lease
+    assert spark.run("--remove-operator") == 1
+    out, err = capsys.readouterr()
+    assert provisioning.BOX_IS_FREE in out  # nothing was changed, so nothing has to run out
+    assert "an operator has to hold SquadOps's box for the next 17 minutes, and " + said in err and "Nothing was changed" in err
+    assert "safe to run this again" not in err  # said only when something may have been
+    assert spark.realm.writes == [] and spark.asked == []
+
+
+def test_it_waits_until_no_older_token_is_taken_and_only_then_reads_the_clients_again(spark, capsys):
+    # Measured: SquadOps takes a ten-minute token for one minute more. Then it is the box that may be given back.
+    overprivileged(spark)
+    assert spark.run("--remove-operator") == 0
+    [(seconds, writes)] = spark.slept
+    assert 11 * 60 < seconds <= 12 * 60 and writes == 2  # both grants had gone by then
+    said = capsys.readouterr().out
+    assert said.index("Removed operator from its scope mappings") < said.index("\nWaiting until ") < said.index(
+        provisioning.BOX_IS_FREE) < said.rindex("campaign-review\n")
+
+
+def test_a_removal_cut_off_in_its_wait_never_frees_the_box_and_nor_does_the_run_after_it(spark, monkeypatch, capsys):
+    overprivileged(spark)
+
+    def cut_off(seconds):
+        raise KeyboardInterrupt
+    monkeypatch.setattr(provisioning.time, "sleep", cut_off)
+    assert spark.run("--remove-operator") == 1
+    assert spark.run("--remove-operator") == 0  # nothing is left to remove, but an older token may still carry the role
+    out = capsys.readouterr().out
+    assert "has no operator grant of its own to remove" in out and provisioning.BOX_IS_FREE not in out
+
+
+def test_five_minutes_spent_deciding_do_not_make_the_window_too_short(spark):
+    overprivileged(spark)
+
+    def answer():
+        spark.lease = held(13)
+        return "remove"
+    spark.answer = answer
+    assert spark.run("--remove-operator") == 0
+
+
+def test_a_box_given_back_while_the_owner_decides_stops_the_removal(spark):
+    overprivileged(spark)
+
+    def answer():
+        spark.lease = held(30, "squad")
+        return "remove"
+    spark.answer = answer
+    assert spark.run("--remove-operator") == 1
+    assert spark.realm.writes == []
+
+
+def test_an_owner_who_reads_for_longer_than_keycloaks_sign_in_lasts_is_not_turned_away(spark, monkeypatch):
+    # Measured on Keycloak 24.0.5: the admin sign-in lasts 60 seconds, and a removal confirmed after 75 got HTTP 401.
+    review = overprivileged(spark)
+    signed_in = []
+
+    def connect(args):
+        signed_in.append(mine := object())
+
+        def kc(*request):
+            if mine not in signed_in:
+                raise provisioning.Refused("Keycloak refused it (HTTP 401)")
+            return spark.realm(*request)
+        return kc
+    monkeypatch.setattr(provisioning, "connect", connect)
+
+    def answer():
+        signed_in.clear()
+        return "remove"
+    spark.answer = answer
+    assert spark.run("--remove-operator") == 0
+    assert "operator" not in review.held | review.allowed
+
+
+@pytest.mark.parametrize("where", ["both", "held", "allowed"])
+def test_the_whole_realm_is_compared_and_only_the_two_grants_have_gone(spark, capsys, where):
+    review = overprivileged(spark)
+    lines = {"held": "  gone  /users/service-account-campaign-review/realmRoles: operator",
+             "allowed": "  gone  /scopeMappings/campaign-review/roles: operator"}
+    if where != "both":
+        getattr(review, "allowed" if where == "held" else "held").discard("operator")
+    assert spark.run("--remove-operator") == 0
+    out = capsys.readouterr().out
+    assert sorted(line for line in out.splitlines() if line.startswith(("  gone", "  new"))) == sorted(
+        lines.values() if where == "both" else [lines[where]])
+
+
+@pytest.mark.parametrize("change, said", [
+    (lambda r: r.clients["campaign-evidence"].held.add("operator"), "new   /users/service-account-campaign-evidence/realmRoles: operator"),
+    (lambda r: r.clients["campaign-operations"].allowed.clear(), "gone  /scopeMappings/campaign-operations/roles: campaign-supervisor"),
+    (lambda r: r.clients["campaign-review"].body.update(enabled=False), "new   /clients/campaign-review/enabled: False"),
+    (lambda r: r.people["squadops-admin"].discard("admin"), "gone  /people/squadops-admin/grants/realmMappings/r-admin/name: admin"),
+    (lambda r: r.add("somebody-elses", "key", {"operator"}), "new   /users/service-account-somebody-elses/realmRoles: operator"),
+    (lambda r: r.composites.update(viewer={"operator"}), "new   /roles/realm/r-viewer/name: viewer"),
+])
+def test_anything_else_that_changed_meanwhile_is_named_and_is_a_failure(spark, capsys, change, said):
+    overprivileged(spark)
+
+    def answer():
+        change(spark.realm)
+        return "remove"
+    spark.answer = answer
+    assert spark.run("--remove-operator") == 1
+    out = capsys.readouterr().out
+    assert "WRONG  also changed in the realm: " + said in out
+    assert "also changed in the realm: gone  /scopeMappings/campaign-review/roles: operator" not in out
+    assert provisioning.BOX_IS_FREE in out  # a surprise, but the wait has run its course
 
 
 def test_finished_and_unstarted_campaigns_do_not_hold_it_up(spark):

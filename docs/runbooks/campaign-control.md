@@ -70,23 +70,39 @@ python3 "$C/infrastructure/spark/bin/prepare-campaign-auth.py" --check
 ### Taking `operator` off the review client (once)
 
 `campaign-review` was given `operator` on 2026-10-24 and no longer needs it (plan §2.13). Until it is off,
-preparation and `--check` refuse that client. As the owner, at a terminal, from the same clone:
+preparation and `--check` refuse that client. **The owner authorizes this removal separately, and runs it on
+the Mac, when no Campaign is running.** From this repository, at the reviewed and merged commit:
 
 ```bash
-python3 "$C/infrastructure/spark/bin/prepare-campaign-auth.py" --remove-operator
+infrastructure/spark/bin/remove-review-operator.sh COMMIT
 ```
 
-It prints each client's roles and what SquadOps permits it. It stops if any Campaign in SquadOps, the
-crew's or not, has started and isn't completed. Then it asks you to type `remove`, takes the role off
-the service account and the scope mappings, and prints everything again from fresh tokens.
+It takes about 15 minutes, most of it waiting. It asks for the Spark's sudo password, to copy that commit to
+where only root can change it. Then, in order:
 
-- **Expect** no `operator` or `cycles:write` under `campaign-review`, and the last line "Every client has
-  exactly the roles it should."
-- **Start no Campaign for ten minutes.** A token taken before the change keeps the role until it expires.
-- **Keep the output:** it is the evidence, and holds no key or token. squad-ops #2760 stays open until it
-  is recorded in `infrastructure/spark/evidence/`.
-- **If it stops part-way,** run it again. A token needs the role in both places, so one removal is
-  already enough to stop it.
+1. **It holds SquadOps's box for an hour,** as the owner's own SquadOps login. That is the maintenance
+   window: while an operator holds the box, SquadOps launches no Campaign and starts no run. It won't
+   give the box up while a run is running or queued, a Campaign is live, or somebody else holds it.
+2. **It prints each client's roles,** and what SquadOps permits a fresh token.
+3. **It stops, with nothing changed,** if any Campaign in SquadOps, the crew's or not, has started and isn't
+   completed, or if the box isn't held for long enough.
+4. **It asks for the word `remove`,** checks both again, and takes the role off the service account and the scope
+   mappings.
+5. **It compares the whole realm before and after,** and prints every difference: all the clients, roles, groups and
+   settings, and every person's grants.
+6. **It waits twelve minutes.** A token taken before the change carries the role for the ten minutes it lasts,
+   and SquadOps accepts one for a minute more.
+7. **It prints each client again from fresh tokens,** gives the box back, and prints the box's log.
+
+- **Expect** two differences and no others, "gone /scopeMappings/campaign-review/roles: operator" and "gone
+  /users/service-account-campaign-review/realmRoles: operator". At the end, no `operator` or `cycles:write` under
+  `campaign-review`, and "Every client has exactly the roles it should."
+- **Any other difference** is printed as `WRONG  also changed in the realm`, and it ends as a failure. The
+  removal stands. Find out who made the other change before going on.
+- **Keep the file it saves:** it is the evidence, and holds no key or token. squad-ops #2760 stays open until
+  it is recorded in `infrastructure/spark/evidence/`.
+- **If it stops part-way,** run it again. A token needs the role in both places, so one removal is already enough
+  to stop it. The box then stays held until its hour is up, unless nothing had been changed.
 - **If SquadOps later refuses one of the crew's rulings,** answer that gate in SquadOps yourself. Don't
   put the role back.
 
