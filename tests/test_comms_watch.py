@@ -399,12 +399,13 @@ def test_a_redirected_retry_whose_replacement_fails_again_is_caught_at_once(how,
     assert len(w.posted) == 1  # raised once, and not cleared by any redirection
 
 
+@pytest.mark.parametrize("others", [0, 1], ids=["alone", "with-another-always-queued"])
 @pytest.mark.parametrize("how", STOPPED)
-def test_redirecting_between_failures_does_not_postpone_not_consuming(how, tmp_path):
-    lines = [admitted(T0 + 1)]
+def test_redirecting_between_failures_does_not_postpone_not_consuming(how, others, tmp_path):
+    lines, queue = [admitted(T0 + 1)], {"depth": 1 + others, "waiting": others}
     for at in range(int(T0) + 2, int(T0) + 3000, 240):  # fails, its retry is redirected, the replacement fails
-        lines += turn(at, at + 58, "error", depth=1) + turn(at + 64, at + 148, how, depth=1)
-        lines += turn(at + 150, at + 233, "error", depth=1)
+        lines += turn(at, at + 58, "error", **queue) + turn(at + 64, at + 148, how, **queue)
+        lines += turn(at + 150, at + 233, "error", **queue)
     states = play(World(tmp_path), lines, 50)
     assert {states[k] for k in range(1, 16)} == {"healthy"} and {states[k] for k in range(17, 51)} == {"not_consuming"}
 
@@ -456,14 +457,17 @@ def test_one_agents_success_does_not_settle_anothers_failing_work(tmp_path):
     assert sum("has recovered" in p for p in w.posted) == 1
 
 
-def test_work_the_harness_gave_up_on_does_not_count_against_the_rest_of_the_queue(tmp_path):
-    # One thread's work is dropped at its first failure (an auth error, say) while others wait behind it.
-    w = World(tmp_path)
-    dropped = [claim(T0 + 2, thread="aaaaaaaa"), dispatch(T0 + 2, 1, 4), *ended(T0 + 60, "error"),
-               dispatch(T0 + 60, 0, 4)]
-    rest = [line for k in range(4) for line in
-            turn(T0 + 61 + 600 * k, T0 + 650 + 600 * k, "ok", depth=3 - k, waiting=3 - k, thread=f"{k:08x}")]
-    assert set(play(w, [*dropped, *rest], 60).values()) == {"healthy"}
+@pytest.mark.parametrize("before", [0, 2], ids=["at-its-first-failure", "after-two-retries"])
+def test_work_the_harness_gave_up_on_does_not_count_against_the_rest_of_the_queue(before, tmp_path):
+    # One conversation's work is dropped (an auth error, say) while others wait behind it, and the queue
+    # doesn't empty for 40 min.
+    w, lines = World(tmp_path), []
+    for at in (T0 + 2, T0 + 14)[:before]:
+        lines += turn(at, at + 6, "error", depth=5, waiting=4, thread="aaaaaaaa")
+    lines += [claim(T0 + 30, thread="aaaaaaaa"), dispatch(T0 + 30, 1, 4), *ended(T0 + 60, "error"), dispatch(T0 + 60, 0, 4)]
+    for k in range(4):
+        lines += turn(T0 + 61 + 600 * k, T0 + 650 + 600 * k, "ok", depth=3 - k, waiting=3 - k, thread=f"{k:08x}")
+    assert set(play(w, lines, 60).values()) == {"healthy"}
 
 
 def test_an_errors_own_text_is_not_read_as_another_line():
