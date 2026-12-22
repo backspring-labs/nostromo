@@ -4,7 +4,7 @@
 
     judge.py --log <harness log> --rows <relay rows> --state <state.json> --started <epoch>
              --role <hex> --owner <hex> --post-cmd <script> --push-log <file>
-             [--bounds U,R,C] [--relay-unreadable] [--now <epoch>]
+             [--bounds U,R,C] [--relay-unreadable] [--now <epoch>] [--ledger <file> --phase <name>]
 
 - The harness log is the harness container's `docker logs`, re-read whole each tick; only the lines
   after the saved cursor (a line number) are fed, as the service feeds journal lines after its cursor.
@@ -17,6 +17,9 @@
 - tick_state() advances the persisted state (cw.load/cw.save), and deliver() sends the outbox in
   order: post-cmd gets each text on stdin and prints the event id; a push goes to --push-log (ntfy
   is not exercised here).
+
+- --ledger appends one line per tick: the phase, the time, the state, and every post delivered on it with
+  its event id, subject, kind and state. checks.py judges the run's posts from it.
 
 Prints one JSON object: the role's state, evidence and incident, the tracker's outstanding mentions,
 unused admissions and work, and what was posted this tick.
@@ -87,7 +90,9 @@ def tick(cw, state, now, lines, rows, started, role_key, owner, bounds, post, pu
     posted = []
 
     def _post(text):
-        posted.append({"text": text, "id": post(text)})
+        item = next(o for o in state["outbox"] if o["text"] == text)
+        posted.append({"id": post(text), "subject": item["subject"], "kind": item["kind"], "state": item["state"],
+                       "text": text})
 
     state["outbox"] = cw.deliver(state["outbox"], _post, push, now)
     rec = state["roles"][ROLE]
@@ -110,6 +115,8 @@ def main(argv=None) -> int:
     p.add_argument("--bounds", default="45,20,30")
     p.add_argument("--relay-unreadable", action="store_true")
     p.add_argument("--now", type=float)
+    p.add_argument("--ledger")
+    p.add_argument("--phase", default="")
     args = p.parse_args(argv)
     cw = load_watch()
     u, r, c = (int(x) for x in args.bounds.split(","))
@@ -136,6 +143,10 @@ def main(argv=None) -> int:
         state, summary = tick(cw, state, args.now or time.time(), lines, rows, args.started, args.role,
                               args.owner, bounds, post, push)
         cw.save(state_path, state)
+    if args.ledger:
+        with open(args.ledger, "a", encoding="utf-8") as f:
+            f.write(json.dumps({"phase": args.phase, "now": args.now, "state": summary["state"],
+                                "posted": summary["posted"]}) + "\n")
     print(json.dumps(summary))
     return 0
 
