@@ -5,6 +5,8 @@
 #               transport error, after which the harness's circuit breaker stops respawning the agent
 #   two-agents  agent 0 runs to the hard limit while agent 1's turn fails four times, then ends ok
 #   cancelled   a newer message in the thread, twice (the second time the agent doesn't stop); !cancel
+#   after-one-failure   a failed turn's retry is redirected by a newer message, twice (the second time the agent
+#               doesn't stop); then a conversation fails while another is queued, and waits behind it
 == one-agent
 2026-12-22T00:46:37.830671Z DEBUG buzz_acp::relay: connected to relay at ws://relay:3000
 2026-12-22T00:46:37.842472Z  INFO buzz_acp: connected to relay at ws://relay:3000
@@ -188,3 +190,74 @@
 2026-12-22T00:50:47.053917Z  WARN pool::prompt: turn cancelled for channel c2ec5b45-bc50-46d5-8724-cf8be5692c58 (thread:29119991)
 2026-12-22T00:50:47.054026Z DEBUG buzz_acp: agent_returned (cancelled) agent=0 outcome="cancelled" configured_model=<none> pid=7
 2026-12-22T00:50:47.054148Z DEBUG buzz_acp: dispatch_pending dispatched=0 queue_depth=0
+== after-one-failure
+2026-12-22T01:36:35.941620Z DEBUG buzz_acp::relay: connected to relay at ws://relay:3000
+2026-12-22T01:36:35.951653Z  INFO buzz_acp: connected to relay at ws://relay:3000
+2026-12-22T01:36:40.154280Z DEBUG buzz_acp: admitted event — resolved session scope channel_id=2c620ca2-d5d1-4e76-8286-c23e33bcfa87 scope=thread:8d4db1d0 thread_scoped=true thread_root="8d4db1d069b98ad89b56e87e85f0f513f646f732cf511e8f95c07c1a25157bfa" policy=thread
+2026-12-22T01:36:40.154592Z DEBUG buzz_acp: agent_claimed agent=0 channel=2c620ca2-d5d1-4e76-8286-c23e33bcfa87 scope=thread:8d4db1d0 affinity_hit=false
+2026-12-22T01:36:40.154701Z DEBUG buzz_acp: dispatch_pending dispatched=1 queue_depth=0
+2026-12-22T01:36:40.698610Z DEBUG buzz_acp::acp: idle clock reset: tool call started
+2026-12-22T01:36:41.199526Z  WARN buzz_acp::queue: requeueing failed batch with backoff channel_id=2c620ca2-d5d1-4e76-8286-c23e33bcfa87 attempt=1 max=10 delay_secs=4.092909793 events=1
+2026-12-22T01:36:41.199553Z  WARN buzz_acp: agent_returned (application error — pipe intact) agent=0 outcome="error" configured_model=<none> pid=7 error=Agent reported error (code -32000): lab: provider refused
+2026-12-22T01:36:41.199571Z DEBUG buzz_acp: dispatch_pending dispatched=0 queue_depth=1
+2026-12-22T01:36:45.296992Z DEBUG buzz_acp: agent_claimed agent=0 channel=2c620ca2-d5d1-4e76-8286-c23e33bcfa87 scope=thread:8d4db1d0 affinity_hit=true
+2026-12-22T01:36:45.297088Z DEBUG buzz_acp: dispatch_pending dispatched=1 queue_depth=0
+2026-12-22T01:36:45.835043Z DEBUG buzz_acp::acp: idle clock reset: tool call started
+2026-12-22T01:36:47.373587Z DEBUG buzz_acp: admitted event — resolved session scope channel_id=2c620ca2-d5d1-4e76-8286-c23e33bcfa87 scope=thread:8d4db1d0 thread_scoped=true thread_root="8d4db1d069b98ad89b56e87e85f0f513f646f732cf511e8f95c07c1a25157bfa" policy=thread
+2026-12-22T01:36:47.373916Z DEBUG buzz_acp: dispatch_pending dispatched=0 queue_depth=0
+2026-12-22T01:36:47.374195Z  WARN buzz_acp::acp: steer: no active_run_id and agent did not advertise _session/steering — falling back to cancel+merge
+2026-12-22T01:36:47.374288Z DEBUG buzz_acp: dispatch_pending dispatched=0 queue_depth=1
+2026-12-22T01:36:47.374863Z  WARN pool::prompt: turn cancelled for channel 2c620ca2-d5d1-4e76-8286-c23e33bcfa87 (thread:8d4db1d0)
+2026-12-22T01:36:47.374949Z DEBUG buzz_acp: agent_returned (cancelled) agent=0 outcome="cancelled" configured_model=<none> pid=7
+2026-12-22T01:36:47.374969Z DEBUG buzz_acp: agent_claimed agent=0 channel=2c620ca2-d5d1-4e76-8286-c23e33bcfa87 scope=thread:8d4db1d0 affinity_hit=false
+2026-12-22T01:36:47.374986Z DEBUG buzz_acp: dispatch_pending dispatched=1 queue_depth=0
+2026-12-22T01:36:47.938384Z DEBUG buzz_acp::acp: idle clock reset: tool call started
+2026-12-22T01:36:48.442224Z DEBUG buzz_acp: agent_returned agent=0 outcome="ok"
+2026-12-22T01:36:48.442307Z DEBUG buzz_acp: dispatch_pending dispatched=0 queue_depth=0
+2026-12-22T01:36:48.733242Z DEBUG buzz_acp: admitted event — resolved session scope channel_id=2c620ca2-d5d1-4e76-8286-c23e33bcfa87 scope=thread:2d588695 thread_scoped=true thread_root="2d588695454008c6d472c84f20938232bb3092fd898a3d636c9a706e55269a96" policy=thread
+2026-12-22T01:36:48.733476Z DEBUG buzz_acp: agent_claimed agent=0 channel=2c620ca2-d5d1-4e76-8286-c23e33bcfa87 scope=thread:2d588695 affinity_hit=false
+2026-12-22T01:36:48.733668Z DEBUG buzz_acp: dispatch_pending dispatched=1 queue_depth=0
+2026-12-22T01:36:49.269700Z DEBUG buzz_acp::acp: idle clock reset: tool call started
+2026-12-22T01:36:49.780443Z  WARN buzz_acp::queue: requeueing failed batch with backoff channel_id=2c620ca2-d5d1-4e76-8286-c23e33bcfa87 attempt=1 max=10 delay_secs=4.363418484 events=1
+2026-12-22T01:36:49.780549Z  WARN buzz_acp: agent_returned (application error — pipe intact) agent=0 outcome="error" configured_model=<none> pid=7 error=Agent reported error (code -32000): lab: provider refused
+2026-12-22T01:36:49.780602Z DEBUG buzz_acp: dispatch_pending dispatched=0 queue_depth=1
+2026-12-22T01:36:54.146275Z DEBUG buzz_acp: agent_claimed agent=0 channel=2c620ca2-d5d1-4e76-8286-c23e33bcfa87 scope=thread:2d588695 affinity_hit=true
+2026-12-22T01:36:54.146892Z DEBUG buzz_acp: dispatch_pending dispatched=1 queue_depth=0
+2026-12-22T01:36:54.683381Z DEBUG buzz_acp::acp: idle clock reset: tool call started
+2026-12-22T01:36:55.969673Z DEBUG buzz_acp: admitted event — resolved session scope channel_id=2c620ca2-d5d1-4e76-8286-c23e33bcfa87 scope=thread:2d588695 thread_scoped=true thread_root="2d588695454008c6d472c84f20938232bb3092fd898a3d636c9a706e55269a96" policy=thread
+2026-12-22T01:36:55.969920Z DEBUG buzz_acp: dispatch_pending dispatched=0 queue_depth=0
+2026-12-22T01:36:55.970091Z  WARN buzz_acp::acp: steer: no active_run_id and agent did not advertise _session/steering — falling back to cancel+merge
+2026-12-22T01:36:55.970157Z DEBUG buzz_acp: dispatch_pending dispatched=0 queue_depth=1
+2026-12-22T01:37:00.974054Z  WARN buzz_acp: agent_returned — respawning (cancel-drain timeout) agent=0 outcome="cancel_drain_timeout" configured_model=<none> pid=7 grace=5s
+2026-12-22T01:37:00.974088Z  INFO buzz_acp: respawn backoff agent=0 delay_ms=1189
+2026-12-22T01:37:00.974214Z DEBUG buzz_acp: pool_exhausted pending_channels=0
+2026-12-22T01:37:00.974231Z DEBUG buzz_acp: dispatch_pending dispatched=0 queue_depth=1
+2026-12-22T01:37:02.189708Z  INFO buzz_acp: respawn complete agent=0
+2026-12-22T01:37:02.189755Z DEBUG buzz_acp: agent_claimed agent=0 channel=2c620ca2-d5d1-4e76-8286-c23e33bcfa87 scope=thread:2d588695 affinity_hit=false
+2026-12-22T01:37:02.189840Z DEBUG buzz_acp: dispatch_pending dispatched=1 queue_depth=0
+2026-12-22T01:37:02.734381Z DEBUG buzz_acp::acp: idle clock reset: tool call started
+2026-12-22T01:37:03.235643Z DEBUG buzz_acp: agent_returned agent=0 outcome="ok"
+2026-12-22T01:37:03.235706Z DEBUG buzz_acp: dispatch_pending dispatched=0 queue_depth=0
+2026-12-22T01:37:03.944281Z DEBUG buzz_acp: admitted event — resolved session scope channel_id=2c620ca2-d5d1-4e76-8286-c23e33bcfa87 scope=thread:356b7cce thread_scoped=true thread_root="356b7cce92d97872dea99a74ceebe8001e1625ffccad041d2069bae03a9bd91d" policy=thread
+2026-12-22T01:37:03.944563Z DEBUG buzz_acp: agent_claimed agent=0 channel=2c620ca2-d5d1-4e76-8286-c23e33bcfa87 scope=thread:356b7cce affinity_hit=false
+2026-12-22T01:37:03.944808Z DEBUG buzz_acp: dispatch_pending dispatched=1 queue_depth=0
+2026-12-22T01:37:03.944867Z DEBUG buzz_acp: admitted event — resolved session scope channel_id=2c620ca2-d5d1-4e76-8286-c23e33bcfa87 scope=thread:25404139 thread_scoped=true thread_root="25404139d54817d3b365e2cacde7ec64c9ca83cf017b2311095a25d3ca9c0a2f" policy=thread
+2026-12-22T01:37:03.944886Z DEBUG buzz_acp: pool_exhausted pending_channels=0
+2026-12-22T01:37:03.944892Z DEBUG buzz_acp: dispatch_pending dispatched=0 queue_depth=1
+2026-12-22T01:37:04.498117Z DEBUG buzz_acp::acp: idle clock reset: tool call started
+2026-12-22T01:37:05.002256Z  WARN buzz_acp::queue: requeueing failed batch with backoff channel_id=2c620ca2-d5d1-4e76-8286-c23e33bcfa87 attempt=1 max=10 delay_secs=4.001048498 events=1
+2026-12-22T01:37:05.002335Z  WARN buzz_acp: agent_returned (application error — pipe intact) agent=0 outcome="error" configured_model=<none> pid=7 error=Agent reported error (code -32000): lab: provider refused
+2026-12-22T01:37:05.002469Z DEBUG buzz_acp: agent_claimed agent=0 channel=2c620ca2-d5d1-4e76-8286-c23e33bcfa87 scope=thread:25404139 affinity_hit=false
+2026-12-22T01:37:05.002522Z DEBUG buzz_acp: dispatch_pending dispatched=1 queue_depth=1
+2026-12-22T01:37:05.560701Z DEBUG buzz_acp::acp: idle clock reset: tool call started
+2026-12-22T01:37:05.560725Z DEBUG buzz_acp::acp: idle clock reset: tool call started
+2026-12-22T01:37:07.561979Z DEBUG buzz_acp::acp: idle clock reset: tool call started
+2026-12-22T01:37:09.564057Z DEBUG buzz_acp::acp: idle clock reset: tool call started
+2026-12-22T01:37:11.566229Z DEBUG buzz_acp::acp: idle clock reset: tool call started
+2026-12-22T01:37:13.567910Z DEBUG buzz_acp::acp: idle clock reset: tool call started
+2026-12-22T01:37:15.572434Z DEBUG buzz_acp: agent_returned agent=0 outcome="ok"
+2026-12-22T01:37:15.572497Z DEBUG buzz_acp: agent_claimed agent=0 channel=2c620ca2-d5d1-4e76-8286-c23e33bcfa87 scope=thread:356b7cce affinity_hit=true
+2026-12-22T01:37:15.572532Z DEBUG buzz_acp: dispatch_pending dispatched=1 queue_depth=0
+2026-12-22T01:37:16.114806Z DEBUG buzz_acp::acp: idle clock reset: tool call started
+2026-12-22T01:37:16.616822Z DEBUG buzz_acp: agent_returned agent=0 outcome="ok"
+2026-12-22T01:37:16.616890Z DEBUG buzz_acp: dispatch_pending dispatched=0 queue_depth=0

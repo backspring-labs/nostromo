@@ -260,6 +260,11 @@ def turn(start, end, how, depth=0, agent=0, thread="d1eef847", tools=True, waiti
             + ended(end, how, agent, requeued=depth > 0 and how in FAILED) + [dispatch(end, 0, depth)])
 
 
+def working(start, end, how, **queue):
+    """A turn that makes a tool call every minute."""
+    return turn(start, end, how, **queue) + [progress(ts) for ts in range(int(start) + 50, int(end), 60)]
+
+
 def play(w, lines, until, start=T0):
     """Tick each minute from start, each tick reading its own minute of the lines. Returns {minute: state}."""
     states = {}
@@ -363,6 +368,81 @@ def test_a_turn_redirected_by_newer_messages_keeps_the_progress_it_made(how, tmp
     assert play(World(tmp_path / "stuck"), stuck, 48)[16] == "not_consuming"
 
 
+# A failed turn's retry, redirected by a newer message (review of #88 at 2edf10a).
+FAILED_ONCE = [admitted(T0 + 1), *turn(T0 + 2, T0 + 8, "error", depth=1)]
+
+
+@pytest.mark.parametrize("how", STOPPED)
+def test_a_good_retry_that_is_redirected_stays_healthy(how, tmp_path):
+    w = World(tmp_path)
+    lines = [*FAILED_ONCE, *working(T0 + 14, T0 + 1200, how, depth=1), *working(T0 + 1201, T0 + 1800, "ok")]
+    assert set(play(w, lines, 45).values()) == {"healthy"} and w.posted == []
+
+
+@pytest.mark.parametrize("how", STOPPED)
+def test_a_good_retry_redirected_again_and_again_stays_healthy(how, tmp_path):
+    lines = [line for k in range(5) for line in working(T0 + 14 + 600 * k, T0 + 610 + 600 * k, how, depth=1)]
+    states = play(World(tmp_path), [*FAILED_ONCE, *lines, *working(T0 + 3014, T0 + 3600, "ok")], 70)
+    assert set(states.values()) == {"healthy"}
+
+
+@pytest.mark.parametrize("how", STOPPED)
+def test_a_redirected_retry_whose_replacement_fails_again_is_caught_at_once(how, tmp_path):
+    w = World(tmp_path)
+    lines = [*FAILED_ONCE, *working(T0 + 14, T0 + 1200, how, depth=1), *working(T0 + 1201, T0 + 1500, "error", depth=1)]
+    for k in range(6):  # and it goes on failing, redirected each time too
+        lines += working(T0 + 1510 + 300 * k, T0 + 1650 + 300 * k, how, depth=1)
+        lines += working(T0 + 1651 + 300 * k, T0 + 1780 + 300 * k, "error", depth=1)
+    states = play(w, lines, 55)
+    assert {states[k] for k in range(1, 26)} == {"healthy"}  # the replacement fails at 25:00
+    assert {states[k] for k in range(26, 56)} == {"not_consuming"}
+    assert len(w.posted) == 1  # raised once, and not cleared by any redirection
+
+
+@pytest.mark.parametrize("how", STOPPED)
+def test_redirecting_between_failures_does_not_postpone_not_consuming(how, tmp_path):
+    lines = [admitted(T0 + 1)]
+    for at in range(int(T0) + 2, int(T0) + 3000, 240):  # fails, its retry is redirected, the replacement fails
+        lines += turn(at, at + 58, "error", depth=1) + turn(at + 64, at + 148, how, depth=1)
+        lines += turn(at + 150, at + 233, "error", depth=1)
+    states = play(World(tmp_path), lines, 50)
+    assert {states[k] for k in range(1, 16)} == {"healthy"} and {states[k] for k in range(17, 51)} == {"not_consuming"}
+
+
+def test_a_turn_the_owner_stopped_lends_its_start_to_nothing_later():
+    t = cw.new_tracker("inv", T0)
+    for line in [*FAILED_ONCE, claim(T0 + 14), dispatch(T0 + 14, 1, 0), *ended(T0 + 60, "cancelled"),
+                 dispatch(T0 + 60, 0, 0), claim(T0 + 5000)]:  # stopped, nothing queued; much later, a new message
+        cw.feed(t, line[0], line[1])
+    assert t["failing"] == {} and t["turns"]["0"][1] == T0 + 5000
+
+
+# One conversation fails once, then waits while the role's only agent works on another.
+WAITED = [admitted(T0 + 1), *turn(T0 + 2, T0 + 8, "error", depth=2, waiting=1, thread="aaaaaaaa"),
+          *working(T0 + 9, T0 + 1800, "ok", depth=1, waiting=1, thread="bbbbbbbb")]
+
+
+def test_work_that_failed_once_and_waited_behind_another_conversation_stays_healthy(tmp_path):
+    states = play(World(tmp_path), [*WAITED, *working(T0 + 1801, T0 + 3000, "ok", thread="aaaaaaaa")], 60)
+    assert set(states.values()) == {"healthy"}
+
+
+def test_work_that_waited_and_then_keeps_failing_is_caught_15_minutes_on(tmp_path):
+    lines = [line for k in range(9) for line in
+             turn(T0 + 1801 + 300 * k, T0 + 2080 + 300 * k, "error", depth=1, thread="aaaaaaaa")]
+    states = play(World(tmp_path), [*WAITED, *lines], 75)
+    assert {states[k] for k in range(1, 45)} == {"healthy"} and {states[k] for k in range(46, 76)} == {"not_consuming"}
+
+
+def test_other_conversations_successes_do_not_postpone_repeated_failures(tmp_path):
+    lines = []
+    for k in range(12):  # one agent: this conversation fails, another ends ok, and so on
+        lines += turn(T0 + 2 + 300 * k, T0 + 60 + 300 * k, "error", depth=2, waiting=1, thread="aaaaaaaa")
+        lines += turn(T0 + 61 + 300 * k, T0 + 295 + 300 * k, "ok", depth=1, waiting=1, thread=f"{k:08x}")
+    states = play(World(tmp_path), lines, 60)
+    assert {states[k] for k in range(20, 61)} == {"not_consuming"}
+
+
 def test_one_agents_success_does_not_settle_anothers_failing_work(tmp_path):
     w = World(tmp_path)
     lines = []
@@ -393,8 +473,19 @@ def test_an_errors_own_text_is_not_read_as_another_line():
     assert t["busy"] == [] and t["last_lost"] is None and t["metric_refused"] == 0
 
 
+def test_in_the_harnesss_own_log_a_replacement_takes_the_cancelled_turns_start():
+    t, starts = cw.new_tracker("inv", T0), []
+    for ts, message, _ in HARNESS_LOG["after-one-failure"]:
+        cw.feed(t, ts, message)
+        if "agent_claimed" in message:
+            starts.append((ts, t["turns"]["0"][1]))
+    # Twice: a first turn, which fails; its retry, which is cancelled; and the replacement.
+    for first, retry, replacement in (starts[:3], starts[3:6]):
+        assert first[0] == first[1] and retry[0] == retry[1] and replacement[1] == retry[0] < replacement[0]
+
+
 @pytest.mark.parametrize("run, later", [
-    ("cancelled", "healthy"), ("two-agents", "healthy"),
+    ("cancelled", "healthy"), ("two-agents", "healthy"), ("after-one-failure", "healthy"),
     ("one-agent", "not_consuming")])  # the breaker opened with two messages still queued, and nobody to take them
 def test_the_harness_logs_replayed(run, later, tmp_path):
     lines = [(ts - HARNESS_LOG[run][0][0] + T0, message, cursor) for ts, message, cursor in HARNESS_LOG[run]]

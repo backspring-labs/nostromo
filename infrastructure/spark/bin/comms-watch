@@ -35,9 +35,11 @@ taken as still outstanding until the harness's next dispatch line, written at on
               keeps the deadline it had, until one of its turns ends ok or the harness gives it up. A
               turn's progress counts against that deadline only if the turn began before it. So one
               failure and a long, good retry stay healthy, and repeated failures can delay the alarm by
-              no more than the turn then running.
+              no more than the turn then running. After a single failure, another conversation's turn
+              ending ok moves the deadline too: the work may only have been waiting its turn.
   cancelled   a newer message in its thread replaced it, or the owner stopped it, whether or not the
-              agent stopped in time. Not a failure: the progress it made still counts.
+              agent stopped in time. Not a failure: the progress it made still counts, and the turn that
+              replaces it counts as having begun when it did.
 Work the harness gives up on is no longer outstanding. The harness says so in the channel; this doesn't.
 
 The role's state: the first failing of unreachable, not_receiving, not_consuming; else `degraded` if
@@ -186,7 +188,8 @@ def new_tracker(invocation: str, started: float) -> dict:
             "last_ping": None, "last_lost": None, "last_connected": None,
             "busy": [], "queue_depth": 0, "undispatched": False, "work_since": None, "last_progress": None,
             "turns": {},      # agent -> [the conversation it was claimed for, when]
-            "failing": {},    # conversation -> the last progress before its first failure
+            "replaced": {},   # conversation -> when its cancelled turn began, for the turn that replaces it
+            "failing": {},    # conversation -> [where its deadline counts from, how often it has failed]
             "requeued": False,
             "last_admitted": None, "last_returned": None, "metric_refused": 0,
             "pending": {}, "credits": {}, "known": {}}
@@ -204,16 +207,23 @@ def feed(t: dict, ts: float, message: str) -> None:
         return
     if (m := ENDED.search(message)):  # first: an error's own text could hold any wording below
         t["busy"] = [a for a in t["busy"] if a != int(m.group(1))]
-        work = t["turns"].pop(m.group(1), [None])[0]
+        work, began = t["turns"].pop(m.group(1), (None, None))
         t["last_returned"] = ts
         if m.group(2) == "ok":
             t["last_progress"] = ts
             t["failing"].pop(work, None)
+            for failed in t["failing"].values():
+                if failed[1] == 1:
+                    failed[0] = ts
         else:
             t["undispatched"] = True
-            if work and t["requeued"]:
-                t["failing"].setdefault(work, max(t["work_since"] or 0, t["last_progress"] or 0))
-            elif m.group(2) not in CANCELLED:
+            if m.group(2) in CANCELLED:
+                if work:
+                    t["replaced"][work] = began
+            elif work and t["requeued"]:
+                since = max(t["work_since"] or 0, t["last_progress"] or 0)
+                t["failing"].setdefault(work, [since, 0])[1] += 1
+            else:
                 t["failing"].pop(work, None)  # given up
         t["requeued"] = False
     elif METRIC_REFUSED.search(message):
@@ -233,14 +243,15 @@ def feed(t: dict, ts: float, message: str) -> None:
     elif (m := CLAIMED.search(message)):
         if int(m.group(1)) not in t["busy"]:
             t["busy"].append(int(m.group(1)))
-        t["turns"][m.group(1)] = [m.group(2), ts]
+        t["turns"][m.group(1)] = [m.group(2), t["replaced"].pop(m.group(2), ts)]
         t["undispatched"] = False
     elif (m := DISPATCH.search(message)):
         t["queue_depth"] = int(m.group(2))
         t["undispatched"] = t["requeued"] = False
-        if not t["queue_depth"]:  # nothing waits, so only what is running now can still be failing
+        if not t["queue_depth"]:  # nothing waits: only what is running now can still be failing
             running = [work for work, _ in t["turns"].values()]
-            t["failing"] = {work: since for work, since in t["failing"].items() if work in running}
+            t["failing"] = {work: failed for work, failed in t["failing"].items() if work in running}
+            t["replaced"] = {}
     elif PROGRESS.search(message):
         t["last_progress"] = ts
     else:
@@ -338,7 +349,7 @@ def evaluate(t: dict | None, unit: dict, now: float, journal_ok: bool, relay_ok:
             return "not_consuming", (f"work outstanding since {et(t['work_since'])} with no progress since "
                                      f"{et(since)}")
         # Failed work keeps its deadline: only a turn that began before it can still put it off.
-        since = min(t["failing"].values(), default=now)
+        since = min((since for since, _ in t["failing"].values()), default=now)
         if now - since > bound and not any(began - since <= bound for _, began in t["turns"].values()):
             return "not_consuming", (f"work outstanding since {et(t['work_since'])}, failed and retried, with "
                                      f"no lasting progress since {et(since)}")
