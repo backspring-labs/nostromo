@@ -275,6 +275,23 @@ def play(w, lines, until, start=T0):
     return states
 
 
+def throughout(lines, until, start=T0):
+    """The state around every line, not only on the minute: just after it, and just before the next.
+    Returns the changes, [(minutes from start, state)], so a gap between two lines can't hide between ticks."""
+    t, changes = cw.new_tracker("inv", start), []
+    lines = sorted(lines + pings(start, start + 60 * until), key=lambda line: line[0])
+    for line, after in zip(lines, [*(line[0] for line in lines[1:]), start + 60 * until]):
+        cw.feed(t, line[0], line[1])
+        for now in (line[0], max(line[0], after - 0.001)):
+            state = cw.evaluate(t, UP, now, True, True)[0]
+            if not changes or changes[-1][1] != state:
+                changes.append((round((now - start) / 60, 1), state))
+    return changes
+
+
+HEALTHY = [(0, "healthy")]
+
+
 def test_the_harness_log_holds_every_ending():
     assert set(ENDINGS) == {"ok", *FAILED, *STOPPED}
 
@@ -372,18 +389,73 @@ def test_a_turn_redirected_by_newer_messages_keeps_the_progress_it_made(how, tmp
 FAILED_ONCE = [admitted(T0 + 1), *turn(T0 + 2, T0 + 8, "error", depth=1)]
 
 
+# The replacement is claimed at once, across a tick (review of #88 at d575eca), or, the agent having
+# crashed three times in a minute, once the harness starts it again 5 min later.
+@pytest.mark.parametrize("cancelled, replaced", [(1200, 1201), (1199, 1201), (1199, 1500)])
 @pytest.mark.parametrize("how", STOPPED)
-def test_a_good_retry_that_is_redirected_stays_healthy(how, tmp_path):
+def test_a_good_retry_that_is_redirected_stays_healthy(how, cancelled, replaced, tmp_path):
     w = World(tmp_path)
-    lines = [*FAILED_ONCE, *working(T0 + 14, T0 + 1200, how, depth=1), *working(T0 + 1201, T0 + 1800, "ok")]
-    assert set(play(w, lines, 45).values()) == {"healthy"} and w.posted == []
+    lines = [*FAILED_ONCE, *working(T0 + 14, T0 + cancelled, how, depth=1), *working(T0 + replaced, T0 + 2400, "ok")]
+    assert set(play(w, lines, 55).values()) == {"healthy"} and w.posted == []
+    assert throughout(lines, 55) == HEALTHY
+
+
+@pytest.mark.parametrize("how", STOPPED)
+def test_a_replacement_that_never_arrives_is_caught_15_minutes_after_the_cancellation(how, tmp_path):
+    w = World(tmp_path)
+    lines = [*FAILED_ONCE, *working(T0 + 14, T0 + 1199, how, depth=1)]
+    states = play(w, lines, 90)
+    assert {states[k] for k in range(1, 35)} == {"healthy"} and {states[k] for k in range(35, 91)} == {"not_consuming"}
+    assert sum("is not consuming" in p for p in w.posted) == 1
+
+
+@pytest.mark.parametrize("how", STOPPED)
+def test_a_replacement_that_never_arrives_is_caught_while_other_conversations_succeed(how, tmp_path):
+    lines = [*FAILED_ONCE, *turn(T0 + 14, T0 + 20, "error", depth=1), *working(T0 + 30, T0 + 1199, how, depth=1)]
+    for k in range(8):  # the harness never takes it up again, though its agent works on
+        lines += working(T0 + 1210 + 600 * k, T0 + 1800 + 600 * k, "ok", depth=1, waiting=1, thread=f"{k:08x}")
+    states = play(World(tmp_path), lines, 95)
+    assert {states[k] for k in range(1, 36)} == {"healthy"} and {states[k] for k in range(41, 96)} == {"not_consuming"}
+
+
+@pytest.mark.parametrize("how", STOPPED)
+def test_a_redirected_retry_that_waits_behind_another_conversation_stays_healthy(how, tmp_path):
+    # The role's only agent takes up another conversation's work first, for half an hour.
+    lines = [*FAILED_ONCE, *working(T0 + 14, T0 + 1199, how, depth=2),
+             *working(T0 + 1201, T0 + 3000, "ok", depth=1, waiting=1, thread="bbbbbbbb"),
+             *working(T0 + 3001, T0 + 3600, "ok")]
+    assert set(play(World(tmp_path), lines, 75).values()) == {"healthy"} and throughout(lines, 75) == HEALTHY
+
+
+@pytest.mark.parametrize("how", STOPPED)
+def test_two_redirected_conversations_sharing_an_agent_stay_healthy(how, tmp_path):
+    # The one that waits is still waiting when the other, 20 min into its turn, is redirected as well.
+    lines = [*FAILED_ONCE, *working(T0 + 14, T0 + 1199, how, depth=2),
+             *working(T0 + 1201, T0 + 2399, how, depth=2, waiting=1, thread="bbbbbbbb"),
+             *working(T0 + 2401, T0 + 3000, "ok", depth=1, waiting=1),
+             *working(T0 + 3001, T0 + 3600, "ok", thread="bbbbbbbb")]
+    assert set(play(World(tmp_path), lines, 75).values()) == {"healthy"} and throughout(lines, 75) == HEALTHY
+
+
+@pytest.mark.parametrize("failures", [1, 2])
+@pytest.mark.parametrize("how", STOPPED)
+def test_awaiting_a_replacement_covers_other_work_only_if_that_failed_once(how, failures):
+    # One conversation fails, and waits while another's turn is redirected 20 min in, its replacement 5 min late.
+    lines = [admitted(T0 + 1)]
+    for k in range(failures):
+        lines += turn(T0 + 2 + 10 * k, T0 + 8 + 10 * k, "error", depth=2, waiting=1, thread="aaaaaaaa")
+    lines += working(T0 + 30, T0 + 1199, how, depth=2, waiting=1, thread="bbbbbbbb")
+    lines += working(T0 + 1500, T0 + 2000, "ok", depth=1, waiting=1, thread="bbbbbbbb")
+    lines += working(T0 + 2001, T0 + 2600, "ok", thread="aaaaaaaa")
+    changes = throughout(lines, 60)
+    assert changes == HEALTHY if failures == 1 else changes[1] == (20.0, "not_consuming")
 
 
 @pytest.mark.parametrize("how", STOPPED)
 def test_a_good_retry_redirected_again_and_again_stays_healthy(how, tmp_path):
     lines = [line for k in range(5) for line in working(T0 + 14 + 600 * k, T0 + 610 + 600 * k, how, depth=1)]
-    states = play(World(tmp_path), [*FAILED_ONCE, *lines, *working(T0 + 3014, T0 + 3600, "ok")], 70)
-    assert set(states.values()) == {"healthy"}
+    lines = [*FAILED_ONCE, *lines, *working(T0 + 3014, T0 + 3600, "ok")]
+    assert set(play(World(tmp_path), lines, 70).values()) == {"healthy"} and throughout(lines, 70) == HEALTHY
 
 
 @pytest.mark.parametrize("how", STOPPED)
@@ -424,8 +496,8 @@ WAITED = [admitted(T0 + 1), *turn(T0 + 2, T0 + 8, "error", depth=2, waiting=1, t
 
 
 def test_work_that_failed_once_and_waited_behind_another_conversation_stays_healthy(tmp_path):
-    states = play(World(tmp_path), [*WAITED, *working(T0 + 1801, T0 + 3000, "ok", thread="aaaaaaaa")], 60)
-    assert set(states.values()) == {"healthy"}
+    lines = [*WAITED, *working(T0 + 1801, T0 + 3000, "ok", thread="aaaaaaaa")]
+    assert set(play(World(tmp_path), lines, 60).values()) == {"healthy"} and throughout(lines, 60) == HEALTHY
 
 
 def test_work_that_waited_and_then_keeps_failing_is_caught_15_minutes_on(tmp_path):
@@ -486,6 +558,21 @@ def test_in_the_harnesss_own_log_a_replacement_takes_the_cancelled_turns_start()
     # Twice: a first turn, which fails; its retry, which is cancelled; and the replacement.
     for first, retry, replacement in (starts[:3], starts[3:6]):
         assert first[0] == first[1] and retry[0] == retry[1] and replacement[1] == retry[0] < replacement[0]
+
+
+def test_the_harnesss_own_redirections_stay_healthy_when_the_retry_was_long():
+    # The same log, with 20 min of work put into each retry before the message that redirects it. After a
+    # cancel-drain timeout the harness restarts its agent, and claims the replacement over a second later.
+    log, lines, later, admissions = HARNESS_LOG["after-one-failure"], [], 0, 0
+    for ts, message, cursor in log:
+        admissions += "admitted event" in message
+        if "admitted event" in message and admissions in (2, 4):
+            lines += [progress(ts + later + s) for s in range(0, 1200, 60)]
+            later += 1200
+        lines.append((ts + later, message, cursor))
+    gaps = [b[0] - a[0] for a, b in zip(lines, lines[5:]) if "cancel_drain_timeout" in a[1] and "agent_claimed" in b[1]]
+    assert len(gaps) == 1 and gaps[0] > 1
+    assert throughout(lines, 45, start=log[0][0]) == HEALTHY
 
 
 @pytest.mark.parametrize("run, later", [
