@@ -196,7 +196,11 @@ def prove(repo):
         git("commit", "-q", "--allow-empty", "-m", "a later push")
         git("push", "-q", "origin", "HEAD")
         later = git("rev-parse", "HEAD")[1]
-        refused("a merge of the head that was checked, after a later push", merge(good, sha=sha), "Head branch was modified", "Head branch is out of date")
+        for _ in range(30):  # GitHub's record of the pull request trails a push by a second or so
+            if must(api(f"repos/{repo}/pulls/{good}"))["head"]["sha"] == later:
+                break
+            time.sleep(1)
+        refused("a merge of the head that was checked, after a later push", merge(good, sha=sha), "Head branch was modified")
         refused("a merge of the later push before its own checks", merge(good, sha=later), *status)
         check("the later push's checks pass", set(finished(later).values()) == {"success"})
         ok, answer = merge(good, sha=later)
