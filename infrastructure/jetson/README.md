@@ -77,8 +77,9 @@ infrastructure/jetson/bin/upgrade.sh                    # backup -> off-host cop
   deafen (`LINK_FILTER=1`). comms-watch's own `tick_state()` and `deliver()` judge the crew's harness,
   fed by the real `nostromo-relay-mentions` against the throwaway Postgres, through one adapter,
   `rehearsal/comms/judge.py`. It seeds not_consuming (the stub stopped), not_receiving (the link
-  deafened), unreachable (the harness frozen), and a relay unreadable for one tick. Each must be
-  detected within a shortened bound, posted, read back as the owner, and recovered. A run in which the
+  deafened), unreachable (the harness frozen), and a relay unreadable for one tick. Each failure must be
+  detected within a shortened bound and recovered, with exactly one failure and one recovery posted and
+  read back as the owner, and nothing else posted in the whole run. A run in which the
   host slept is stopped as invalid. Evidence: `evidence/comms-watch-rehearsal-2026-12-21.md`.
 
 **Migrations are one-way.** A relay refuses to start on a schema with migrations it does not know (sqlx: `migration 54 was previously applied but is missing in the resolved migrations`, measured for 0.3.0 on 2026-12-20). Starting the old relay with `BUZZ_AUTO_MIGRATE=false` gets past that, but it cannot verify audit entries the new relay hashed, so don't.
