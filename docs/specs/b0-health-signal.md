@@ -234,12 +234,12 @@ ends, from the harness's own log lines.
   owner's approval. systemd called it active throughout. The owner saw both posts in `#nostromo`:
   unreachable, then recovered. Their times weren't noted. Ash was the same process afterwards, never
   restarted.
-- **An ordinary turn.** Between 22:02 and 22:12 the owner mentioned Brett, who answered, with no other
-  post by 22:12. A false `not_consuming` would come 15 min after the turn, so that part is
-  **not yet confirmed**.
-- **Not exercised live:** a `not_receiving` or `not_consuming` alert, and an ntfy push, which is sent
-  only when Buzz can't take a post. The first two were seeded on the rehearsal relay (step 2). No ntfy
-  push has been received yet.
+- **An ordinary turn.** Between 22:02 and 22:12 the owner mentioned Brett, who answered. By 22:33 the
+  owner had seen no other post, well past the 15 min a false `not_consuming` would take.
+- **The path to the owner's phone.** A test message, sent by hand from the Spark to the ntfy topic,
+  arrived.
+- **Not exercised live:** a `not_receiving` or `not_consuming` alert, seeded only on the rehearsal relay
+  (step 2); and comms-watch's own ntfy push, sent only when Buzz can't take a post, which is unit-tested.
 
 **The installers, tried on throwaway hosts** (2026-12-21, 21:14–21:22 ET, `3418c83`): Ubuntu 24.04 with real
 systemd, journald and polkit as the Spark, and 22.04 with real sshd and sudo as the Jetson, with no
