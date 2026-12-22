@@ -27,7 +27,7 @@ G5 adds: every silent-failure detection in exercise B, real or seeded, reaches t
 | What | At `debug` (Ash, Ripley, Dallas, Parker) | At `info` (Mother, Brett) |
 |---|---|---|
 | An event admitted for a turn | `admitted event — resolved session scope channel_id=… scope=thread:…` | **nothing** |
-| A turn finished | `agent_returned agent=0 outcome="ok"` | **nothing** |
+| A turn ended | `agent_returned agent=0 outcome="ok"`, and other wordings for the ways it can end otherwise (§2, "consuming") | failures only, at `warn` |
 | The connection alive | `sent ping to relay`, every 30 s | **nothing** |
 | The connection lost or regained | `relay connection lost — reconnecting…`, `connected to relay`, `subscribed to channel …` | the same, at `info` and `warn` |
 | Turn progress | `idle clock reset: tool call started` | nothing |
@@ -107,7 +107,7 @@ Three things are judged, each ok, failing or unknown:
 |---|---|---|
 | connection | `unreachable` | no `sent ping to relay` for 3 min, or a connection lost and not back for 3 min; or enabled, not paused and not running |
 | receiving | `not_receiving` | Each mention by an answered author, received after the harness started, is outstanding until an `admitted event` in its channel, at or after it (30 s clock slack), accounts for it. Failing once the **oldest** outstanding mention is 3 min old; later mentions never postpone it. |
-| consuming | `not_consuming` | Work is outstanding while an agent is claimed, the queue is non-empty, or an admission has had no dispatch after it. Failing when it has been outstanding 15 min with no progress (a tool call, a finished model call, a finished turn). New admissions never move the deadline. |
+| consuming | `not_consuming` | Work is outstanding while an agent is claimed, the queue is non-empty, or an admission has had no dispatch after it. Failing when it has been outstanding 15 min with no progress (a tool call, a finished model call, a turn that ended `ok`). New admissions never move the deadline. Any other ending (cancelled, timed out, agent lost, an error) frees the agent and isn't progress. Failed work that the harness requeues keeps its deadline: a turn's progress counts against it only if the turn began before it (#88, for #87). |
 
 - **The state** is the first failing one; else `degraded` if any evidence is missing; else `healthy`.
 - **All three need the journal.** An unreadable journal gives `degraded`: nothing fails and nothing
@@ -196,7 +196,8 @@ and one recovery posted and read back as the owner. Any other post in the run fa
 
 **Unit-tested only, not rehearsed:** paused, disabled and unwatched roles; ntfy; Buzz refusing a
 post; the watch's own blindness; a saved state that can't be used or saved, alone and together with
-failed Buzz, ntfy and journals; a harness restart; and progress keeping a long turn healthy.
+failed Buzz, ntfy and journals; a harness restart; progress keeping a long turn healthy; and every way a turn
+ends, from the harness's own log lines.
 
 ## 3. What this deliberately leaves out
 
@@ -223,9 +224,9 @@ failed Buzz, ntfy and journals; a harness restart; and progress keeping a long t
 **Before the service is activated** (the owner, 2026-12-21):
 1. the rehearsal's evidence is reviewed (#83, approved and merged 2026-12-21);
 2. the repeated notifications of #84 are corrected: **done**, merged in #85;
-3. **every way a turn ends is recognised (#87).** Not yet corrected: comms-watch counts a
-   turn as finished only when it ended `ok`. After a cancelled, timed-out or failed turn, an idle role
-   would read `not_consuming` 15 min later, a false alarm repeated hourly until its next successful turn;
+3. **every way a turn ends is recognised (#87).** Corrected in #88, awaiting review. As merged in #86,
+   a turn counted as finished only when it ended `ok`: after any other ending, an idle role would read
+   `not_consuming` 15 min later, and a message failing on every retry could read `healthy`;
 4. the owner approves the installation.
 
 **After it is installed, a deploy doesn't restart it.** `deploy-spark.sh` restarts a fixed list of
