@@ -129,15 +129,16 @@ def prove(repo):
         d = pathlib.Path(tmp) / "lab"
 
         def git(*args, quiet=True):
-            code, _, text = run("git", *args, cwd=d if d.exists() else tmp)
+            # The test repository is public: its commits carry no one's name or address.
+            code, _, text = run("git", "-c", "user.name=protection-lab", "-c", "user.email=protection-lab@example.invalid",
+                                *args, cwd=d if d.exists() else tmp)
             if quiet and code:
                 sys.exit(f"verify-main-protection: git {args[0]}: {text}")
             return code == 0, text
 
         # A known main, with the rules off while it is written, then on for everything after.
-        old = [r["id"] for r in must(api(f"repos/{repo}/rulesets")) if r["name"] == want["name"]]
-        for rid in old:
-            must(api(f"repos/{repo}/rulesets/{rid}", "DELETE"))
+        for r in must(api(f"repos/{repo}/rulesets")):
+            must(api(f"repos/{repo}/rulesets/{r['id']}", "DELETE"))
         git("clone", "-q", f"git@github.com:{repo}.git", "lab")
         git("checkout", "-q", "-B", "main")
         (d / ".github/workflows").mkdir(parents=True, exist_ok=True)
@@ -149,9 +150,11 @@ def prove(repo):
         git("push", "-q", "--force", "origin", "main")
         must(api(f"repos/{repo}/rulesets", "POST", want))
 
-        def pull(name, bad=False):
+        def pull(name):
             git("checkout", "-q", "-B", f"{name}-{stamp}", "main")
-            (d / ("FAIL" if bad else name)).write_text(stamp)
+            (d / {"bad": "FAIL"}.get(name, name)).write_text(stamp)
+            if name == "unchecked":
+                (d / ".github/workflows/ci.yml").unlink()
             git("add", "-A")
             git("commit", "-qm", name)
             git("push", "-q", "origin", "HEAD")
@@ -160,15 +163,17 @@ def prove(repo):
         status = ("status check",)
         good, sha = pull("good")
         refused("a merge before its checks finish", merge(good), *status)
-        bad, bad_sha = pull("bad", bad=True)
+        bad, bad_sha = pull("bad")
         check("the good pull request's checks pass", set(finished(sha).values()) == {"success"})
         check("the bad one's tests fail", finished(bad_sha).get("tests") == "failure")
         refused("a merge with a failing check", merge(bad), *status)
-        for context in ("tests", "secrets"):  # the same names, reported by someone other than GitHub Actions
-            must(api(f"repos/{repo}/statuses/{bad_sha}", "POST", {"state": "success", "context": context}))
-        refused("a merge on checks reported by hand", merge(bad), *status)
         code, _, text = run("gh", "pr", "merge", str(bad), "--repo", repo, "--merge", "--admin")
-        refused("the same merge with the admin override", (code == 0, text), "status check", "not mergeable", "rule")
+        refused("the same merge with the admin override", (code == 0, text), *status)
+        # It removes the workflow, so nothing real reports. Both checks are then reported by hand.
+        unchecked, unchecked_sha = pull("unchecked")
+        for context in ("tests", "secrets"):
+            must(api(f"repos/{repo}/statuses/{unchecked_sha}", "POST", {"state": "success", "context": context}))
+        refused("a merge on checks reported by hand", merge(unchecked), "not set by the expected GitHub app")
         refused("a squash merge", merge(good, "squash"), "not allowed", "allowed", "merge method")
         refused("a rebase merge", merge(good, "rebase"), "not allowed", "allowed", "merge method")
 
@@ -178,18 +183,26 @@ def prove(repo):
         git("reset", "-q", "--hard", "origin/main")
         git("commit", "-q", "--amend", "-m", "rewritten")
         refused("a force-push to main", git("push", "--force", "origin", "main", quiet=False), "force-push")
-        refused("deleting main", git("push", "origin", "--delete", "main", quiet=False), "delet")
+        refused("deleting main", git("push", "origin", "--delete", "main", quiet=False), "refusing to delete the current branch", "Cannot delete this branch")
+        # GitHub itself guards a default branch, so the rule is shown on another one, and then without it.
+        git("push", "-q", "origin", "origin/main:refs/heads/deletable")
+        also = {**want, "name": "deletable", "conditions": {"ref_name": {"include": ["refs/heads/deletable"], "exclude": []}}}
+        rid = must(api(f"repos/{repo}/rulesets", "POST", also))["id"]
+        refused("deleting another branch under the same rules", git("push", "origin", "--delete", "deletable", quiet=False), "Cannot delete this branch")
+        must(api(f"repos/{repo}/rulesets/{rid}", "DELETE"))
+        check("ALLOWED: deleting it once the rules are off it", git("push", "origin", "--delete", "deletable", quiet=False)[0])
 
         git("checkout", "-q", f"good-{stamp}")
         git("commit", "-q", "--allow-empty", "-m", "a later push")
         git("push", "-q", "origin", "HEAD")
         later = git("rev-parse", "HEAD")[1]
-        refused("a merge of the head that was checked, after a later push", merge(good, sha=sha), "Head branch was modified", "status check")
+        refused("a merge of the head that was checked, after a later push", merge(good, sha=sha), "Head branch was modified", "Head branch is out of date")
         refused("a merge of the later push before its own checks", merge(good, sha=later), *status)
         check("the later push's checks pass", set(finished(later).values()) == {"success"})
         ok, answer = merge(good, sha=later)
         check("ALLOWED: a merge commit of a green pull request", ok and answer.get("merged") is True, "" if ok else str(answer))
-        api(f"repos/{repo}/pulls/{bad}", "PATCH", {"state": "closed"})
+        for number in (bad, unchecked):
+            api(f"repos/{repo}/pulls/{number}", "PATCH", {"state": "closed"})
     check("the test repository's settings match the file", readback(repo))
     print(f"== {len(failed)} failed")
     return not failed
