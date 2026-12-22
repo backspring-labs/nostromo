@@ -56,6 +56,40 @@ only the broker account to start/stop `nostromo@mother` and `nostromo@brett`. It
 or Docker access. An interactive sudo prompt must be completed by the owner.
 The owner is added to the `nostromo` group for socket access; use a fresh SSH login afterward.
 
+**A client that already exists is checked, never changed.** Before it writes anything, preparation
+refuses one that has any role more or less than the script lists, and names the role. Correcting it is
+the owner's decision, in Keycloak. It reads the effective roles, so one that comes through a group or a
+composite counts, in both places a token needs a role: the service account and the client's scope
+mappings. Then it takes a fresh token for each client, and refuses if SquadOps reads `cycles:write` or
+`campaigns:control` in it. This does the same checks and changes nothing:
+
+```bash
+python3 "$C/infrastructure/spark/bin/prepare-campaign-auth.py" --check
+```
+
+### Taking `operator` off the review client (once)
+
+`campaign-review` was given `operator` on 2026-10-24 and no longer needs it (plan §2.13). Until it is off,
+preparation and `--check` refuse that client. As the owner, at a terminal, from the same clone:
+
+```bash
+python3 "$C/infrastructure/spark/bin/prepare-campaign-auth.py" --remove-operator
+```
+
+It prints each client's roles and what SquadOps permits it. It stops if any Campaign in SquadOps, the
+crew's or not, has started and isn't completed. Then it asks you to type `remove`, takes the role off
+the service account and the scope mappings, and prints everything again from fresh tokens.
+
+- **Expect** no `operator` or `cycles:write` under `campaign-review`, and the last line "Every client has
+  exactly the roles it should."
+- **Start no Campaign for ten minutes.** A token taken before the change keeps the role until it expires.
+- **Keep the output:** it is the evidence, and holds no key or token. squad-ops #2760 stays open until it
+  is recorded in `infrastructure/spark/evidence/`.
+- **If it stops part-way,** run it again. A token needs the role in both places, so one removal is
+  already enough to stop it.
+- **If SquadOps later refuses one of the crew's rulings,** answer that gate in SquadOps yourself. Don't
+  put the role back.
+
 The code it runs, the constitution, capability table and role prompts arrive with a
 [deploy](deployment.md). Running harnesses keep their persona until `rollout.sh` restarts them.
 Check `systemctl is-active nostromo-campaign-broker nostromo-campaign-watch
