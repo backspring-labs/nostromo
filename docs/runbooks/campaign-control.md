@@ -20,7 +20,7 @@ application; it does not make Nostromo GitHub the campaign database.
 | Polling, transition notices, factual closing record | Deterministic watcher | Read interface and Buzz publication |
 
 The broker has three separate private-key JWT clients: `campaign-operations`
-(`campaign-supervisor`), `campaign-review` (`campaign-supervisor`, `operator`), and
+(`campaign-supervisor`), `campaign-review` (`campaign-supervisor`), and
 `campaign-evidence` (`campaign-triage`). SquadOps bundles scopes into these roles. The broker
 exposes only its command allowlist; no raw API, generic cycle write, admin role, or owner
 override is exposed to the crew. OIDC keys are broker-only; access tokens stay in memory.

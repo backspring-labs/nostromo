@@ -204,9 +204,10 @@ To install or update it, copy just the two files. `COMMIT` is the merged commit 
 ```bash
 # On the Mac, from the repo. Note the sum it prints.
 COMMIT=...
-git archive -o /tmp/relay-mentions.tar "$COMMIT" infrastructure/jetson/bin/install-relay-mentions.sh infrastructure/jetson/bin/nostromo-relay-mentions
-shasum -a 256 /tmp/relay-mentions.tar
-ssh nano 'umask 077; cat > ~/relay-mentions.tar' < /tmp/relay-mentions.tar
+D=$(mktemp -d)   # private to you
+git archive -o "$D/relay-mentions.tar" "$COMMIT" infrastructure/jetson/bin/install-relay-mentions.sh infrastructure/jetson/bin/nostromo-relay-mentions
+shasum -a 256 "$D/relay-mentions.tar"
+ssh nano 'umask 077; cat > ~/relay-mentions.tar' < "$D/relay-mentions.tar"
 
 # On the Jetson. SUM is that sum: root checks its own copy, and unpacks it only if they match.
 sudo install -d -m 700 /root/relay-mentions
