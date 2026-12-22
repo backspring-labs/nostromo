@@ -1,14 +1,16 @@
 # Nostromo's release roadmap: 0.1 to 1.0
 
-**Status: PROPOSED, 2026-12-20; conflict 6 rewritten 2026-12-22. For the owner's adoption, which comes
-before any tag.** It comes from the owner's direction of 2026-12-20, and it amends one line of the
-[1.0 commissioning plan](nostromo-1-0-commissioning-plan.md) §2.12 (conflict 1 below). Adopting it
-is decision D-N20. Nothing here is tagged, and no release is declared complete, until its evidence
-is read.
+**Status: adopted by the merge of PR #70, and a proposal until then (decision D-N20).** It comes from
+the owner's direction of 2026-12-20. On 2026-12-22 the owner supported it in principle, and asked for
+it back for final adoption, corrected and reviewed again. It amends one line of the
+[1.0 commissioning plan](nostromo-1-0-commissioning-plan.md), §2.12, in the same pull request
+(conflict 1 below). Adopting it tags nothing and declares no release.
 
 ## What a release is here
 
-- **A release is a name for evidence, not for a deploy.** Deploys stay per commit
+- **A release is demonstrated capability,** shown against its acceptance criteria below. Merged work
+  alone never makes one.
+- **It names evidence, not a deploy.** Deploys stay per commit
   (`/opt/nostromo/releases/<sha>`, `RELEASE.json`, `releases.jsonl`; `docs/runbooks/deployment.md`),
   and a deploy needs no version. A tag marks the merged commit on which a release's acceptance
   evidence was read.
@@ -42,7 +44,7 @@ are its §7.
 |---|---|---|---|---|---|
 | **0.1 Governed crew foundation** | N0a, N0b, N1 and the gap-assessment gate | **N0a:** the Buzz rebuild, the README's command, the stale copy removed. **N0b:** B0's five conditions (§2.2), CI for the suite, `main`'s protection verified in the isolated test repository, `GOVERNANCE.md` and `AGENTS.md`, the Constitution 1.0 loaded by every active role (shown in the launch logs), and the operative conflicts resolved. **N1:** the crew's half of the matrix with live readings, the answer to squad-ops #2760, the crew's baseline cost and throughput for gate item 6, #3's probe, and the owner's pre-link checks. **The gate:** the owner's ruling on its six items. | G5 (B0), G9 (the crew's half), G10 (the Constitution), G11 (#3) | none | B0, #3; squad-ops #3531, #2760 |
 | **0.2 Durable engineering organization** | N2 | `crewctl work` with D-N2's App: its authority checks and the seven negative tests (§2.1). The three contracts. The budget ledger with admission, reservation, failing closed and each turn's exposure bounded (§2.10). One price table, with Claude session reporting. Credit validation, then the old Dallas path disabled. | G3 (§2.1's done-when, in part), G7 (the ledger's measures begin) | 0.1; the owner's Console and App steps | #16 is not due until B |
-| **0.3 Controlled engineering** | N3 (with N3L alongside, never as a condition) | §2.6's structural controls on both repositories, with negative tests and a production readback. The guard manifest and `CODEOWNERS`. The workspace with lease admission (#1's admission half). D-N15's execution boundary. Implementing roles kept away from held-out material. | G6 (the controls), G4 (admission half) | 0.2; the owner's settings; gate item 3's ruling; squad-ops #3538, #3601 (the place to work; #3537 closed as docs only) | #1 (admission half) |
+| **0.3 Controlled engineering** | N3 (with N3L alongside, never as a condition) | §2.6's structural controls on both repositories, with negative tests and a production readback. The guard manifest and `CODEOWNERS`. The workspace with lease admission (#1's admission half). D-N15's execution boundary. Implementing roles kept away from held-out material. | G6 (the controls), G4 (admission half) | 0.2; the owner's settings; gate item 3's final approval (conflict 6); squad-ops #3538, #3601 (the place to work; #3537 closed as docs only) | #1 (admission half) |
 | **0.4 Guided engineering and Exercise A** | N4, N5 | The engineering loop on real issues, rungs 1–3: Ripley files, Parker or Lambert implements on a card, Dallas reviews the commit, the owner merges, a lane deploys rung 3. Exercise A passed. #56's bounded measurement. The broker re-read against the 2.11 API. The delegation draft begun. The crew-side lines of 2.11.0's floor read. | G1 (A), G6 (a non-author approval on every crew merge so far), G5 (#56) | 0.3 | #56; squad-ops #3539, #3540 |
 | **0.5 Operational independence and Exercise B** | N6, N7 | The broker's deploy command, with the crew's own failed deploy, rollback and recovery. #16. The restart drill, the reboot and the backup. Dallas's identity built for R1 and D8. Exercise B passed, with Mother measured and B0's signal live. | G1 (B), G3 (one Spark reboot recovered from the record), G5 (Mother inside the bound through B; every detection reached the owner), G12 (the deploy command) | 0.4; squad-ops #3532 (the route) | #16; squad-ops #3532, #3533, #3536 |
 | **0.6 Independent evaluation and Exercise C** | N8 | #1 complete before C's pre-registration. Held-out custody and Dallas's play under the gate's design. Exercise C passed. | G1 (C), G4 (#1 in full) | 0.5; squad-ops #3541, #3534, #3535 | #1 |
@@ -65,46 +67,81 @@ Versioning follows authority, because authority is what Nostromo governs:
 The Constitution keeps its own version (1.0, adopted 2026-12-15), and every Constitution change ships
 in at least a minor Nostromo release.
 
-## Mechanics, at the first tag
+## Mechanics, from the first release
 
 1. **`CHANGELOG.md` starts at 0.1.** Each section is written from the merged pull requests, with an
    evidence index that links each acceptance row to its record.
-2. **The version markers move with the tag, in the release pull request.** These are
-   `pyproject.toml` `version` and `.plugin/plugin.json` `version`. A test checks that they equal the
-   newest tag's version, once a tag exists. SquadOps's markers drifted (squad-ops #336, #789); this
-   test stops that here.
-3. **The owner creates the tag and the GitHub release** on the merged commit.
+2. **The release pull request raises the version, before its tag exists.** It adds the version's
+   section to the changelog, and sets both version markers to it: `pyproject.toml` `version` and
+   `.plugin/plugin.json` `version`.
+3. **The owner creates the tag and the GitHub release** on the merged commit. Tags read `v0.1.0`,
+   `v0.2.0` and so on.
+4. **Two checks, because a release is first pending and then complete.** They come with the first
+   release pull request.
+
+   | Check | Runs | Passes when |
+   |---|---|---|
+   | **Pending** | On every pull request, and on `main` | Both markers agree. They equal the newest tag, or they are above it and the changelog has their section |
+   | **Completed** | On the tag, once the owner has pushed it | Both markers equal the tag, the changelog has its section and evidence index, and the commit is on `main` |
+
+   - **The first never waits for a tag.** So it holds up neither the release pull request nor what is
+     merged before the owner tags.
+   - **The second can't stop a tag that already exists.** It reports a wrong one, and the owner
+     decides.
+   - **What they are for:** SquadOps's markers drifted (squad-ops #336, #789).
 
 ## Conflicts with the adopted plan
 
-1. **§2.12 says "`v1.0.0` on the commit live at graduation, with a changelog from then."** Tags from
-   0.1, and a changelog from 0.1, change that line. **Proposed amendment:** "Nostromo's own releases
-   follow [the release roadmap](nostromo-release-roadmap.md): 0.1 to 0.9 name evidence read at each
-   step, and `v1.0.0` is the commit live at graduation." Graduation's meaning is unchanged.
-2. **The markers already read `0.1.0`,** set when the repository was scaffolded, not by any release.
-   The roadmap doesn't treat that as 0.1. The markers are reset at the first release pull request,
-   or left where they are and checked from then on. **Until the owner tags, `0.1.0` claims nothing.**
+1. **§2.12 said "`v1.0.0` on the commit live at graduation, with a changelog from then." Resolved by
+   amending it.** PR #70 changes that line of the plan to: "**Nostromo's own releases (D-N20)** follow
+   [the release roadmap](nostromo-release-roadmap.md), with version tags and a changelog from 0.1.
+   0.1 to 0.9 each name capability shown against acceptance evidence this plan already asks for.
+   `v1.0.0` is kept for the commit live at graduation." No earlier release weakens a graduation row,
+   or stands in for one.
+2. **The markers already read `0.1.0`. Resolved: that isn't a release.** They were set when the
+   repository was scaffolded, and existing markers establish no historical release (the owner,
+   2026-12-22). 0.1 exists once the owner tags `v0.1.0`.
 3. **N3L sits beside N3.** Lambert's activation is off the critical path, and "graduation must not
-   depend on it" (plan §2, §2.14). No release lists it as acceptance. If she is active, her
+   depend on it" (plan §2, §2.14). **She is a prerequisite of no release.** If she is active, her
    qualification is reported in the release notes.
 4. **Exercise windows.** A tag never falls inside one (plan §7, from N7). The roadmap's 0.5 to 0.9
    are cut between attempts.
 5. **The release names are labels, not claims.** For example, "Operational independence" at 0.5
    doesn't mean the crew is independent for every row. The stage of each matrix row stays the
    matrix's reading (2.11 §4; squad-ops #3531).
-
-6. **Gate item 3 would change how 0.3 is met on squad-ops, and it touches the merge executor.** SquadOps's
-   change-control design (revision 2, 2026-12-21) waits for the owner's ruling.
-   - **What changes:** one required check, from an App of its own, reads who wrote and pushed a commit, which
-     paths it touches, and who reviewed that exact commit. The plan's §2.6 asks for the same results from
-     GitHub's own settings: a required approval, voided by a later push. Once the owner rules, §2.6's
-     squad-ops column is amended to match, and 0.3 is accepted on §2.6 as it then stands.
-   - **What has to be settled with it:** both plans set a bounded merge delegation at graduation (2.11's §5
-     and D10; §2.6 and D-N5 here). Here it runs through the merge executor, built before graduation with its
-     grant off. The design lets no App of the operator's merge into `main`, and doesn't mention the delegation.
-   - **The roadmap chooses neither.**
-   - **A stale reference, to correct in the plan:** D-N15 cites "squad-ops #3537/#3538's workspace", which is
+6. **Gate item 3 changes how 0.3 is met on squad-ops, and touches the merge executor. The owner has
+   given the direction; the design isn't approved yet.** The design is SquadOps's
+   `docs/plans/2-11-change-control-design.md`, at revision 2.
+   - **Release authority (the owner's preferred direction, 2026-12-22):** a separate releases
+     repository that only the owner controls.
+     - The owner alone publishes official releases, creates or changes release tags, replaces release
+       artifacts and authorizes publication. That holds after graduation too.
+     - The crew may prepare a release, assemble its evidence, validate its artifacts and recommend
+       publication.
+     - An unofficial release page could still appear in the development repository. The owner accepts
+       that risk in principle, provided the official place is unmistakable, and an unauthorized
+       publication is detected and reported.
+   - **The merge delegation stays as D-N5 and 2.11's D10 set it.** The design lets no App of the
+     operator's merge into `main`, and doesn't mention the delegation. An amendment went to SquadOps on
+     2026-12-22, as a proposal that awaits the owner's approval:
+     - No crew identity that implements or reviews may merge.
+     - The merge executor is deterministic, and has an identity of its own, apart from every crew role.
+     - It is built and tested before graduation. Its production delegation stays off through
+       commissioning and exercise D.
+     - Only the owner's explicit grant, at graduation, turns on bounded authority for the routine
+       changes it names.
+     - Independent review of the exact head, the required checks, the protected paths, an audit record
+       and immediate revocation all still apply.
+     - It can't approve its own changes.
+     - Publishing releases, security-sensitive changes, governance changes and privileged operations
+       stay the owner's.
+     - The lanes' temporary privileges end at the handover, and never pass to the crew.
+   - **Review, merge, deployment and publication stay four separate authorizations.**
+   - **What closes it:** the owner's final approval of SquadOps's consolidated design. The plan's §2.6 is
+     then amended for squad-ops, where one required check would read who wrote, pushed and reviewed a
+     commit. 0.3 is accepted on §2.6 as it then stands. No setting or permission changes before that.
+   - **A stale reference, to correct with it:** D-N15 cites "squad-ops #3537/#3538's workspace", which is
      now squad-ops #3601.
 
-None of these adds a graduation requirement. Conflict 1 needs the owner's ruling. Conflict 6 is the gate's.
-Conflicts 2–5 are how the roadmap stays inside the plan.
+None of these adds a graduation requirement or weakens one. Conflicts 1 and 2 are resolved here, and 3 to 5
+are how the roadmap stays inside the plan. Conflict 6 stays open until the owner approves the design.

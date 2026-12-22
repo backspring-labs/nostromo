@@ -51,6 +51,8 @@ It is not measured by the size or the capability of the crew.
     - the executor's binding and revocation;
     - a durable path for lessons;
     - a configuration record for each attempt.
+
+    §2.12's line on Nostromo's own releases was amended by D-N20 (PR #70).
 - **What it reads:**
   - the Platform Spec, the Bootstrap Plan and the Operating Model;
   - the manifests in `crew/`, the campaign broker and the runtime;
@@ -819,8 +821,9 @@ economics show one is necessary.
 - **After Lambert's activation:** the mechanics move from Parker to Lambert. Every other assignment
   stays.
 - **No merge while a release is open:** it is one of the delegation's conditions.
-- **Nostromo's own releases:** `v1.0.0` on the commit live at graduation, with a changelog from
-  then.
+- **Nostromo's own releases (D-N20)** follow [the release roadmap](nostromo-release-roadmap.md), with
+  version tags and a changelog from 0.1. 0.1 to 0.9 each name capability shown against acceptance
+  evidence this plan already asks for. `v1.0.0` is kept for the commit live at graduation.
 - **Done when:** the crew prepares a 2.11.x release candidate with its evidence, by whichever
   arrangement is in force, and the owner tags it (G8).
 
@@ -1364,6 +1367,7 @@ never needed to build what the crew needs to use its delegated authority.
 | D-N14 | Approved: Parker's $70 kept for at least one complete measured cycle after Lambert's activation | §2.10 |
 | D-N18 | 2026-12-15: 1.0 is SquadOps only. Other Backspring projects are set aside for now; authority over SquadOps implies none over another project. | §0, `GOVERNANCE.md` §1 |
 | D-N19 | 2026-12-15: the governance amendment, from the owner's governance and hygiene guidance as reviewed. Adopted: a root `GOVERNANCE.md` now, with decision rights and each rule's maturity (documented, adopted, enforced, verified); the Constitution at 1.0; the item fields and work classes in `crewctl work` and the ledger; a check on self-generated work; learning that isn't self-modification; an `AGENTS.md` for the sessions that change this repository. Not adopted: separate policy and contract files and schemas (the tracking issue and the writer's validation serve), and cross-project governance (D-N18). | §2.1, §2.10, §2.11, §4, G10 |
+| D-N20 | Supported in principle on 2026-12-22, and adopted by the merge of PR #70: the evidence-based release roadmap, 0.1 to 1.0. A release is demonstrated capability, not merged work. Existing version markers establish no release. `v1.0.0` is the commit live at graduation. No graduation row is weakened, and Lambert is a prerequisite of none. | §2.12, [the roadmap](nostromo-release-roadmap.md) |
 
 **Placed by the owner's amendments, not separately ruled:**
 - B0's acceptance (§2.2);
