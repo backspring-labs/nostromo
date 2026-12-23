@@ -120,8 +120,8 @@ in at least a minor Nostromo release.
      owner can write to.
      - The owner alone creates, moves or deletes a release tag, starts a publication and completes it. That
        holds after graduation too.
-     - Once a release is published, nobody can replace its files, the owner included. So they are checked
-       first.
+     - Once a release is published, nobody can replace its files or move its tag there, the owner included.
+       So they are checked first.
      - The crew may prepare a release, assemble its evidence, validate its artifacts and recommend
        publication. That is the owner's direction of the same day. The design doesn't repeat it.
      - An unofficial release page could still appear in the development repository. The owner accepts that
@@ -129,7 +129,7 @@ in at least a minor Nostromo release.
        detected and reported. The design looks for one at each pull request event there, once a day and at
        each publication, and opens an issue for the owner.
    - **The merge executor,** approved as a design only: built and independently tested before graduation, and
-     off. D-N5 and 2.11's D10 still set the delegation's bounds.
+     off. D-N5's conditions and 2.11's D10 hold, and the owner sets the delegation's bounds at graduation.
      - It is a small program with an identity of its own, in a repository only the owner can write to. No
        model runs in it.
      - No crew identity that writes or reviews a change can merge one, before the handover or after it.
@@ -151,10 +151,11 @@ in at least a minor Nostromo release.
      | Who approves a change to `main` | Always somebody other than its author (§2.6) | One required check decides. The owner's own changes need nobody else. Nor do a lane's on an unprotected path, until the handover (the owner's ruling of 2026-12-21) |
      | Who merges | The owner and, once granted, the executor (§2.6) | The lanes too, until the handover |
      | While a release is open | The executor doesn't merge (§2.6, §2.12) | Not named |
-     | Material architecture | Stays the owner's (2.11's D10; GOVERNANCE.md §3) | Not named among what stays the owner's |
-     | Where the executor is, and who builds it | On the broker's pattern (§2.6), and built by Nostromo (§5) | In SquadOps's owner-only repository |
+     | Material architecture | Stays the owner's (§0, as in 2.11's D10) | Not named among what stays the owner's |
+     | Where the executor is, and who builds it | On the broker's pattern (§2.6), and built by Nostromo (§5) | In SquadOps's owner-only repository. No builder is named |
      | What its record holds | Also the merge commit, and later the deployed revision (§2.6) | Neither is named |
      | The operator-branch check | A control that §2.6 counts on | Removed, once the new check is required |
+     | When a writing identity is added | Not before the controls are verified on both repositories (§2.6) | The lanes get theirs before `main` is restricted (its §4) |
 
      - **One more, from 2.11's plan (§5):** a rollback that restores a backup needs the owner's approval each
        time. §2.6 says that a rollback to the known-good revision needs none.

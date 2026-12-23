@@ -38,7 +38,7 @@ release.
 
 | What | Ready when |
 |---|---|
-| Merging #97: the steps for the GitHub App (D-N17), and the checks before linking the Claude credits (plan §2.14) | Now. The small corrections its review asked for are made, and it asked for no further review |
+| Merging #97: the steps for the GitHub App (D-N17), and the checks before linking the Claude credits (plan §2.14) | Now. The one correction its review asked for is made, and it asked for no further review |
 | Creating that App, and making those read-only checks | #97 is merged |
 | Applying #92's ruleset to `main`, then reading it back | Now. #92 is merged |
 | Merging #70 (this page and the roadmap) and #99 (the removal) | Each has an outside review at its exact head |
@@ -129,7 +129,7 @@ None is met. A row is read once, at N11. This table shows how far its evidence h
 | G3 Durable state and restart | none | §2.1's done-when; one reboot recovered |
 | G4 Counted isolation | none; #1 is open | #1 in full before C |
 | G5 Communication and Mother | B0's five conditions met | Mother's bound through B; every detection reaching the owner |
-| G6 Structural governance | squad-ops: required checks, and namespace rulesets (verified for Ripley and Parker only, DEV-006). Nostromo: a ruleset proved in an isolated repository, not applied (#92) | §2.6's controls on both repositories, as amended for squad-ops, with negative tests and a readback; a planted defect caught; WP-7's probes |
+| G6 Structural governance | squad-ops: required checks, and namespace rulesets (verified for Ripley and Parker only, DEV-006). Nostromo: a ruleset proved in an isolated repository, not applied (#92) | §2.6's controls on both repositories, as amended for squad-ops, with negative tests and a readback; a non-author approval on every crew merge; a planted defect caught; WP-7's probes |
 | G7 Economics | Provider-side caps; budget-watch at exhaustion (reading 3) | The ledger, admission, the monthly reconciliation, the measures, a 3.0 forecast |
 | G8 Release preparation | none | A 2.11.x candidate prepared by the crew |
 | G9 Planning | The crew's half joined the matrix (PR #69), and the owner approved gate item 6 on its figures | An adopted 2.11.x patch plan |
