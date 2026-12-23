@@ -7,6 +7,21 @@ REPO="${1:?usage: install-campaign-control.sh REPO STAGING}"
 STAGING="${2:?usage: install-campaign-control.sh REPO STAGING}"
 [[ $(id -u) == 0 ]] || { echo "run as root; no changes made" >&2; exit 1; }
 [[ -f "$STAGING/config.json" ]] || { echo "prepare-campaign-auth.py must succeed first" >&2; exit 1; }
+# The key each client will have after this, staged or already installed, has to be the one that preparation checked
+# against the realm. With another, the broker couldn't sign in.
+python3 - "$STAGING" <<'PY'
+import json, pathlib, subprocess, sys
+staging=pathlib.Path(sys.argv[1])
+clients=json.loads((staging/'config.json').read_text())['clients']
+for role in ('control','review','read'):
+    key=staging/(role+'.pem')
+    if not key.is_file():
+        key=pathlib.Path('/etc/nostromo/secrets/campaign-'+role+'.pem')
+    pem=subprocess.run(['openssl','pkey','-in',str(key),'-pubout'],capture_output=True,text=True).stdout
+    public=''.join(line for line in pem.splitlines() if not line.startswith('---'))
+    if not public or public!=clients.get(role,{}).get('public_key'):
+        raise SystemExit(f"config.json wasn't prepared with the key at {key}. Run prepare-campaign-auth.py again; no changes made")
+PY
 getent group nostromo >/dev/null
 OWNER_USER="$(python3 - "$STAGING/config.json" <<'PY'
 import json, pathlib, pwd, sys
