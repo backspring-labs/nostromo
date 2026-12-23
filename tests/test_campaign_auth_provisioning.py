@@ -381,7 +381,7 @@ def test_it_waits_until_no_older_token_is_taken_and_only_then_reads_the_clients_
     assert spark.slept == [(12 * 60, 2)]  # both grants had gone by then
     said = capsys.readouterr().out
     assert said.index("Removed operator from its scope mappings") < said.index("\nWaiting until ") < said.index(
-        "SquadOps's box was held throughout, since 2026-12-22 16:55:42 EST") < said.rindex("campaign-review\n")
+        "SquadOps's box was held throughout, since " + provisioning.clock(NOW - 258)) < said.rindex("campaign-review\n")
 
 
 def test_a_run_with_nothing_left_to_remove_waits_as_well(spark, monkeypatch, capsys):
