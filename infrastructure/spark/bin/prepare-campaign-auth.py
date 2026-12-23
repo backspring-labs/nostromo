@@ -315,12 +315,13 @@ def remove_operator(args, config):
         short_tokens(config)
         kc = connect(args)
         _, until = box_held(config, HOLD, since)  # last, because the others take their time
-    looked, removed = time.time(), []
+    args.begun, looked, removed = bool(grants), time.time(), []
     try:  # nothing is printed between that look and the change, because a paused terminal would hold the change up
         for place, found in grants.items():
             kc("DELETE", places[place], found)
             removed.append(place)
     finally:
+        waiting = time.time() + WAIT
         evidence("")
         evidence(f"At {clock(looked)} no Campaign was running, and SquadOps's box was held, since {clock(since)} "
                  f"and until {clock(until)}.")
@@ -329,7 +330,6 @@ def remove_operator(args, config):
     if not grants:
         evidence(client_id + " has no operator grant of its own left to remove. An earlier run may have just removed it, "
                  "so this waits too.")
-    waiting = time.time() + WAIT
     after = everything(connect(args))
     meant = {(f"/users/{client_id}/realmRoles", "operator"), (f"/scopeMappings/{client_id}/roles", "operator")} & (before - after)
     others = changes(before - meant, after, lambda path: KINDS.get(path[1], "other settings of the realm"))
@@ -365,6 +365,7 @@ def main():
     mode.add_argument("--channels", nargs="+", help="decision channel UUIDs, not names")
     mode.add_argument("--check", action="store_true")
     mode.add_argument("--remove-operator", action="store_true")
+    p.set_defaults(begun=False)  # whether --remove-operator has come to its change
     args = p.parse_args()
     os.umask(0o077)
     staging = Path(args.staging)
@@ -389,14 +390,12 @@ def main():
             say("After:")
         wrong += report(connect(args), args, config, say)
     except (Exception, KeyboardInterrupt) as e:
-        untouched = "Nothing was changed" in reason(e)
         print(whole("\nStopped: ", {reason(e)}), file=sys.stderr, flush=True)
         for text, names in wrong:
             say("WRONG  " + text, names)
         if args.remove_operator:
-            say("Stopped before the end" + (", with nothing changed." if untouched else "."))
-            if not untouched:
-                log("Anything done is marked Removed above, and --check shows where it stands. It is safe to run this again.")
+            say("Stopped before the end" + (". A removal may be missing above." if args.begun else ", with nothing changed."))
+            log("--check shows where it stands. It is safe to run this again.")
         return 1
     say("")
     for text, names in wrong or [("Every client has exactly the roles it should.", ())]:

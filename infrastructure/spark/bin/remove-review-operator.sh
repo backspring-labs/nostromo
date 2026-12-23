@@ -16,15 +16,15 @@ umask 077
 commit=$1 name="operator-removal-$(date +%Y-%m-%d-%H%M%S)"
 private="$HOME/.config/nostromo/$name-private.log" evidence="$PWD/$name.txt"
 mkdir -p "$HOME/.config/nostromo"
-finish() {  # the evidence first: once the window is closed, whatever prints there fails, and that ends this
-  trap '' HUP  # for awk
+keep() {  # what ssh shows, and once ssh has ended, the evidence in it. Closing the window ends ssh, but nothing in here
+  trap '' HUP INT TERM
+  kept=0; tee "$private" || kept=$?
   marked=$(LC_ALL=C awk '{ sub(/\r$/, ""); sub(/.*\r/, "") } sub(/^EVIDENCE  /, "")' "$private")
   [ -z "$marked" ] || printf 'Nostromo at %s\n%s\n' "$commit" "$marked" > "$evidence"
-  echo "Private, never to be published: $private"
+  echo "Private, never to be published: $private"  # after that, because it fails once the window is closed
   [ -z "$marked" ] || echo "The evidence, to publish: $evidence"
+  return "$kept"
 }
-trap finish EXIT
-trap : HUP  # a closed window hangs up more than once. That ends ssh and tee, and this goes on to save the evidence
 ssh -t jladd@spark "commit=$commit; $(cat <<'SPARK'
 set -euo pipefail
 own=$(mktemp -d); clone=$(sudo mktemp -d /var/tmp/nostromo-root.XXXXXX)
@@ -43,4 +43,4 @@ ended=0; python3 "$clone/infrastructure/spark/bin/prepare-campaign-auth.py" --re
 echo "SquadOps's box isn't given back. The hold ends by itself within the hour, and nobody should end it sooner."
 exit "$ended"
 SPARK
-)" | tee "$private"; exit  # on this line: bash reads as it goes, and an update may change this file during the wait
+)" | keep; exit  # on this line: bash reads as it goes, and an update may change this file during the wait

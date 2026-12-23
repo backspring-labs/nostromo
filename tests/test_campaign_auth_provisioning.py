@@ -38,6 +38,7 @@ class Realm:
 
     def __init__(self):
         self.clients, self.writes, self.composites = {}, [], {}
+        self.now, self.wrote_at = lambda: 0, 0
         self.people = {"squadops-admin": {"admin", "viewer"}, "squadops-supervisor": {"campaign-supervisor"}}
         self.about, self.settings = {"squadops-admin": {"email": "before@private.example"}}, {}
         self.scope_mappings = [{"clientScope": "offline_access", "roles": ["offline_access"]}]
@@ -73,6 +74,7 @@ class Realm:
                 return [] if path.endswith("/groups") else {"realmMappings": [{"id": "r-" + r, "name": r} for r in sorted(roles)]}
         if method != "GET":
             self.writes.append((method, path, body))
+            self.wrote_at = self.now()
         named = {c.body["id"]: c for c in self.clients.values()}
         parts = path.strip("/").split("/")
         out = lambda roles: [{"name": r} for r in sorted(roles)]
@@ -144,7 +146,7 @@ MAY_SAY = re.compile("|".join([
     rf"SquadOps's box was held throughout, since {AT}\. This doesn't give it back: the hold ends by itself, at {AT}\.",
     "WRONG  SquadOps's box was not held throughout, so a Campaign may have begun while an older token still worked",
     rf"WRONG  {CLIENT}: (?:not in the realm|SquadOps permits it {NAMES}|(?:extra|missing) in its (?:service account|scope mappings|fresh token): {NAMES})",
-    r"Every client has exactly the roles it should\.", r"Stopped before the end(?:|, with nothing changed)\."]))
+    r"Every client has exactly the roles it should\.", r"Stopped before the end(?:\. A removal may be missing above|, with nothing changed)\."]))
 
 
 @pytest.fixture
@@ -196,6 +198,7 @@ def spark(tmp_path, monkeypatch, signing_key, capsys):
     def sleep(seconds):
         s.slept.append((seconds, len(realm.writes)))
         s.clock += seconds
+    realm.now = lambda: s.clock
     monkeypatch.setattr(provisioning, "API", API)
     monkeypatch.setattr(provisioning, "connect", lambda args: realm)
     monkeypatch.setattr(provisioning.time, "time", lambda: s.clock)
@@ -206,7 +209,7 @@ def spark(tmp_path, monkeypatch, signing_key, capsys):
 
     def run(*mode):
         monkeypatch.setattr(provisioning.sys, "argv", ["prepare-campaign-auth.py", "--staging", str(staging), *mode])
-        slept, printed = len(s.slept), capsys.readouterr()
+        began, printed = s.clock, capsys.readouterr()
         try:
             code = provisioning.main()
         finally:
@@ -218,7 +221,7 @@ def spark(tmp_path, monkeypatch, signing_key, capsys):
         assert not [line for line in lines if len(line) == 1 and line[0].startswith(provisioning.MARK)]  # a key pressed before it would hide it
         if mode == ("--remove-operator",):
             assert [line for line in s.evidence if not MAY_SAY.fullmatch(line)] == []
-            assert code or sum(seconds for seconds, _ in s.slept[slept:]) >= 720  # no success without the whole wait
+            assert code or s.clock - max(began, realm.wrote_at) >= 720  # no success without the whole wait
         else:
             assert s.evidence == []
         return code
@@ -452,9 +455,13 @@ def test_a_run_after_one_that_was_cut_off_waits_in_full_however_long_tokens_last
     said = "\n".join(spark.evidence)
     assert (f"At {provisioning.clock(NOW)} no Campaign was running, and SquadOps's box was held, since {provisioning.clock(NOW - 258)} "
             f"and until {provisioning.clock(NOW + 3600)}.\nRemoved operator from its service account\n") in said
-    assert said.count("Removed operator") == gone and said.endswith("\nStopped before the end.")
+    assert said.count("Removed operator") == gone and said.endswith("\nStopped before the end. A removal may be missing above.")
     spark.life = life
     spark.box_taken_again()
+    if gone == 2:
+        with pytest.MonkeyPatch.context() as until_then:
+            cut_off(spark, until_then)
+            assert spark.run("--remove-operator") == 1 and spark.evidence[-1] == "Stopped before the end, with nothing changed."
     assert spark.run("--remove-operator") == 0
     assert spark.slept == [(720, 2)] and len(spark.asked) == 3 - gone
     left = {2: ["campaign-review has no operator grant of its own left to remove. An earlier run may have just removed it, so this waits too."],
@@ -510,23 +517,35 @@ def test_the_box_is_held_for_45_minutes_at_the_change_however_long_the_campaigns
     assert len(spark.realm.writes) == (2 if removed else 0)
 
 
-def test_a_paused_terminal_does_not_hold_up_the_change(spark, monkeypatch):
+@pytest.mark.parametrize("pause", [80, 3000])
+def test_a_paused_terminal_holds_up_neither_the_change_nor_the_wait(spark, monkeypatch, pause):
     # Measured: Ctrl-S stops the program at the next line it prints, until the owner goes on. The last look has to be recent at the change.
     overprivileged(spark)
-    spark.lease, removed_at, pause, whole = held(600), [], [3000], provisioning.whole
+    pauses, whole = [pause], provisioning.whole
 
     def paused(*line):
-        spark.clock += pause.pop() if spark.asked and pause else 0
+        spark.clock += pauses.pop() if spark.asked and pauses else 0
         return whole(*line)
     monkeypatch.setattr(provisioning, "whole", paused)
-
-    def keycloak(*request):
-        removed_at.extend([spark.clock] * (request[0] == "DELETE"))
-        return spark.realm(*request)
-    monkeypatch.setattr(provisioning, "connect", lambda args: keycloak)
     assert spark.run("--remove-operator") == 0
-    assert removed_at == [NOW, NOW] and not pause
+    assert len(spark.realm.writes) == 2 and spark.realm.wrote_at == NOW and not pauses
     assert any(line.startswith(f"At {provisioning.clock(NOW)} no Campaign was running") for line in spark.evidence)
+    assert sum(seconds for seconds, _ in spark.slept) == max(0, 720 - pause)
+
+
+def test_a_removal_that_was_not_reported_is_not_ruled_out(spark, monkeypatch):
+    # As when the owner takes a paused terminal for a stuck one and presses Ctrl-C.
+    review, whole = overprivileged(spark), provisioning.whole
+
+    def interrupted(*line):
+        if len(spark.realm.writes) == 2 and not interrupts:
+            interrupts.append(1)
+            raise KeyboardInterrupt
+        return whole(*line)
+    interrupts = []
+    monkeypatch.setattr(provisioning, "whole", interrupted)
+    assert spark.run("--remove-operator") == 1 and "operator" not in review.held | review.allowed
+    assert spark.evidence[-1] == "Stopped before the end. A removal may be missing above."
 
 
 @pytest.mark.parametrize("each, in_time", [(990, True), (991, False)])

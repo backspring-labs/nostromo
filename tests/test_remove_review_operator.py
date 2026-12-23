@@ -49,21 +49,30 @@ def stands_in(tmp_path_factory):
     return bin, squadops
 
 
-def close_the_window(command, home, after):
-    """Run it at a terminal of its own, and close that once `after` is saved, as a window closed during the wait does. What
-    is still printed then fails. Its programs are told more than once that it hung up: by the system, and by a shell."""
+def cut_off(command, folder, saved, close, tell):
+    """Run it at a terminal of its own, and end it once `saved` is in the log, as in the middle of the wait. When a window is
+    closed, the system tells its first program, and the others once that has ended. A shell in the window tells them all."""
     window, inside = pty.openpty()
+    os.set_blocking(window, False)
     done = subprocess.Popen(**command, stdin=inside, stdout=inside, stderr=inside, preexec_fn=lambda: fcntl.ioctl(0, termios.TIOCSCTTY, 0))
     os.close(inside)
     until = time.time() + 20
-    while not any(after in log.read_text() for log in home.glob(".config/nostromo/*")) and time.time() < until:
+    while not any(saved in log.read_text() for log in folder.glob("home/.config/nostromo/*")) and time.time() < until:
         time.sleep(0.01)
-    os.close(window)
-    until = time.time() + 20
-    while done.poll() is None and time.time() < until:
+    if close:
+        os.close(window)
+    until = time.time() + 10
+    while not any(kept.read_text().endswith("\n") for kept in folder.glob("operator-removal-*")) and time.time() < until:
         with contextlib.suppress(OSError):
-            os.killpg(done.pid, signal.SIGHUP)
+            os.killpg(done.pid, tell or 0)
+        with contextlib.suppress(OSError):  # an open window shows all there is, and macOS keeps a program from ending until then
+            close or os.read(window, 65536)
         time.sleep(0.001)
+    with contextlib.suppress(OSError):  # whatever is left of it, so that no test leaves anything running
+        os.killpg(done.pid, signal.SIGKILL)
+    if not close:
+        os.close(window)
+    done.wait(20)
     return done
 
 
@@ -72,18 +81,21 @@ def remove(tmp_path, stands_in):
     (bin, squadops), did, script, home = stands_in, tmp_path / "did", tmp_path / SCRIPT.name, tmp_path / "home"
     script.write_text(SCRIPT.read_text())
 
-    def run(removal, commit=COMMIT, closes=None, **env):
+    def run(removal, commit=COMMIT, ends=None, **env):
         (tmp_path / "removal.py").write_text(f"import os, sys\nopen(os.environ['DID'], 'a').write('removal ' + sys.argv[1] + '\\n')\n{removal}\n")
         command = {"args": ["bash", str(script), *([commit] if commit else [])], "cwd": tmp_path, "start_new_session": True, "env": {
             **os.environ, "HOME": str(home), "PATH": f"{bin}:{os.environ['PATH']}", "DID": str(did), "SQUADOPS": str(squadops), "REMOVAL": str(tmp_path / "removal.py"),
             "SCRIPT": str(script), **env}}
-        done = close_the_window(command, home, closes) if closes else subprocess.run(**command, capture_output=True, text=True)
+        done = cut_off(command, tmp_path, **ends) if ends else subprocess.run(**command, capture_output=True, text=True)
         done.did = did.read_text().splitlines() if did.exists() else []
         done.password = Path(f"{did}.password")
         done.evidence = [f.read_bytes().decode() for f in tmp_path.glob("operator-removal-*")]  # with any return left in it
         done.log = [f.read_text() for f in home.glob(".config/nostromo/*")]
         return done
-    return run
+    yield run
+    for line in did.read_text().splitlines() if did.exists() else []:
+        if line.startswith("fetched "):  # its copy of the commit: a run that is cut off here can't always delete it
+            shutil.rmtree(line.split(" to ")[1], ignore_errors=True)
 
 
 def test_it_takes_the_box_then_removes_and_leaves_the_box_held(remove):
@@ -110,13 +122,16 @@ def test_the_password_is_the_last_one_in_the_file_and_is_never_an_argument_or_pr
     assert "a=b$c" not in "".join([*done.did, done.stdout, done.stderr, *done.evidence, *done.log])
 
 
-@pytest.mark.parametrize("ends, closes", [("", None), ("sys.exit(1)", None), ("os.kill(os.getpid(), 9)", None), ("import time; time.sleep(30)", "  nothing")],
-                         ids=["done", "stopped", "killed", "window closed"])
-def test_only_the_marked_lines_are_evidence_and_all_the_rest_stays_in_a_private_log(remove, ends, closes):
+@pytest.mark.parametrize("then, ends", [
+    ("", None), ("sys.exit(1)", None), ("os.kill(os.getpid(), 9)", None),
+    *(("import time; time.sleep(30)", {"saved": "  nothing", "close": close, "tell": tell})
+      for close, tell in [(True, None), (True, signal.SIGHUP), (False, signal.SIGINT), (False, signal.SIGTERM)])],
+    ids=["done", "stopped", "killed", "window closed", "window with a shell closed", "interrupted", "terminated"])
+def test_only_the_marked_lines_are_evidence_and_all_the_rest_stays_in_a_private_log(remove, then, ends):
     # A terminal ends each line with a return as well. "x" is a key pressed meanwhile, which stands before the next line.
     lines = ["  Jo Private", "\r" + provisioning.MARK + "Before:", "Stopped: alice@private.example", "  " + provisioning.MARK + "Jo Private",
              "x" + provisioning.MARK + "Jo Private", "\r" + provisioning.MARK, "x\r" + provisioning.MARK + "  nothing"]
-    done = remove(f"sys.stdout.write({chr(13) + chr(10)!r}.join({lines + ['']!r})); sys.stdout.flush()\n{ends}", closes=closes)
+    done = remove(f"sys.stdout.write({chr(13) + chr(10)!r}.join({lines + ['']!r})); sys.stdout.flush()\n{then}", ends=ends)
     assert done.evidence == [f"Nostromo at {COMMIT}\nBefore:\n\n  nothing\n"]
     log, = done.log
     for private in ("jos-private-spark", "jos private squad ops", "alice@private.example", "Jo Private"):
@@ -135,6 +150,17 @@ def test_the_private_log_is_the_owners_alone_and_outside_the_current_folder(remo
 def test_without_a_line_for_it_there_is_no_evidence(remove):
     done = remove("sys.exit('no staged signing key: /home/jos-private/review.pem')")
     assert done.returncode == 1 and done.evidence == [] and "to publish" not in done.stdout
+
+
+def test_a_log_that_was_not_saved_whole_makes_it_a_failure(remove, tmp_path, monkeypatch):
+    # As on a full disk. Once a window is closed, tee can't show the rest either, and what it saved still counts.
+    tee = tmp_path / "bin/tee"
+    tee.parent.mkdir()
+    tee.write_text(f'#!/bin/sh\n"{shutil.which("tee")}" "$@"\nexit 1\n')
+    tee.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{tee.parent}:{os.environ['PATH']}")
+    done = remove(REMOVED)
+    assert done.returncode == 1 and done.evidence == [f"Nostromo at {COMMIT}\nRemoved operator from its service account\n"]
 
 
 def test_a_copy_it_may_no_longer_delete_does_not_make_it_a_failure(remove):
