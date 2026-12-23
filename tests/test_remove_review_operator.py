@@ -1,8 +1,14 @@
 """The owner's one command for the live removal: it takes SquadOps's box and never gives it back, and it keeps what is
 published apart from the rest. The removal itself is tested in test_campaign_auth_provisioning.py."""
+import contextlib
+import fcntl
 import os
+import pty
 import shutil
+import signal
 import subprocess
+import termios
+import time
 from pathlib import Path
 
 import pytest
@@ -28,14 +34,6 @@ echo "holds: the operator holds the box: alice@private.example"
 '''
 TAKES = "squadops box lease acquire --for 1h --reason maintenance: no Campaign may begin. Let this run out by itself"
 REMOVED = f"print({provisioning.MARK + 'Removed operator from its service account'!r}, flush=True)"
-WINDOW_CLOSED = """
-import pathlib, time
-log, = pathlib.Path.home().glob(".config/nostromo/*")
-until = time.time() + 20
-while "  nothing" not in log.read_text() and time.time() < until:  # as in the wait: the lines have long been saved
-    time.sleep(0.01)
-os.killpg(0, 1)
-"""
 
 
 @pytest.fixture(scope="module")
@@ -51,16 +49,35 @@ def stands_in(tmp_path_factory):
     return bin, squadops
 
 
+def close_the_window(command, home, after):
+    """Run it at a terminal of its own, and close that once `after` is saved, as a window closed during the wait does. What
+    is still printed then fails. Its programs are told more than once that it hung up: by the system, and by a shell."""
+    window, inside = pty.openpty()
+    done = subprocess.Popen(**command, stdin=inside, stdout=inside, stderr=inside, preexec_fn=lambda: fcntl.ioctl(0, termios.TIOCSCTTY, 0))
+    os.close(inside)
+    until = time.time() + 20
+    while not any(after in log.read_text() for log in home.glob(".config/nostromo/*")) and time.time() < until:
+        time.sleep(0.01)
+    os.close(window)
+    until = time.time() + 20
+    while done.poll() is None and time.time() < until:
+        with contextlib.suppress(OSError):
+            os.killpg(done.pid, signal.SIGHUP)
+        time.sleep(0.001)
+    return done
+
+
 @pytest.fixture
 def remove(tmp_path, stands_in):
     (bin, squadops), did, script, home = stands_in, tmp_path / "did", tmp_path / SCRIPT.name, tmp_path / "home"
     script.write_text(SCRIPT.read_text())
 
-    def run(removal, commit=COMMIT, **env):
+    def run(removal, commit=COMMIT, closes=None, **env):
         (tmp_path / "removal.py").write_text(f"import os, sys\nopen(os.environ['DID'], 'a').write('removal ' + sys.argv[1] + '\\n')\n{removal}\n")
-        done = subprocess.run(["bash", str(script), *([commit] if commit else [])], capture_output=True, text=True, cwd=tmp_path, env={
+        command = {"args": ["bash", str(script), *([commit] if commit else [])], "cwd": tmp_path, "start_new_session": True, "env": {
             **os.environ, "HOME": str(home), "PATH": f"{bin}:{os.environ['PATH']}", "DID": str(did), "SQUADOPS": str(squadops), "REMOVAL": str(tmp_path / "removal.py"),
-            "SCRIPT": str(script), **env}, start_new_session=True)
+            "SCRIPT": str(script), **env}}
+        done = close_the_window(command, home, closes) if closes else subprocess.run(**command, capture_output=True, text=True)
         done.did = did.read_text().splitlines() if did.exists() else []
         done.password = Path(f"{did}.password")
         done.evidence = [f.read_bytes().decode() for f in tmp_path.glob("operator-removal-*")]  # with any return left in it
@@ -93,12 +110,13 @@ def test_the_password_is_the_last_one_in_the_file_and_is_never_an_argument_or_pr
     assert "a=b$c" not in "".join([*done.did, done.stdout, done.stderr, *done.evidence, *done.log])
 
 
-@pytest.mark.parametrize("ends", ["", "sys.exit(1)", "os.kill(os.getpid(), 9)", WINDOW_CLOSED], ids=["done", "stopped", "killed", "window closed"])
-def test_only_the_marked_lines_are_evidence_and_all_the_rest_stays_in_a_private_log(remove, ends):
-    # A terminal ends each line with a return as well. "x" is a key pressed during the wait.
-    lines = ["  Jo Private", provisioning.MARK + "Before:", "Stopped: alice@private.example", "  " + provisioning.MARK + "Jo Private",
-             "x" + provisioning.MARK + "Jo Private", provisioning.MARK, provisioning.MARK + "  nothing"]
-    done = remove(f"sys.stdout.write({chr(13) + chr(10)!r}.join({lines + ['']!r})); sys.stdout.flush()\n{ends}")
+@pytest.mark.parametrize("ends, closes", [("", None), ("sys.exit(1)", None), ("os.kill(os.getpid(), 9)", None), ("import time; time.sleep(30)", "  nothing")],
+                         ids=["done", "stopped", "killed", "window closed"])
+def test_only_the_marked_lines_are_evidence_and_all_the_rest_stays_in_a_private_log(remove, ends, closes):
+    # A terminal ends each line with a return as well. "x" is a key pressed meanwhile, which stands before the next line.
+    lines = ["  Jo Private", "\r" + provisioning.MARK + "Before:", "Stopped: alice@private.example", "  " + provisioning.MARK + "Jo Private",
+             "x" + provisioning.MARK + "Jo Private", "\r" + provisioning.MARK, "x\r" + provisioning.MARK + "  nothing"]
+    done = remove(f"sys.stdout.write({chr(13) + chr(10)!r}.join({lines + ['']!r})); sys.stdout.flush()\n{ends}", closes=closes)
     assert done.evidence == [f"Nostromo at {COMMIT}\nBefore:\n\n  nothing\n"]
     log, = done.log
     for private in ("jos-private-spark", "jos private squad ops", "alice@private.example", "Jo Private"):

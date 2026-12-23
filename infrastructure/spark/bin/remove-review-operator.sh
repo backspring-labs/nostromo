@@ -16,12 +16,15 @@ umask 077
 commit=$1 name="operator-removal-$(date +%Y-%m-%d-%H%M%S)"
 private="$HOME/.config/nostromo/$name-private.log" evidence="$PWD/$name.txt"
 mkdir -p "$HOME/.config/nostromo"
-finish() {
+finish() {  # the evidence first: once the window is closed, whatever prints there fails, and that ends this
+  trap '' HUP  # for awk
+  marked=$(LC_ALL=C awk '{ sub(/\r$/, ""); sub(/.*\r/, "") } sub(/^EVIDENCE  /, "")' "$private")
+  [ -z "$marked" ] || printf 'Nostromo at %s\n%s\n' "$commit" "$marked" > "$evidence"
   echo "Private, never to be published: $private"
-  marked=$(LC_ALL=C awk '{ gsub(/\r/, "") } sub(/^EVIDENCE  /, "")' "$private")
-  [ -z "$marked" ] || { printf 'Nostromo at %s\n%s\n' "$commit" "$marked" > "$evidence"; echo "The evidence, to publish: $evidence"; }
+  [ -z "$marked" ] || echo "The evidence, to publish: $evidence"
 }
 trap finish EXIT
+trap : HUP  # a closed window hangs up more than once. That ends ssh and tee, and this goes on to save the evidence
 ssh -t jladd@spark "commit=$commit; $(cat <<'SPARK'
 set -euo pipefail
 own=$(mktemp -d); clone=$(sudo mktemp -d /var/tmp/nostromo-root.XXXXXX)

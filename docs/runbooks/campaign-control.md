@@ -122,12 +122,13 @@ sudo password, to copy that commit to where only root can change it. Then, in or
 7. **It prints each client again from fresh tokens.** It never gives the box back, however it ends: the hold
    ends by itself when its hour is up.
 
-**Until the hold has ended by itself, nobody else may do either of these, another administrator included.** The
-check after the wait finds it out only afterwards, and can't prevent it.
+**Until the hold has ended by itself, nobody else may do either of these, another administrator included:**
 - **Give the box back, or take it again for a shorter time.** Only the account that holds it can, and that is
-  `squadops-admin`. So nobody else signs in to SquadOps as that account for this.
-- **Change how long SquadOps's tokens last.** It mustn't have been shortened earlier that day either, because a token
-  from before that could outlast the wait. SquadOps's realm file has set ten minutes in every version.
+  `squadops-admin`. So nobody else signs in to SquadOps as that account for this. The check after the wait finds it
+  out only afterwards, and can't prevent it.
+- **Change how long SquadOps's tokens last.** SquadOps's realm file has set ten minutes in every version. A token keeps
+  the life it was given, so one from before a shortening could outlast the wait, and nothing here can find that out. If
+  it was shortened that day, wait for the old life and two minutes more before running this.
 
 What to expect, and what to do:
 - **All is well** if two differences are listed and no others, "gone  /scopeMappings/campaign-review/roles: operator" and
@@ -138,7 +139,7 @@ What to expect, and what to do:
   change before going on. Keycloak's admin console shows what it is now.
 - **If the box wasn't held throughout,** that is `WRONG` too. Look at every Campaign in SquadOps: one may have begun
   while an older token still worked.
-- **It saves two files, and says where:**
+- **It saves two files, and says where.** Closing the window stops it, and still leaves both:
   - **The evidence,** in the current folder. It holds the commit, times, counts, the two grants, and the names of
     clients, roles and permissions that the tool lists. Any other name is only counted, as "1 not named here". squad-ops
     #2760 stays open until it is recorded in `infrastructure/spark/evidence/`.

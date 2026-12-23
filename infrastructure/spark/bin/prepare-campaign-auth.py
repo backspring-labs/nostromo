@@ -66,7 +66,7 @@ KINDS = {"clients": "clients", "clientScopes": "client scopes", "clientScopeMapp
 
 def whole(text, names=()):
     """A line with everything in it. What a server named stays on that one line, so that none can pass for the evidence."""
-    return text + ", ".join(sorted(names)).replace("\n", " ")
+    return text + " ".join(", ".join(sorted(names)).splitlines())
 
 
 def log(text, names=()):
@@ -75,9 +75,10 @@ def log(text, names=()):
 
 def evidence(text, names=()):
     """One line to publish. `text` is only ever this code's own words, numbers and times. Anything that a server named comes
-    in `names`: what isn't in PUBLIC is counted here, and named only in the line after it, which isn't published."""
+    in `names`: what isn't in PUBLIC is counted here, and named only in the line after it, which isn't published. It starts
+    with a return, because the terminal shows a key that is pressed meanwhile, and the mark has to come first."""
     others = set(names) - PUBLIC
-    print(MARK + whole(text, set(names) & PUBLIC) + (" and " if others and set(names) & PUBLIC else "")
+    print("\r" + MARK + whole(text, set(names) & PUBLIC) + (" and " if others and set(names) & PUBLIC else "")
           + (f"{len(others)} not named here" if others else ""), flush=True)
     if others:
         log(text, names)
@@ -255,9 +256,10 @@ def box_held(config, seconds, since=None):
 def short_tokens(config):
     """Refuse while SquadOps's tokens last longer than the wait covers."""
     _, _, issued, expires = permissions(API(config), "review")
-    if expires - issued > LIFE:
-        raise Refused(f"a token lasts {(expires - issued) / 60:g} minutes here, and this covers only ones of up to {LIFE // 60}. "
-                      "Nothing was changed")
+    if (lasts := expires - issued) > LIFE:
+        raise Refused(f"a token lasts {lasts / 60:g} minutes here, and this covers only ones of up to {LIFE // 60}. If that is "
+                      f"shortened, wait {lasts // 60 + 2} minutes after it before running this again: a token from before keeps "
+                      "its longer life. Nothing was changed")
 
 
 def everything(kc):
@@ -313,12 +315,17 @@ def remove_operator(args, config):
         short_tokens(config)
         kc = connect(args)
         _, until = box_held(config, HOLD, since)  # last, because the others take their time
-    evidence("")
-    evidence(f"At {clock(time.time())} no Campaign is running, and SquadOps's box is held, since {clock(since)} "
-             f"and until {clock(until)}.")
-    for place, found in grants.items():
-        kc("DELETE", places[place], found)
-        evidence("Removed operator from its " + place)
+    looked, removed = time.time(), []
+    try:  # nothing is printed between that look and the change, because a paused terminal would hold the change up
+        for place, found in grants.items():
+            kc("DELETE", places[place], found)
+            removed.append(place)
+    finally:
+        evidence("")
+        evidence(f"At {clock(looked)} no Campaign was running, and SquadOps's box was held, since {clock(since)} "
+                 f"and until {clock(until)}.")
+        for place in removed:
+            evidence("Removed operator from its " + place)
     if not grants:
         evidence(client_id + " has no operator grant of its own left to remove. An earlier run may have just removed it, "
                  "so this waits too.")
@@ -332,11 +339,11 @@ def remove_operator(args, config):
         evidence("  " + line)
     for place in changes(before - meant, after, lambda path: "/".join(path[:4])):
         log("    ", {place})
-    evidence(f"Waiting until {clock(waiting)}, always {WAIT // 60} minutes. By then SquadOps takes no token from before this.")
+    evidence(f"Waiting until {clock(waiting)}, always {WAIT // 60} minutes. By then SquadOps takes no token from before this, "
+             f"if it lasts {LIFE // 60} minutes or less.")
     log("SquadOps launches no Campaign meanwhile. Leave this open.")
     while (left := waiting - time.time()) > 0:  # again if the clock is set back, because SquadOps goes by it too
         time.sleep(left)
-    log("")  # whatever was typed during the wait stands on the line before this
     wrong = [("not part of the removal, in " + kind, ()) for kind in others]
     _, start, end = box(config)
     if start == since and end >= waiting:  # SquadOps keeps that time when the box is renewed, not when it is taken again

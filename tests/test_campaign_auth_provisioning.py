@@ -134,13 +134,13 @@ KIND = "(?:clients|client scopes|groups|people|roles|scope mappings|service acco
 MAY_SAY = re.compile("|".join([
     "", "Before:", "After:", CLIENT, rf"  (?:service account |scope mappings  |fresh token     |SquadOps permits) {NAMES}",
     rf"  token issued     {AT}, for \d+ min",
-    rf"At {AT} no Campaign is running, and SquadOps's box is held, since {AT} and until {AT}\.",
+    rf"At {AT} no Campaign was running, and SquadOps's box was held, since {AT} and until {AT}\.",
     "Removed operator from its (?:service account|scope mappings)",
     r"campaign-review has no operator grant of its own left to remove\. An earlier run may have just removed it, so this waits too\.",
     r"The whole realm was compared, before and after: \d+ settings and grants\. What changed:", "  nothing",
     "  gone  /(?:users/campaign-review/realmRoles|scopeMappings/campaign-review/roles): operator",
     rf"(?:  |WRONG  )not part of the removal, in {KIND}: \d+ gone, \d+ new",
-    rf"Waiting until {AT}, always 12 minutes\. By then SquadOps takes no token from before this\.",
+    rf"Waiting until {AT}, always 12 minutes\. By then SquadOps takes no token from before this, if it lasts 10 minutes or less\.",
     rf"SquadOps's box was held throughout, since {AT}\. This doesn't give it back: the hold ends by itself, at {AT}\.",
     "WRONG  SquadOps's box was not held throughout, so a Campaign may have begun while an older token still worked",
     rf"WRONG  {CLIENT}: (?:not in the realm|SquadOps permits it {NAMES}|(?:extra|missing) in its (?:service account|scope mappings|fresh token): {NAMES})",
@@ -212,8 +212,10 @@ def spark(tmp_path, monkeypatch, signing_key, capsys):
         finally:
             now = capsys.readouterr()
             sys.stdout.write(printed.out + now.out), sys.stderr.write(printed.err + now.err)  # for the test to read
-        # As the owner's script takes it from what is printed: whole lines, by how they begin.
-        s.evidence = [line.removeprefix(provisioning.MARK) for line in (now.out + now.err).split("\n") if line.startswith(provisioning.MARK)]
+        # As the owner's script takes it from what is printed: by how a line begins, after the last return in it.
+        lines = [line.rsplit("\r", 1) for line in (now.out + now.err).split("\n")]
+        s.evidence = [line[-1].removeprefix(provisioning.MARK) for line in lines if line[-1].startswith(provisioning.MARK)]
+        assert not [line for line in lines if len(line) == 1 and line[0].startswith(provisioning.MARK)]  # a key pressed before it would hide it
         if mode == ("--remove-operator",):
             assert [line for line in s.evidence if not MAY_SAY.fullmatch(line)] == []
             assert code or sum(seconds for seconds, _ in s.slept[slept:]) >= 720  # no success without the whole wait
@@ -447,7 +449,10 @@ def test_a_run_after_one_that_was_cut_off_waits_in_full_however_long_tokens_last
     with pytest.MonkeyPatch.context() as until_then:
         cut_off(spark, until_then)
         assert spark.run("--remove-operator") == 1 and len(spark.realm.writes) == gone
-    assert spark.evidence[-1] == "Stopped before the end."
+    said = "\n".join(spark.evidence)
+    assert (f"At {provisioning.clock(NOW)} no Campaign was running, and SquadOps's box was held, since {provisioning.clock(NOW - 258)} "
+            f"and until {provisioning.clock(NOW + 3600)}.\nRemoved operator from its service account\n") in said
+    assert said.count("Removed operator") == gone and said.endswith("\nStopped before the end.")
     spark.life = life
     spark.box_taken_again()
     assert spark.run("--remove-operator") == 0
@@ -457,9 +462,9 @@ def test_a_run_after_one_that_was_cut_off_waits_in_full_however_long_tokens_last
     assert [line for line in spark.evidence if line.startswith(("Removed", "campaign-review has"))] == left
 
 
-@pytest.mark.parametrize("life", [601, 900, 3600])
+@pytest.mark.parametrize("life, wait", [(601, 12), (900, 17), (3600, 62)])
 @pytest.mark.parametrize("when", ["before", "while the owner decides", "after a run that was cut off"])
-def test_tokens_that_last_longer_than_the_wait_covers_stop_it(spark, capsys, life, when):
+def test_tokens_that_last_longer_than_the_wait_covers_stop_it(spark, capsys, life, wait, when):
     overprivileged(spark)
     if when == "after a run that was cut off":
         with pytest.MonkeyPatch.context() as until_then:
@@ -473,7 +478,9 @@ def test_tokens_that_last_longer_than_the_wait_covers_stop_it(spark, capsys, lif
     done = len(spark.realm.writes)
     assert spark.run("--remove-operator") == 1
     assert len(spark.realm.writes) == done and spark.slept == []
-    assert f"a token lasts {life / 60:g} minutes here, and this covers only ones of up to 10. Nothing was changed" in capsys.readouterr().err
+    # Once they are shortened, a run at once would wait too short a time for an older one, and couldn't know.
+    assert (f"a token lasts {life / 60:g} minutes here, and this covers only ones of up to 10. If that is shortened, wait {wait} minutes after it before "
+            "running this again: a token from before keeps its longer life. Nothing was changed") in capsys.readouterr().err
 
 
 @pytest.mark.parametrize("deciding, code", [(300, 0), (301, 1)])
@@ -501,6 +508,25 @@ def test_the_box_is_held_for_45_minutes_at_the_change_however_long_the_campaigns
     spark.answer = answer
     assert spark.run("--remove-operator") == (0 if removed else 1)
     assert len(spark.realm.writes) == (2 if removed else 0)
+
+
+def test_a_paused_terminal_does_not_hold_up_the_change(spark, monkeypatch):
+    # Measured: Ctrl-S stops the program at the next line it prints, until the owner goes on. The last look has to be recent at the change.
+    overprivileged(spark)
+    spark.lease, removed_at, pause, whole = held(600), [], [3000], provisioning.whole
+
+    def paused(*line):
+        spark.clock += pause.pop() if spark.asked and pause else 0
+        return whole(*line)
+    monkeypatch.setattr(provisioning, "whole", paused)
+
+    def keycloak(*request):
+        removed_at.extend([spark.clock] * (request[0] == "DELETE"))
+        return spark.realm(*request)
+    monkeypatch.setattr(provisioning, "connect", lambda args: keycloak)
+    assert spark.run("--remove-operator") == 0
+    assert removed_at == [NOW, NOW] and not pause
+    assert any(line.startswith(f"At {provisioning.clock(NOW)} no Campaign was running") for line in spark.evidence)
 
 
 @pytest.mark.parametrize("each, in_time", [(990, True), (991, False)])
@@ -639,13 +665,13 @@ def test_the_evidence_of_a_removal_in_full(spark):
         *client("campaign-review", "campaign-supervisor, operator", usual + ", cycles:write", 0),
         *client("campaign-evidence", "campaign-triage", "campaigns:read", 0),
         "",
-        f"At {at(0)} no Campaign is running, and SquadOps's box is held, since {provisioning.clock(NOW - 258)} and until {at(60)}.",
+        f"At {at(0)} no Campaign was running, and SquadOps's box was held, since {provisioning.clock(NOW - 258)} and until {at(60)}.",
         "Removed operator from its service account",
         "Removed operator from its scope mappings",
         f"The whole realm was compared, before and after: {size} settings and grants. What changed:",
         "  gone  /scopeMappings/campaign-review/roles: operator",
         "  gone  /users/campaign-review/realmRoles: operator",
-        f"Waiting until {at(12)}, always 12 minutes. By then SquadOps takes no token from before this.",
+        f"Waiting until {at(12)}, always 12 minutes. By then SquadOps takes no token from before this, if it lasts 10 minutes or less.",
         f"SquadOps's box was held throughout, since {provisioning.clock(NOW - 258)}. This doesn't give it back: the hold ends by itself, at {at(60)}.",
         "",
         "After:",
@@ -692,7 +718,11 @@ def test_anything_else_that_changed_meanwhile_is_counted_and_is_a_failure(spark,
     assert sum(line.startswith("  gone") for line in spark.evidence) == 2
 
 
-PRIVATE = ["alice@private.example", "Jo Private", "0777-private\n" + provisioning.MARK + "Jo Private"]
+PRIVATE = ["alice@private.example", "Jo Private", *("0777-private" + end + provisioning.MARK + "Jo Private" for end in "\n\r")]
+
+
+def on_one_line(name):
+    return name.replace("\n", " ").replace("\r", " ")
 
 
 @pytest.mark.parametrize("name", PRIVATE)
@@ -729,7 +759,7 @@ def test_a_private_role_or_permission_is_counted_in_the_evidence_and_named_only_
     assert "  SquadOps permits campaigns:supervise, cycles:read and 1 not named here" in spark.evidence
     assert "WRONG  campaign-review: extra in its fresh token: 1 not named here" in spark.evidence
     assert "rivate" not in "\n".join(spark.evidence)
-    assert "WRONG  campaign-review: extra in its fresh token: " + name.replace("\n", " ") in log
+    assert "WRONG  campaign-review: extra in its fresh token: " + on_one_line(name) in log
 
 
 @pytest.mark.parametrize("name", PRIVATE)
@@ -742,7 +772,7 @@ def test_why_it_stopped_is_only_in_the_log(spark, capsys, name, private):
     overprivileged(spark)
     private(spark, name)
     assert spark.run("--remove-operator") == 1
-    assert name.replace("\n", " ") in capsys.readouterr().err
+    assert on_one_line(name) in capsys.readouterr().err
     assert spark.evidence[-1].startswith("Stopped before the end") and "rivate" not in "\n".join(spark.evidence)
 
 
