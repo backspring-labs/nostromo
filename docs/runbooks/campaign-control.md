@@ -56,16 +56,43 @@ only the broker account to start/stop `nostromo@mother` and `nostromo@brett`. It
 or Docker access. An interactive sudo prompt must be completed by the owner.
 The owner is added to the `nostromo` group for socket access; use a fresh SSH login afterward.
 
-**A client that already exists is checked, never changed.** Before it writes anything, preparation
-refuses one that has any role more or less than the script lists, and names the role. Correcting it is
-the owner's decision, in Keycloak. It reads the effective roles, so one that comes through a group or a
-composite counts, in both places a token needs a role: the service account and the client's scope
-mappings. Then it takes a fresh token for each client, and refuses if SquadOps reads `cycles:write` or
-`campaigns:control` in it. This does the same checks and changes nothing:
+**A client that already exists is checked, never changed.** Before it makes anything, preparation
+refuses one that has any role more or less than the script lists, or whose signing key isn't staged or
+isn't the one registered. It names everything it finds. Correcting a role is the owner's decision, in
+Keycloak. It reads the effective roles, so one that comes through a group or a composite counts, in both
+places a token needs a role: the service account and the client's scope mappings. Then it takes a fresh
+token for each client, and refuses if SquadOps reads `cycles:write` or `campaigns:control` in it. This
+checks the same and changes nothing:
 
 ```bash
 python3 "$C/infrastructure/spark/bin/prepare-campaign-auth.py" --check
 ```
+
+**What `--check` proves,** when it says "Every client has exactly the roles it should":
+- each client's roles are the listed ones and no others, in the realm and in a fresh token;
+- the token was taken with the staged key, so that key works;
+- SquadOps gives that token neither `cycles:write` nor `campaigns:control`.
+
+It prints every other permission SquadOps gives, for you to read. It doesn't judge them.
+
+**Only a preparation that succeeded can be installed.** Preparation first takes the last `config.json`
+away. It makes new keys in a folder of their own, and puts them and a new `config.json` in place once
+every check has passed. If it fails, there is no `config.json`, and the installer refuses. `config.json`
+records the public half of each key. Before it changes anything, the installer compares that with the key
+each client will have, the staged one or, if none is staged, the one already installed.
+
+**The first installation after 2026-12-22 needs one new preparation,** because an older `config.json`
+doesn't record its keys. If all three clients are right, it changes nothing in Keycloak.
+
+**If a staged key is missing,** copy the broker's back and prepare again. For the review client:
+
+```bash
+sudo install -m 600 -o "$USER" /etc/nostromo/secrets/campaign-review.pem ~/.config/nostromo/campaign-provision/review.pem
+```
+
+If that key is refused too, neither copy is the registered one, and the client has to be made again. That
+is the owner's decision: delete the client in Keycloak and its key in the staging folder, prepare, then
+install. The broker can't sign in as that client until the installation.
 
 ### Taking `operator` off the review client (once)
 
@@ -183,7 +210,7 @@ that have no durable launch reservation.
 
 Install the tested source with the existing root installer and the existing
 `$HOME/.config/nostromo/campaign-provision` staging directory; an upgrade does not require
-rerunning auth preparation. Verify `nostromo-campaign-launch.timer` is active and inspect
+rerunning auth preparation, once that directory's `config.json` records its keys (above). Verify `nostromo-campaign-launch.timer` is active and inspect
 `journalctl -u nostromo-campaign-launch.service`. The installer commissions the launch interface
 and backs up existing broker state. It does not restart Mother's harness; the updated prompt
 applies to her next turn. Validate with fault tests before attempting another long campaign.

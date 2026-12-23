@@ -435,13 +435,14 @@ harnesses or TensorFold.
 
 1. The owner runs `prepare-campaign-auth.py` on Spark. It reads the existing Keycloak bootstrap
    credential from the Keycloak container in memory, creates whichever of the three scoped service
-   clients are missing, and checks every client's effective roles, in the realm and in a fresh token
-   as SquadOps reads it. New private keys stay in a
-   `0700` owner staging directory. Provisioning does not grant service-account `admin` or
-   `campaigns:control`.
+   clients are missing, and checks every client's staged key and effective roles, in the realm and in
+   a fresh token as SquadOps reads it. New private keys and the configuration reach the `0700` owner
+   staging directory only once every check has passed. Provisioning does not grant service-account
+   `admin` or `campaigns:control`.
 2. The owner runs `install-campaign-control.sh` with interactive sudo from the fresh, root-owned
    GitHub clone at the reviewed commit. Follow the [root-step clone procedure](runbooks/deployment.md#root-steps-run-from-a-fresh-clone-never-from-optnostromo);
-   this document intentionally does not repeat its commands. The installer installs keys, units,
+   this document intentionally does not repeat its commands. The installer refuses a configuration that
+   wasn't prepared with the keys the broker will have, before it changes anything. It installs keys, units,
    broker configuration and polkit rules, creates the dedicated broker identity, backs up existing
    broker SQLite state before upgrade, reloads systemd and enables the services/timers.
 3. The owner verifies service health, socket access and live role refusals. Commissioning probes
