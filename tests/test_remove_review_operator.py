@@ -1,16 +1,19 @@
-"""The owner's one command for the live removal: it holds SquadOps's box around it, and gives the box back only after a
-removal that succeeds. The removal itself is tested in test_campaign_auth_provisioning.py."""
+"""The owner's one command for the live removal: it takes SquadOps's box and never gives it back, and it keeps what is
+published apart from the rest. The removal itself is tested in test_campaign_auth_provisioning.py."""
 import os
+import shutil
 import subprocess
 from pathlib import Path
 
 import pytest
+from test_campaign_auth_provisioning import provisioning
 
 SCRIPT = Path(__file__).resolve().parents[1] / "infrastructure/spark/bin/remove-review-operator.sh"
 COMMIT = "0123456789abcdef0123456789abcdef01234567"
 STANDS_IN = {
     "ssh": '[ "$1 $2" = "-t jladd@spark" ] || exit 99\nexec bash -c "$3"',
-    "sudo": 'exec "$@"',
+    "sudo": '[ "$1" != rm ] || [ -z "${SUDO_ENDED:-}" ] || exit 1\nexec "$@"',
+    "hostname": "echo jos-private-spark",
     "git": 'case "$3" in fetch) echo "fetched $7 $8 to $2" >> "$DID" ;; checkout) mkdir -p "$2/infrastructure/spark/bin"; '
            'cp "$REMOVAL" "$2/infrastructure/spark/bin/prepare-campaign-auth.py" ;; esac',
     "docker": 'echo "$SQUADOPS"',
@@ -21,63 +24,99 @@ if [ "$1" = login ]; then echo "$SQUADOPS_PASSWORD" > "$XDG_CONFIG_HOME/signed-i
 [ -f "$XDG_CONFIG_HOME/signed-in" ] && [ -z "${SQUADOPS_PASSWORD:-}" ] || exit 4
 cp "$XDG_CONFIG_HOME/signed-in" "$DID.password"
 [ "$3" != acquire ] || [ -z "${BUSY:-}" ] || { echo "a Campaign is live" >&2; exit 1; }
-[ "$3" != release ] || [ -z "${TAKEN:-}" ] || { echo "somebody else holds the box" >&2; exit 13; }
+echo "holds: the operator holds the box: alice@private.example"
 '''
-TAKES, GIVES_BACK = "squadops box lease acquire --for 1h --reason maintenance: no Campaign may begin", "squadops box lease release"
+TAKES = "squadops box lease acquire --for 1h --reason maintenance: no Campaign may begin. Let this run out by itself"
+REMOVED = f"print({provisioning.MARK + 'Removed operator from its service account'!r}, flush=True)"
 
 
-@pytest.fixture
-def remove(tmp_path):
-    bin, squadops, did, script = tmp_path / "bin", tmp_path / "squad ops", tmp_path / "did", tmp_path / SCRIPT.name
-    script.write_text(SCRIPT.read_text())
-    (squadops / ".venv/bin").mkdir(parents=True), bin.mkdir()
+@pytest.fixture(scope="module")
+def stands_in(tmp_path_factory):
+    """The programs the script calls, and SquadOps's folder. Made once, because macOS looks each new program over at its first run."""
+    bin = tmp_path_factory.mktemp("bin")
+    squadops = tmp_path_factory.mktemp("spark") / "jos private squad ops"
+    (squadops / ".venv/bin").mkdir(parents=True)
     for path, does in [*((bin / name, "#!/bin/sh\n" + does + "\n") for name, does in STANDS_IN.items()), (squadops / ".venv/bin/squadops", SQUADOPS)]:
         path.write_text(does)
         path.chmod(0o755)
     (squadops / ".env").write_text("SQUADOPS_ADMIN_PASSWORD=before\nOTHER=x\nSQUADOPS_ADMIN_PASSWORD=a=b$c\n")
+    return bin, squadops
+
+
+@pytest.fixture
+def remove(tmp_path, stands_in):
+    (bin, squadops), did, script, home = stands_in, tmp_path / "did", tmp_path / SCRIPT.name, tmp_path / "home"
+    script.write_text(SCRIPT.read_text())
 
     def run(removal, commit=COMMIT, **env):
         (tmp_path / "removal.py").write_text(f"import os, sys\nopen(os.environ['DID'], 'a').write('removal ' + sys.argv[1] + '\\n')\n{removal}\n")
         done = subprocess.run(["bash", str(script), *([commit] if commit else [])], capture_output=True, text=True, cwd=tmp_path, env={
-            **os.environ, "PATH": f"{bin}:{os.environ['PATH']}", "DID": str(did), "SQUADOPS": str(squadops), "REMOVAL": str(tmp_path / "removal.py"),
-            "SCRIPT": str(script), **env})
+            **os.environ, "HOME": str(home), "PATH": f"{bin}:{os.environ['PATH']}", "DID": str(did), "SQUADOPS": str(squadops), "REMOVAL": str(tmp_path / "removal.py"),
+            "SCRIPT": str(script), **env}, start_new_session=True)
         done.did = did.read_text().splitlines() if did.exists() else []
         done.password = Path(f"{did}.password")
-        done.saved = "".join(f.read_text() for f in tmp_path.glob("operator-removal-*.txt"))
+        done.evidence = [f.read_bytes().decode() for f in tmp_path.glob("operator-removal-*")]  # with any return left in it
+        done.log = [f.read_text() for f in home.glob(".config/nostromo/*")]
         return done
     return run
 
 
-def test_the_box_is_held_around_the_removal_and_then_given_back(remove):
-    done = remove("print('Removed operator from its service account')")
+def test_it_takes_the_box_then_removes_and_leaves_the_box_held(remove):
+    done = remove(REMOVED)
     assert done.returncode == 0, done.stderr
     fetched, *then = done.did
     what, clone = fetched.split(" to ")
     assert what == f"fetched https://github.com/backspring-labs/nostromo.git {COMMIT}"
     assert clone.startswith("/var/tmp/nostromo-root.") and not Path(clone).exists()
-    assert then == ["squadops login -u squadops-admin --realm squadops-local", TAKES, "removal --remove-operator",
-                    GIVES_BACK + " --reason maintenance finished"]
-    assert "Removed operator from its service account" in done.saved and f"Nostromo at {COMMIT}" in done.saved
+    assert then == ["squadops login -u squadops-admin --realm squadops-local", TAKES, "removal --remove-operator"]
+
+
+@pytest.mark.parametrize("ends, code", [("", 0), ("sys.exit(1)", 1), ("os.kill(os.getpid(), 9)", 137)])
+def test_it_never_gives_the_box_back_and_says_so(remove, ends, code):
+    # A token from before a change may still be taken by then, whatever this run did: the one before may have been cut off.
+    done = remove(f"{REMOVED}; {ends}")
+    assert done.returncode == code
+    assert done.did[-1] == "removal --remove-operator" and "SquadOps's box isn't given back." in done.stdout
 
 
 def test_the_password_is_the_last_one_in_the_file_and_is_never_an_argument_or_printed(remove):
-    done = remove("print('Removed operator from its service account')")
+    done = remove(REMOVED)
     assert done.password.read_text() == "a=b$c\n"
-    assert "a=b$c" not in "".join(done.did) + done.stdout + done.stderr + done.saved
+    assert "a=b$c" not in "".join([*done.did, done.stdout, done.stderr, *done.evidence, *done.log])
 
 
-@pytest.mark.parametrize("ends, code", [("sys.exit(1)", 1), ("os.kill(os.getpid(), 9)", 137)])
-@pytest.mark.parametrize("prints", ["Removed operator from its service account", "Stopped: not confirmed. Nothing was changed"])
-def test_the_box_is_kept_after_anything_but_a_success(remove, prints, ends, code):
-    # Also when nothing was changed: the run before may have been cut off just after a change.
-    done = remove(f"print({prints!r}, flush=True); {ends}")
-    assert done.returncode == code
-    assert GIVES_BACK not in "\n".join(done.did) and "box isn't given back" in done.saved
+@pytest.mark.parametrize("ends", ["", "sys.exit(1)", "os.kill(os.getpid(), 9)", "os.killpg(0, 1)"])  # the last: the window is closed
+def test_only_the_marked_lines_are_evidence_and_all_the_rest_stays_in_a_private_log(remove, ends):
+    # A terminal ends each line with a return as well. "x" is a key pressed during the wait.
+    lines = ["  Jo Private", provisioning.MARK + "Before:", "Stopped: alice@private.example", "  " + provisioning.MARK + "Jo Private",
+             "x" + provisioning.MARK + "Jo Private", provisioning.MARK, provisioning.MARK + "  nothing"]
+    done = remove(f"sys.stdout.write({chr(13) + chr(10)!r}.join({lines + ['']!r})); sys.stdout.flush(); {ends}")
+    assert done.evidence == [f"Nostromo at {COMMIT}\nBefore:\n\n  nothing\n"]
+    log, = done.log
+    for private in ("jos-private-spark", "jos private squad ops", "alice@private.example", "Jo Private"):
+        assert private in log
 
 
-def test_a_box_that_somebody_else_holds_by_the_end_is_a_failure(remove):
-    # SquadOps refuses to take it from them. One that nobody holds it lets go of again without a word.
-    assert remove("", TAKEN="yes").returncode != 0
+def test_the_private_log_is_the_owners_alone_and_outside_the_current_folder(remove, tmp_path):
+    done = remove(REMOVED)
+    log, = (tmp_path / "home/.config/nostromo").iterdir()
+    assert log.stat().st_mode & 0o777 == 0o600 and log.parent.stat().st_mode & 0o777 == 0o700
+    assert f"Private, never to be published: {log}\n" in done.stdout
+    evidence, = tmp_path.glob("operator-removal-*")
+    assert f"The evidence, to publish: {evidence}\n" in done.stdout
+
+
+def test_without_a_line_for_it_there_is_no_evidence(remove):
+    done = remove("sys.exit('no staged signing key: /home/jos-private/review.pem')")
+    assert done.returncode == 1 and done.evidence == [] and "to publish" not in done.stdout
+
+
+def test_a_copy_it_may_no_longer_delete_does_not_make_it_a_failure(remove):
+    # sudo asks again after a quarter of an hour, and nobody may be there to answer.
+    done = remove(REMOVED, SUDO_ENDED="yes")
+    clone = done.did[0].split(" to ")[1]
+    shutil.rmtree(clone)
+    assert done.returncode == 0 and "Still on the Spark, and safe to delete: " + clone in done.stdout
 
 
 def test_an_update_of_this_checkout_during_the_wait_changes_nothing(remove):

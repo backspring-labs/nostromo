@@ -104,39 +104,51 @@ the Mac, when no Campaign is running.** From this repository, at the reviewed an
 infrastructure/spark/bin/remove-review-operator.sh COMMIT
 ```
 
-It takes about 15 minutes, most of it waiting. It asks for the Spark's sudo password, to copy that commit to
-where only root can change it. Then, in order:
+It takes about 15 minutes, most of it waiting, and it holds SquadOps up for an hour. It asks for the Spark's
+sudo password, to copy that commit to where only root can change it. Then, in order:
 
-1. **It holds SquadOps's box for an hour,** as the owner's own SquadOps login. That is the maintenance
-   window: while an operator holds the box, SquadOps launches no Campaign and starts no run. It won't
-   give the box up while a run is running or queued, a Campaign is live, or somebody else holds it.
+1. **It takes SquadOps's box for an hour,** as the owner's own SquadOps login. That is the maintenance
+   window: while an operator holds the box, SquadOps launches no Campaign and starts no run. SquadOps refuses
+   this while a run is running or queued, a Campaign is live, or somebody else holds the box.
 2. **It prints each client's roles,** and what SquadOps permits a fresh token.
 3. **It stops, with nothing changed,** if any Campaign in SquadOps, the crew's or not, has started and isn't
-   completed, or if the box isn't held for long enough.
-4. **It asks for the word `remove`,** checks both again, the box last, and takes the role off the service account and
-   the scope mappings.
+   completed, if a token lasts longer than ten minutes, or if the box isn't held for 50 minutes more.
+4. **It asks for the word `remove`,** and says until when to answer. Then it checks all of that again, the box last
+   and for 45 minutes, and takes the role off the service account and the scope mappings.
 5. **It compares the whole realm before and after:** all the clients, roles, groups and settings, and every person's
-   grants. It prints where anything differs, but no value except the two grants it took off, because this evidence is
-   published. It can't see a client's secret or a person's password: Keycloak doesn't show them.
-6. **It waits twelve minutes.** A token taken before the change carries the role for the ten minutes it lasts,
+   grants. It can't see a client's secret or a person's password: Keycloak doesn't show them.
+6. **It always waits twelve minutes.** A token from before the change carries the role for the ten minutes it lasts,
    and SquadOps accepts one for a minute more. Then it checks that the box was held throughout.
-7. **It prints each client again from fresh tokens,** and gives the box back.
+7. **It prints each client again from fresh tokens.** It never gives the box back, however it ends: the hold
+   ends by itself when its hour is up.
 
-- **Expect** two differences and no others, "gone /scopeMappings/campaign-review/roles: operator" and "gone
-  /users/campaign-review/realmRoles: operator". At the end, no `operator` or `cycles:write` under
-  `campaign-review`, "SquadOps's box was held throughout", and "Every client has exactly the roles it should."
-- **Any other difference** is printed as `WRONG  not part of the removal`, with where it is and how many values
-  changed, and it ends as a failure. The removal stands. Find out who made the other change before going on.
-  Keycloak's admin console shows what it is now. A person is given by Keycloak's id for them.
-- **If the box wasn't held throughout,** that is printed as `WRONG` too. Look at every Campaign in SquadOps:
-  one may have begun while an older token still worked.
-- **Keep the file it saves:** it is the evidence, and holds no key or token. squad-ops #2760 stays open until
-  it is recorded in `infrastructure/spark/evidence/`.
-- **If it stops part-way,** run it again at once. A token needs the role in both places, so one removal is already enough
-  to stop it, but an older token may still work. So the second run waits too, even with nothing left to remove. It
-  can't compare the realm with how it was before the first.
-- **The box goes back only after a run that found everything right.** Otherwise it stays held until its hour is up, and
-  is then free by itself. Until then SquadOps launches no Campaign.
+**Until the hold has ended by itself, nobody else may do either of these, another administrator included.** The
+check after the wait finds it out only afterwards, and can't prevent it.
+- **Give the box back, or take it again for a shorter time.** Only the account that holds it can, and that is
+  `squadops-admin`. So nobody else signs in to SquadOps as that account for this.
+- **Change how long SquadOps's tokens last.** It mustn't have been shortened earlier that day either, because a token
+  from before that could outlast the wait. SquadOps's realm file has set ten minutes in every version.
+
+What to expect, and what to do:
+- **All is well** if two differences are listed and no others, "gone  /scopeMappings/campaign-review/roles: operator" and
+  "gone  /users/campaign-review/realmRoles: operator", and it ends with "Every client has exactly the roles it
+  should." Under "After:" there is then no `operator` or `cycles:write` at `campaign-review`.
+- **Any other difference** is `WRONG  not part of the removal`, with the kind of thing it is in and how many values
+  changed, and it ends as a failure. The removal stands. Where exactly is in the private log. Find out who made that
+  change before going on. Keycloak's admin console shows what it is now.
+- **If the box wasn't held throughout,** that is `WRONG` too. Look at every Campaign in SquadOps: one may have begun
+  while an older token still worked.
+- **It saves two files, and says where:**
+  - **The evidence,** in the current folder. It holds the commit, times, counts, the two grants, and the names of
+    clients, roles and permissions that the tool lists. Any other name is only counted, as "1 not named here". squad-ops
+    #2760 stays open until it is recorded in `infrastructure/spark/evidence/`.
+  - **A private log** in `~/.config/nostromo/` on the Mac, with everything that was on the screen. It can name people,
+    machines and folders. **Never publish it, or anything copied from it.** Delete it once #2760 is closed.
+- **If it stops part-way,** run it again at once, and keep the evidence of both runs. A token needs the role in both
+  places, so one removal is already enough to stop it, but an older token may still work. So every run waits, even with
+  nothing left to remove. A second run can't compare the realm with how it was before the first.
+- **If it asks for the sudo password again at the end,** that is to delete its copy of the commit, more than a quarter of an
+  hour after the first time. Without an answer the copy stays, and does no harm.
 - **If SquadOps later refuses one of the crew's rulings,** answer that gate in SquadOps yourself. Don't
   put the role back.
 
