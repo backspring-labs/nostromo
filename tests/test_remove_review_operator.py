@@ -72,7 +72,7 @@ def test_the_box_is_kept_after_anything_but_a_success(remove, prints, ends, code
     # Also when nothing was changed: the run before may have been cut off just after a change.
     done = remove(f"print({prints!r}, flush=True); {ends}")
     assert done.returncode == code
-    assert GIVES_BACK not in "\n".join(done.did) and "box stays held until its hour is up" in done.saved
+    assert GIVES_BACK not in "\n".join(done.did) and "box isn't given back" in done.saved
 
 
 def test_a_box_that_somebody_else_holds_by_the_end_is_a_failure(remove):

@@ -29,7 +29,7 @@ SQUADOPS_PASSWORD="$(grep '^SQUADOPS_ADMIN_PASSWORD=' .env | tail -1 | cut -d= -
 squadops box lease acquire --for 1h --reason "maintenance: no Campaign may begin"
 python3 "$clone/infrastructure/spark/bin/prepare-campaign-auth.py" --remove-operator || {
   ended=$?
-  echo "SquadOps's box stays held until its hour is up, in case a token from before a removal is still accepted."
+  echo "SquadOps's box isn't given back, in case a token from before a removal is still accepted. A hold ends by itself after its hour."
   exit "$ended"
 }
 squadops box lease release --reason "maintenance finished"
