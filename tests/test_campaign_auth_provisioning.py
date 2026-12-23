@@ -437,17 +437,29 @@ def test_a_change_that_takes_too_long_never_frees_the_box(clock, spark, monkeypa
     assert len(spark.realm.writes) == 2 and (provisioning.BOX_IS_FREE in out) == in_time and ("Run this again now" in err) != in_time
 
 
-@pytest.mark.parametrize("lease, kept", [
-    (held(0, "squad") | {"expires_at": None}, False),
-    (held(30, since="2026-12-22T22:01:07Z"), False),  # given back, and taken again
-    (held(59), True),  # renewed: SquadOps then keeps the time it was first taken
+TAKEN_AGAIN = held(30, since="2026-12-22T22:01:07Z")
+
+
+@pytest.mark.parametrize("while_, lease, kept", [
+    ("waiting", held(0, "squad") | {"expires_at": None}, False),
+    ("waiting", TAKEN_AGAIN, False),
+    ("deciding", TAKEN_AGAIN, False),
+    ("reading the Campaigns", TAKEN_AGAIN, False),
+    ("waiting", held(59), True),  # renewed: SquadOps then keeps the time it was first taken
+    ("deciding", held(59), True),
 ])
-def test_a_box_given_back_during_the_wait_is_a_failure(spark, monkeypatch, capsys, lease, kept):
+def test_a_box_given_back_at_any_time_since_the_first_look_is_a_failure(spark, monkeypatch, capsys, while_, lease, kept):
     overprivileged(spark)
+
+    def answer():
+        spark.lease = lease if while_ == "deciding" else spark.lease
+        spark.during = lambda path: setattr(spark, "lease", lease) if (while_, path) == ("reading the Campaigns", "/api/v1/campaigns") else None
+        return "remove"
+    spark.answer = answer
     monkeypatch.setattr(provisioning.time, "sleep", lambda seconds: setattr(spark, "lease", lease))
     assert spark.run("--remove-operator") == (0 if kept else 1)
     out = capsys.readouterr().out
-    assert ("WRONG  SquadOps's box was not held throughout the wait" in out) != kept
+    assert ("SquadOps's box was held throughout, since 2026-12-22 " in out) == kept and ("WRONG  SquadOps's box was not held" in out) != kept
     assert provisioning.BOX_IS_FREE in out  # even so: the wait is over
 
 
@@ -462,7 +474,8 @@ def test_a_box_given_back_while_the_owner_decides_stops_the_removal(spark):
     assert spark.realm.writes == []
 
 
-def test_an_owner_who_reads_for_longer_than_keycloaks_sign_in_lasts_is_not_turned_away(spark, monkeypatch):
+@pytest.mark.parametrize("slow", ["the owner", "SquadOps"])
+def test_an_answer_or_campaigns_that_outlast_keycloaks_sign_in_do_not_stop_the_removal(spark, monkeypatch, slow):
     # Measured on Keycloak 24.0.5: the admin sign-in lasts 60 seconds, and a removal confirmed after 75 got HTTP 401.
     review = overprivileged(spark)
     signed_in = []
@@ -478,7 +491,10 @@ def test_an_owner_who_reads_for_longer_than_keycloaks_sign_in_lasts_is_not_turne
     monkeypatch.setattr(provisioning, "connect", connect)
 
     def answer():
-        signed_in.clear()
+        if slow == "the owner":
+            signed_in.clear()
+        else:
+            spark.during = lambda path: signed_in.clear() if path == "/api/v1/campaigns" else None
         return "remove"
     spark.answer = answer
     assert spark.run("--remove-operator") == 0

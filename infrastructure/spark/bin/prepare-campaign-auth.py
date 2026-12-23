@@ -200,21 +200,22 @@ def no_campaign_running(config):
 
 
 def box(config):
-    """SquadOps's lease on its box, or None if no operator holds it. SquadOps gives it to an operator only while no
-    Campaign is under way, and launches none until it is given back or runs out."""
+    """Which operator holds SquadOps's box, since when and until when. SquadOps gives it to one only while no Campaign
+    is under way, and launches none until it is given back or runs out."""
     lease = API(config)("read", "GET", "/api/v1/box/lease", None)["lease"]
-    return lease if lease and lease["operator_holds"] else None
+    if not lease or not lease["operator_holds"]:
+        return None, None, 0
+    return lease["held_by"], *(datetime.datetime.fromisoformat(lease[at]).timestamp() for at in ("acquired_at", "expires_at"))
 
 
 def box_held(config, seconds):
-    """That lease, and when it runs out. Refused unless that is at least `seconds` from now."""
-    lease = box(config)
-    until = datetime.datetime.fromisoformat(lease["expires_at"]).timestamp() if lease else 0
+    """Since when and until when an operator holds it. Refused unless that is for at least `seconds` more."""
+    by, since, until = box(config)
     if until < time.time() + seconds:
-        now = f"{lease['held_by']} holds it only until {clock(until)}" if lease else "no operator does"
+        now = f"{by} holds it only until {clock(until)}" if by else "no operator does"
         raise Refused(f"an operator has to hold SquadOps's box for the next {seconds // 60} minutes, and {now}. "
                       "How to take it: docs/runbooks/campaign-control.md. Nothing was changed")
-    return lease, until
+    return since, until
 
 
 def everything(kc):
@@ -265,7 +266,7 @@ def remove_operator(args, config):
         return []
     _, _, issued, expires = permissions(API(config), "review")
     last = expires - issued + 120  # how long an older token can matter: SquadOps takes one for a minute after it expires
-    _, until = box_held(config, last + ROOM + 300)
+    since, until = box_held(config, last + ROOM + 300)
     no_campaign_running(config)
     if not sys.stdin.isatty():
         raise Refused("the owner confirms this at a terminal. Nothing was changed")
@@ -273,9 +274,9 @@ def remove_operator(args, config):
     if input(f"\nNo Campaign is running, and none can begin before {clock(until)}. "
              f"Take operator off {client_id}, in its {' and its '.join(grants)}? Type remove: ").strip() != "remove":
         raise Refused("not confirmed. Nothing was changed")
-    kc = connect(args)  # again: Keycloak's admin sign-in lasts a minute, and reading the question may take longer
     no_campaign_running(config)
-    lease, until = box_held(config, last + ROOM)  # after the Campaigns, because reading them takes its time
+    kc = connect(args)  # again: Keycloak's admin sign-in lasts a minute, and the answer and the Campaigns may take longer
+    _, until = box_held(config, last + ROOM)  # last, because the others take their time
     for place, found in grants.items():
         kc("DELETE", places[place], found)
         print("Removed operator from its " + place, flush=True)
@@ -292,9 +293,10 @@ def remove_operator(args, config):
           f"{clock(until)}, so no Campaign can begin meanwhile. Leave this open.\n", flush=True)
     time.sleep(max(0, waiting - time.time()))
     wrong = ["not part of the removal: " + line for line in others]
-    now = box(config)
-    if now is None or now["acquired_at"] != lease["acquired_at"]:
-        wrong.append("SquadOps's box was not held throughout the wait, so a Campaign may have begun while an older token still worked")
+    if box(config)[1] == since:  # SquadOps keeps that time when the box is renewed, not when it is taken again
+        print(f"SquadOps's box was held throughout, since {clock(since)}.")
+    else:
+        wrong.append("SquadOps's box was not held throughout, so a Campaign may have begun while an older token still worked")
     print(BOX_IS_FREE + "\n")
     return wrong
 

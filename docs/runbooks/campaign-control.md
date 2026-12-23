@@ -120,15 +120,15 @@ where only root can change it. Then, in order:
    published.
 6. **It waits twelve minutes.** A token taken before the change carries the role for the ten minutes it lasts,
    and SquadOps accepts one for a minute more. Then it checks that the box was held throughout.
-7. **It prints each client again from fresh tokens,** gives the box back, and prints the box's log.
+7. **It prints each client again from fresh tokens,** and gives the box back.
 
 - **Expect** two differences and no others, "gone /scopeMappings/campaign-review/roles: operator" and "gone
   /users/campaign-review/realmRoles: operator". At the end, no `operator` or `cycles:write` under
-  `campaign-review`, and "Every client has exactly the roles it should."
+  `campaign-review`, "SquadOps's box was held throughout", and "Every client has exactly the roles it should."
 - **Any other difference** is printed as `WRONG  not part of the removal`, with where it is and how many values
   changed, and it ends as a failure. The removal stands. Find out who made the other change before going on.
   Keycloak's admin console shows what it is now. A person is given by Keycloak's id for them.
-- **If the box wasn't held throughout the wait,** that is printed as `WRONG` too. Look at every Campaign in SquadOps:
+- **If the box wasn't held throughout,** that is printed as `WRONG` too. Look at every Campaign in SquadOps:
   one may have begun while an older token still worked.
 - **Keep the file it saves:** it is the evidence, and holds no key or token. squad-ops #2760 stays open until
   it is recorded in `infrastructure/spark/evidence/`.

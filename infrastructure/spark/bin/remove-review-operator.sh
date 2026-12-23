@@ -29,11 +29,10 @@ squadops box lease acquire --for 1h --reason "maintenance: no Campaign may begin
 ended=0
 python3 -u "$clone/infrastructure/spark/bin/prepare-campaign-auth.py" --remove-operator | tee "$own/said" || ended=$?
 if grep -q "SquadOps's box needn't be held any longer" "$own/said"; then
-  squadops box lease release --reason "maintenance finished" || ended=1  # refused if it was given back before: the log below says when
+  squadops box lease release --reason "maintenance finished"
 else
   echo "SquadOps's box stays held until its hour is up: a token from before the removal may still be accepted."
 fi
-squadops --format json box lease show
 exit "$ended"
 SPARK
 )" | tee "$saved"; exit  # on this line: bash reads as it goes, and an update may change this file during the wait

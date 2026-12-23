@@ -57,7 +57,7 @@ def test_the_box_is_held_around_the_removal_and_then_given_back(remove):
     assert what == f"fetched https://github.com/backspring-labs/nostromo.git {COMMIT}"
     assert clone.startswith("/var/tmp/nostromo-root.") and not Path(clone).exists()
     assert then == ["squadops login -u squadops-admin --realm squadops-local", TAKES, "removal --remove-operator",
-                    GIVES_BACK + " --reason maintenance finished", "squadops --format json box lease show"]
+                    GIVES_BACK + " --reason maintenance finished"]
     assert "Removed operator from its service account" in done.saved and f"Nostromo at {COMMIT}" in done.saved
 
 
@@ -81,9 +81,8 @@ def test_the_box_is_kept_unless_the_removal_says_it_may_go_back(remove, ends):
     assert GIVES_BACK not in "\n".join(done.did) and "box stays held until its hour is up" in done.saved
 
 
-def test_a_box_that_was_given_back_before_is_a_failure_and_its_log_is_still_printed(remove):
-    done = remove(MAY_GO_BACK, GONE="yes")
-    assert done.returncode == 1 and done.did[-1] == "squadops --format json box lease show"
+def test_a_box_that_somebody_else_gave_back_is_a_failure(remove):
+    assert remove(MAY_GO_BACK, GONE="yes").returncode != 0
 
 
 def test_an_update_of_this_checkout_during_the_wait_changes_nothing(remove):
