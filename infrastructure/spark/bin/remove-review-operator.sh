@@ -10,7 +10,7 @@
 #
 # All that the Spark shows goes to a private log, outside this repository, because it can name people and machines. The
 # evidence is another file, in the current folder: the commit, and the lines that prepare-campaign-auth.py marks for it.
-# Both are saved as the lines come, whatever the window does, so that no pause or closing of it costs one.
+# Both are saved as the lines arrive, so that closing the window costs none that has.
 set -euo pipefail
 [[ "${1:-}" =~ ^[0-9a-f]{40}$ ]] || { echo "usage: remove-review-operator.sh COMMIT (all 40 characters)" >&2; exit 2; }
 umask 077
@@ -19,12 +19,13 @@ private="$HOME/.config/nostromo/$name-private.log" evidence="$PWD/$name.txt"
 mkdir -p "$HOME/.config/nostromo"
 touch "$private" "$evidence"; rm "$evidence"  # unless both can be saved, nothing is begun
 publishable() {  # a key pressed meanwhile stands before the next line, so only what follows a line's last return counts
-  local line r=$'\r'
+  local line r=$'\r' whole=yes
   while IFS= read -r line; do
     line=${line%$r} line=${line##*$r}
     [[ $line == "EVIDENCE  "* ]] || continue
-    { [ -s "$evidence" ] || echo "Nostromo at $commit"; printf '%s\n' "${line#EVIDENCE  }"; } >> "$evidence" || return
-  done
+    { [ -s "$evidence" ] || echo "Nostromo at $commit"; printf '%s\n' "${line#EVIDENCE  }"; } >> "$evidence" || whole=no
+  done  # to the end in any case, because the log and the screen would stop with it
+  [ "$whole" = yes ] || { echo "The evidence isn't whole: some of it couldn't be saved."; return 1; }
 }
 on_the_spark=$(cat <<'SPARK'
 set -euo pipefail
@@ -48,7 +49,8 @@ SPARK
 {  # bash reads all of this before it runs any, because an update may change this file during the wait
   trap '' TTOU  # else a bash whose window is closed leaves ssh stopped, and the Spark's side running
   ended=0  # and cat shows it all, because a window that is paused holds up whatever writes to it
-  ssh -t jladd@spark "commit=$commit; $on_the_spark" | { tee "$private" /dev/fd/3 3>&1 >&4 | publishable; } 4>&1 | cat || ended=$?
+  # A Mac that nobody touches falls asleep within minutes, and can lose the connection that way.
+  caffeinate -i ssh -t jladd@spark "commit=$commit; $on_the_spark" | { tee "$private" /dev/fd/3 3>&1 >&4 | publishable; } 4>&1 | cat || ended=$?
   echo "Private, never to be published: $private"
   [ ! -e "$evidence" ] || echo "The evidence, to publish: $evidence"
   exit "$ended"

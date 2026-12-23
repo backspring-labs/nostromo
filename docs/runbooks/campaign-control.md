@@ -104,8 +104,9 @@ the Mac, when no Campaign is running.** From this repository, at the reviewed an
 infrastructure/spark/bin/remove-review-operator.sh COMMIT
 ```
 
-It takes about 15 minutes, most of it waiting, and it holds SquadOps up for an hour. It asks for the Spark's
-sudo password, to copy that commit to where only root can change it. Then, in order:
+It takes about 15 minutes, most of it waiting, and it holds SquadOps up for an hour. Leave the Mac's lid open
+meanwhile: the script keeps an open Mac awake, but a closed one sleeps and can lose the connection. It asks for the
+Spark's sudo password, to copy that commit to where only root can change it. Then, in order:
 
 1. **It takes SquadOps's box for an hour,** as the owner's own SquadOps login. That is the maintenance
    window: while an operator holds the box, SquadOps launches no Campaign and starts no run. SquadOps refuses

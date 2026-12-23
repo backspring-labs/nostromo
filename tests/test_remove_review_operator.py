@@ -18,7 +18,8 @@ from test_campaign_auth_provisioning import provisioning
 SCRIPT = Path(__file__).resolve().parents[1] / "infrastructure/spark/bin/remove-review-operator.sh"
 COMMIT = "0123456789abcdef0123456789abcdef01234567"
 STANDS_IN = {
-    "ssh": '[ "$1 $2" = "-t jladd@spark" ] || exit 99\nexec bash -c "$3"',
+    "caffeinate": '[ "$1" = -i ] || exit 98\nshift\nexport AWAKE=yes\nexec "$@"',
+    "ssh": '[ "$1 $2, awake: ${AWAKE:-}" = "-t jladd@spark, awake: yes" ] || exit 99\nexec bash -c "$3"',
     "sudo": '[ "$1" != rm ] || [ -z "${SUDO_ENDED:-}" ] || exit 1\nexec "$@"',
     "hostname": "echo jos-private-spark",
     "git": 'case "$3" in fetch) echo "fetched $7 $8 to $2" >> "$DID" ;; checkout) mkdir -p "$2/infrastructure/spark/bin"; '
@@ -195,10 +196,20 @@ def test_a_log_that_was_not_saved_whole_makes_it_a_failure(remove, instead):
     assert done.returncode == 1 and done.evidence == [f"Nostromo at {COMMIT}\nRemoved operator from its service account\n"]
 
 
-def test_evidence_that_was_not_saved_whole_makes_it_a_failure(remove, tmp_path):
-    away = "import glob; [(os.remove(f), os.mkdir(f)) for f in glob.glob(os.environ['HERE'] + '/operator-removal-*.txt')]"
-    done = remove(f"{REMOVED}\nimport time; time.sleep(0.5)\n{away}\n{REMOVED}", HERE=str(tmp_path))
-    assert done.returncode == 1
+def test_evidence_that_was_not_saved_whole_makes_it_a_failure_and_all_is_still_shown(remove, tmp_path):
+    # It is a folder from the second line on, so nothing more can be saved in it.
+    done = remove(f"""{REMOVED}
+import glob, time
+kept, until = [], time.time() + 10
+while not kept and time.time() < until:
+    time.sleep(0.01)
+    kept = [f for f in glob.glob({str(tmp_path / "operator-removal-*.txt")!r}) if os.path.getsize(f)]
+os.remove(kept[0]); os.mkdir(kept[0])
+for i in range(3):
+    print({provisioning.MARK + "WRONG"!r}, i, flush=True)
+    time.sleep(0.1)""")
+    assert done.returncode == 1 and "The evidence isn't whole" in done.stdout
+    assert all(f"WRONG {i}" in shown for shown in (done.stdout, *done.log) for i in range(3))
 
 
 def test_closing_a_bash_window_cannot_leave_ssh_stopped(remove, instead):
