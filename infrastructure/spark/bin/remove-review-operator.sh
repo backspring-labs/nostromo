@@ -8,24 +8,25 @@
 # "remove". It takes SquadOps's box for an hour, so that no Campaign can begin while SquadOps still takes a token from
 # before the change. It never gives the box back, however it ends: the hold ends by itself.
 #
-# All that it prints goes to a private log, outside this repository, because it can name people and machines. The
+# All that the Spark shows goes to a private log, outside this repository, because it can name people and machines. The
 # evidence is another file, in the current folder: the commit, and the lines that prepare-campaign-auth.py marks for it.
+# Both are saved as the lines come, whatever the window does, so that no pause or closing of it costs one.
 set -euo pipefail
 [[ "${1:-}" =~ ^[0-9a-f]{40}$ ]] || { echo "usage: remove-review-operator.sh COMMIT (all 40 characters)" >&2; exit 2; }
 umask 077
 commit=$1 name="operator-removal-$(date +%Y-%m-%d-%H%M%S)"
 private="$HOME/.config/nostromo/$name-private.log" evidence="$PWD/$name.txt"
 mkdir -p "$HOME/.config/nostromo"
-keep() {  # what ssh shows, and once ssh has ended, the evidence in it. Closing the window ends ssh, but nothing in here
-  trap '' HUP INT TERM
-  kept=0; tee "$private" || kept=$?
-  marked=$(LC_ALL=C awk '{ sub(/\r$/, ""); sub(/.*\r/, "") } sub(/^EVIDENCE  /, "")' "$private")
-  [ -z "$marked" ] || printf 'Nostromo at %s\n%s\n' "$commit" "$marked" > "$evidence"
-  echo "Private, never to be published: $private"  # after that, because it fails once the window is closed
-  [ -z "$marked" ] || echo "The evidence, to publish: $evidence"
-  return "$kept"
+touch "$private" "$evidence"; rm "$evidence"  # unless both can be saved, nothing is begun
+publishable() {  # a key pressed meanwhile stands before the next line, so only what follows a line's last return counts
+  local line r=$'\r'
+  while IFS= read -r line; do
+    line=${line%$r} line=${line##*$r}
+    [[ $line == "EVIDENCE  "* ]] || continue
+    { [ -s "$evidence" ] || echo "Nostromo at $commit"; printf '%s\n' "${line#EVIDENCE  }"; } >> "$evidence" || return
+  done
 }
-ssh -t jladd@spark "commit=$commit; $(cat <<'SPARK'
+on_the_spark=$(cat <<'SPARK'
 set -euo pipefail
 own=$(mktemp -d); clone=$(sudo mktemp -d /var/tmp/nostromo-root.XXXXXX)
 trap 'rm -rf "$own"; sudo rm -rf "$clone" || echo "Still on the Spark, and safe to delete: $clone"' EXIT
@@ -43,4 +44,12 @@ ended=0; python3 "$clone/infrastructure/spark/bin/prepare-campaign-auth.py" --re
 echo "SquadOps's box isn't given back. The hold ends by itself within the hour, and nobody should end it sooner."
 exit "$ended"
 SPARK
-)" | keep; exit  # on this line: bash reads as it goes, and an update may change this file during the wait
+)
+{  # bash reads all of this before it runs any, because an update may change this file during the wait
+  trap '' TTOU  # else a bash whose window is closed leaves ssh stopped, and the Spark's side running
+  ended=0  # and cat shows it all, because a window that is paused holds up whatever writes to it
+  ssh -t jladd@spark "commit=$commit; $on_the_spark" | { tee "$private" /dev/fd/3 3>&1 >&4 | publishable; } 4>&1 | cat || ended=$?
+  echo "Private, never to be published: $private"
+  [ ! -e "$evidence" ] || echo "The evidence, to publish: $evidence"
+  exit "$ended"
+}

@@ -143,7 +143,7 @@ What to expect, and what to do:
   - **The evidence,** in the current folder. It holds the commit, times, counts, the two grants, and the names of
     clients, roles and permissions that the tool lists. Any other name is only counted, as "1 not named here". squad-ops
     #2760 stays open until it is recorded in `infrastructure/spark/evidence/`.
-  - **A private log** in `~/.config/nostromo/` on the Mac, with everything that was on the screen. It can name people,
+  - **A private log** in `~/.config/nostromo/` on the Mac, with everything that the Spark showed. It can name people,
     machines and folders. **Never publish it, or anything copied from it.** Delete it once #2760 is closed.
 - **If it stops part-way,** run it again at once, and keep the evidence of both runs. A token needs the role in both
   places, so one removal is already enough to stop it, but an older token may still work. So every run waits, even with
