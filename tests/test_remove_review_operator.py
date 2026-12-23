@@ -28,6 +28,14 @@ echo "holds: the operator holds the box: alice@private.example"
 '''
 TAKES = "squadops box lease acquire --for 1h --reason maintenance: no Campaign may begin. Let this run out by itself"
 REMOVED = f"print({provisioning.MARK + 'Removed operator from its service account'!r}, flush=True)"
+WINDOW_CLOSED = """
+import pathlib, time
+log, = pathlib.Path.home().glob(".config/nostromo/*")
+until = time.time() + 20
+while "  nothing" not in log.read_text() and time.time() < until:  # as in the wait: the lines have long been saved
+    time.sleep(0.01)
+os.killpg(0, 1)
+"""
 
 
 @pytest.fixture(scope="module")
@@ -85,12 +93,12 @@ def test_the_password_is_the_last_one_in_the_file_and_is_never_an_argument_or_pr
     assert "a=b$c" not in "".join([*done.did, done.stdout, done.stderr, *done.evidence, *done.log])
 
 
-@pytest.mark.parametrize("ends", ["", "sys.exit(1)", "os.kill(os.getpid(), 9)", "os.killpg(0, 1)"])  # the last: the window is closed
+@pytest.mark.parametrize("ends", ["", "sys.exit(1)", "os.kill(os.getpid(), 9)", WINDOW_CLOSED], ids=["done", "stopped", "killed", "window closed"])
 def test_only_the_marked_lines_are_evidence_and_all_the_rest_stays_in_a_private_log(remove, ends):
     # A terminal ends each line with a return as well. "x" is a key pressed during the wait.
     lines = ["  Jo Private", provisioning.MARK + "Before:", "Stopped: alice@private.example", "  " + provisioning.MARK + "Jo Private",
              "x" + provisioning.MARK + "Jo Private", provisioning.MARK, provisioning.MARK + "  nothing"]
-    done = remove(f"sys.stdout.write({chr(13) + chr(10)!r}.join({lines + ['']!r})); sys.stdout.flush(); {ends}")
+    done = remove(f"sys.stdout.write({chr(13) + chr(10)!r}.join({lines + ['']!r})); sys.stdout.flush()\n{ends}")
     assert done.evidence == [f"Nostromo at {COMMIT}\nBefore:\n\n  nothing\n"]
     log, = done.log
     for private in ("jos-private-spark", "jos private squad ops", "alice@private.example", "Jo Private"):
