@@ -117,7 +117,7 @@ where only root can change it. Then, in order:
    the scope mappings.
 5. **It compares the whole realm before and after:** all the clients, roles, groups and settings, and every person's
    grants. It prints where anything differs, but no value except the two grants it took off, because this evidence is
-   published.
+   published. It can't see a client's secret or a person's password: Keycloak doesn't show them.
 6. **It waits twelve minutes.** A token taken before the change carries the role for the ten minutes it lasts,
    and SquadOps accepts one for a minute more. Then it checks that the box was held throughout.
 7. **It prints each client again from fresh tokens,** and gives the box back.
@@ -133,7 +133,10 @@ where only root can change it. Then, in order:
 - **Keep the file it saves:** it is the evidence, and holds no key or token. squad-ops #2760 stays open until
   it is recorded in `infrastructure/spark/evidence/`.
 - **If it stops part-way,** run it again at once. A token needs the role in both places, so one removal is already enough
-  to stop it. The box then stays held until its hour is up, unless nothing had been changed.
+  to stop it, but an older token may still work. So the second run waits too, even with nothing left to remove. It
+  can't compare the realm with how it was before the first.
+- **The box goes back only after a run that found everything right.** Otherwise it stays held until its hour is up, and
+  is then free by itself. Until then SquadOps launches no Campaign.
 - **If SquadOps later refuses one of the crew's rulings,** answer that gate in SquadOps yourself. Don't
   put the role back.
 

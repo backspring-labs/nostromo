@@ -1,5 +1,5 @@
-"""The owner's one command for the live removal: it holds SquadOps's box around it, and gives the box back only when
-that is safe. The removal itself is tested in test_campaign_auth_provisioning.py."""
+"""The owner's one command for the live removal: it holds SquadOps's box around it, and gives the box back only after a
+removal that succeeds. The removal itself is tested in test_campaign_auth_provisioning.py."""
 import os
 import subprocess
 from pathlib import Path
@@ -21,9 +21,8 @@ if [ "$1" = login ]; then echo "$SQUADOPS_PASSWORD" > "$XDG_CONFIG_HOME/signed-i
 [ -f "$XDG_CONFIG_HOME/signed-in" ] && [ -z "${SQUADOPS_PASSWORD:-}" ] || exit 4
 cp "$XDG_CONFIG_HOME/signed-in" "$DID.password"
 [ "$3" != acquire ] || [ -z "${BUSY:-}" ] || { echo "a Campaign is live" >&2; exit 1; }
-[ "$3" != release ] || [ -z "${GONE:-}" ] || { echo "nobody holds the box" >&2; exit 13; }
+[ "$3" != release ] || [ -z "${TAKEN:-}" ] || { echo "somebody else holds the box" >&2; exit 13; }
 '''
-MAY_GO_BACK = "print(\"SquadOps's box needn't be held any longer.\")"
 TAKES, GIVES_BACK = "squadops box lease acquire --for 1h --reason maintenance: no Campaign may begin", "squadops box lease release"
 
 
@@ -50,7 +49,7 @@ def remove(tmp_path):
 
 
 def test_the_box_is_held_around_the_removal_and_then_given_back(remove):
-    done = remove("print('Removed operator from its service account'); " + MAY_GO_BACK)
+    done = remove("print('Removed operator from its service account')")
     assert done.returncode == 0, done.stderr
     fetched, *then = done.did
     what, clone = fetched.split(" to ")
@@ -67,26 +66,22 @@ def test_the_password_is_the_last_one_in_the_file_and_is_never_an_argument_or_pr
     assert "a=b$c" not in "".join(done.did) + done.stdout + done.stderr + done.saved
 
 
-def test_the_box_goes_back_when_the_owner_says_no_and_it_is_still_a_failure(remove):
-    # As the removal prints it: there is no line break after its question.
-    done = remove("print('Type remove: ', end=''); " + MAY_GO_BACK + "; sys.exit(1)")
-    assert done.returncode == 1 and GIVES_BACK in "\n".join(done.did)
-
-
-@pytest.mark.parametrize("ends", ["sys.exit(1)", "sys.exit(0)", "os.kill(os.getpid(), 9)"])
-def test_the_box_is_kept_unless_the_removal_says_it_may_go_back(remove, ends):
-    # Cut off in its wait, or run again just after that: an older token may still carry the role.
-    done = remove("print('Removed operator from its service account', flush=True); " + ends)
-    assert (done.returncode == 0) == (ends == "sys.exit(0)")
+@pytest.mark.parametrize("ends, code", [("sys.exit(1)", 1), ("os.kill(os.getpid(), 9)", 137)])
+@pytest.mark.parametrize("prints", ["Removed operator from its service account", "Stopped: not confirmed. Nothing was changed"])
+def test_the_box_is_kept_after_anything_but_a_success(remove, prints, ends, code):
+    # Also when nothing was changed: the run before may have been cut off just after a change.
+    done = remove(f"print({prints!r}, flush=True); {ends}")
+    assert done.returncode == code
     assert GIVES_BACK not in "\n".join(done.did) and "box stays held until its hour is up" in done.saved
 
 
-def test_a_box_that_somebody_else_gave_back_is_a_failure(remove):
-    assert remove(MAY_GO_BACK, GONE="yes").returncode != 0
+def test_a_box_that_somebody_else_holds_by_the_end_is_a_failure(remove):
+    # SquadOps refuses to take it from them. One that nobody holds it lets go of again without a word.
+    assert remove("", TAKEN="yes").returncode != 0
 
 
 def test_an_update_of_this_checkout_during_the_wait_changes_nothing(remove):
-    done = remove("open(os.environ['SCRIPT'], 'a').write('\\nexit 7\\n'); " + MAY_GO_BACK)
+    done = remove("open(os.environ['SCRIPT'], 'a').write('\\nexit 7\\n')")
     assert done.returncode == 0 and done.stderr == ""
 
 

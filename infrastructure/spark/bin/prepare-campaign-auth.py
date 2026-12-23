@@ -47,8 +47,6 @@ CLIENTS = {"control": ("campaign-operations", ["campaign-supervisor"]),
 BYPASS = {"cycles:write", "campaigns:control"}
 # How long taking operator off may last after the last look at the box: its two requests give up after 20 seconds each.
 ROOM = 60
-# Said once no token from before a removal can matter. remove-review-operator.sh gives the box back on it.
-BOX_IS_FREE = "SquadOps's box needn't be held any longer."
 
 
 def fetch(open_request, request, server):
@@ -200,22 +198,32 @@ def no_campaign_running(config):
 
 
 def box(config):
-    """Which operator holds SquadOps's box, since when and until when. SquadOps gives it to one only while no Campaign
+    """Which operator last took SquadOps's box, since when and until when. SquadOps gives it to one only while no Campaign
     is under way, and launches none until it is given back or runs out."""
     lease = API(config)("read", "GET", "/api/v1/box/lease", None)["lease"]
-    if not lease or not lease["operator_holds"]:
+    if not lease or lease["holder"] != "operator":
         return None, None, 0
     return lease["held_by"], *(datetime.datetime.fromisoformat(lease[at]).timestamp() for at in ("acquired_at", "expires_at"))
 
 
-def box_held(config, seconds):
-    """Since when and until when an operator holds it. Refused unless that is for at least `seconds` more."""
-    by, since, until = box(config)
+def box_held(config, seconds, since=None):
+    """Since when and until when an operator holds it. Refused unless that is for at least `seconds` more, and still the
+    hold that began at `since`."""
+    by, start, until = box(config)
     if until < time.time() + seconds:
-        now = f"{by} holds it only until {clock(until)}" if by else "no operator does"
+        now = f"{by} holds it only until {clock(until)}" if until > time.time() else "no operator does"
         raise Refused(f"an operator has to hold SquadOps's box for the next {seconds // 60} minutes, and {now}. "
                       "How to take it: docs/runbooks/campaign-control.md. Nothing was changed")
-    return since, until
+    if since not in (None, start):
+        raise Refused("SquadOps's box was given back meanwhile, and taken again. Nothing was changed")
+    return start, until
+
+
+def older_tokens_last(config):
+    """For how many seconds SquadOps may still take a token issued until now: for the token's life, and for a minute after
+    it expires. One more minute is to spare."""
+    _, _, issued, expires = permissions(API(config), "review")
+    return expires - issued + 120
 
 
 def everything(kc):
@@ -239,18 +247,20 @@ def everything(kc):
 
 
 def changes(before, after):
-    """Where two readings of the realm differ, how, and in how many values. Never the values: this is printed into
-    evidence that is published. Of a person it gives Keycloak's id and the field, for even an attribute's name can be private."""
+    """Where two readings of the realm differ, how, and in how many values. This is printed into evidence that is published.
+    So it never gives a value, and of a path only the first three parts, a kind, an id and a setting: a deeper one can be a
+    name that somebody chose. The id of a person from another directory can end in their username, after a colon."""
     def count(side):
-        return collections.Counter("/".join(where.split("/")[:4]) if where.startswith("/people/") else where for where, _ in side)
+        return collections.Counter("/".join(where.split("/")[:4]).partition(":")[0] for where, _ in side)
     gone, new = count(before - after), count(after - before)
     return [f"{'gone' if not new[where] else 'new' if not gone[where] else 'changed'}  {where}  ({gone[where]} gone, {new[where]} new)"
             for where in sorted(gone | new)]
 
 
 def remove_operator(args, config):
-    """Take `operator` off campaign-review in both places, once the owner says so at a terminal, and wait until no older
-    token carries it. Returns whatever else changed in the realm meanwhile."""
+    """Take `operator` off campaign-review in both places, once the owner says so at a terminal, and wait until SquadOps
+    takes no older token. With nothing left to take off it waits all the same, because an earlier run may just have done it:
+    whenever this returns, the box needn't be held any longer. Returns what else is wrong."""
     kc = connect(args)
     client_id = CLIENTS["review"][0]
     client = registered(kc, client_id)
@@ -260,44 +270,44 @@ def remove_operator(args, config):
               "scope mappings": "/clients/" + client["id"] + "/scope-mappings/realm"}
     grants = {place: [r for r in kc("GET", path) if r["name"] == "operator"] for place, path in places.items()}
     grants = {place: found for place, found in grants.items() if found}
-    if not grants:
-        print("\n" + client_id + " has no operator grant of its own to remove. If a run took it off in the last few minutes, "
-              "keep SquadOps's box until its hour is up: an older token may still carry the role.\n")
-        return []
-    _, _, issued, expires = permissions(API(config), "review")
-    last = expires - issued + 120  # how long an older token can matter: SquadOps takes one for a minute after it expires
+    last = older_tokens_last(config)
     since, until = box_held(config, last + ROOM + 300)
     no_campaign_running(config)
-    if not sys.stdin.isatty():
-        raise Refused("the owner confirms this at a terminal. Nothing was changed")
-    before = everything(kc)
-    if input(f"\nNo Campaign is running, and none can begin before {clock(until)}. "
-             f"Take operator off {client_id}, in its {' and its '.join(grants)}? Type remove: ").strip() != "remove":
-        raise Refused("not confirmed. Nothing was changed")
-    no_campaign_running(config)
-    kc = connect(args)  # again: Keycloak's admin sign-in lasts a minute, and the answer and the Campaigns may take longer
-    _, until = box_held(config, last + ROOM)  # last, because the others take their time
-    for place, found in grants.items():
-        kc("DELETE", places[place], found)
-        print("Removed operator from its " + place, flush=True)
+    before = everything(connect(args))  # signed in again, here and below: that lasts a minute, and SquadOps can take longer
+    if grants:
+        if not sys.stdin.isatty():
+            raise Refused("the owner confirms this at a terminal. Nothing was changed")
+        if input(f"\nNo Campaign is running, and SquadOps launches none before {clock(until)}. "
+                 f"Take operator off {client_id}, in its {' and its '.join(grants)}? Type remove: ").strip() != "remove":
+            raise Refused("not confirmed. Nothing was changed")
+        no_campaign_running(config)
+        last = max(last, older_tokens_last(config))
+        kc = connect(args)
+        _, until = box_held(config, last + ROOM, since)  # last, because the others take their time
+        for place, found in grants.items():
+            kc("DELETE", places[place], found)
+            print("Removed operator from its " + place, flush=True)
+    else:
+        print(f"\n{client_id} has no operator grant of its own left to remove. An earlier run may have just removed it, so this waits too.")
     waiting = time.time() + last
     if until < waiting:
         raise Refused(f"that took too long. The box is held only until {clock(until)}, and SquadOps may take an older token "
                       f"until {clock(waiting)}. Run this again now, which holds the box for another hour")
-    after = everything(kc)
+    after = everything(connect(args))
     meant = {(f"/users/{client_id}/realmRoles", "operator"), (f"/scopeMappings/{client_id}/roles", "operator")} & (before - after)
     others = changes(before - meant, after)
     print(f"\nThe whole realm was compared, before and after: {len(before)} settings and grants. What changed:")
-    print("\n".join([f"  gone  {where}: {role}" for where, role in sorted(meant)] + ["  " + line for line in others]))
+    print("\n".join([f"  gone  {where}: {role}" for where, role in sorted(meant)] + ["  " + line for line in others] or ["  nothing"]))
     print(f"\nWaiting until {clock(waiting)}. By then SquadOps takes no token from before this. The box is held until "
-          f"{clock(until)}, so no Campaign can begin meanwhile. Leave this open.\n", flush=True)
-    time.sleep(max(0, waiting - time.time()))
+          f"{clock(until)}, so SquadOps launches no Campaign meanwhile. Leave this open.\n", flush=True)
+    while (left := waiting - time.time()) > 0:  # again if the clock is set back, because SquadOps goes by it too
+        time.sleep(left)
     wrong = ["not part of the removal: " + line for line in others]
-    if box(config)[1] == since:  # SquadOps keeps that time when the box is renewed, not when it is taken again
-        print(f"SquadOps's box was held throughout, since {clock(since)}.")
+    _, start, end = box(config)
+    if start == since and end >= waiting:  # SquadOps keeps that time when the box is renewed, not when it is taken again
+        print(f"SquadOps's box was held throughout, since {clock(since)}.\n")
     else:
         wrong.append("SquadOps's box was not held throughout, so a Campaign may have begun while an older token still worked")
-    print(BOX_IS_FREE + "\n")
     return wrong
 
 
@@ -326,15 +336,15 @@ def main():
     missing = [c["key_file"] for c in config["clients"].values() if not Path(c["key_file"]).exists()]
     if missing:
         raise SystemExit("no staged signing key: " + ", ".join(missing) + ". To copy the broker's back: docs/runbooks/campaign-control.md")
+    wrong = []
     try:
-        wrong = report(connect(args), args, config)
         if args.remove_operator:
-            wrong = remove_operator(args, config) + report(connect(args), args, config)
+            report(connect(args), args, config)  # as it was, for the evidence
+            wrong += remove_operator(args, config)
+        wrong += report(connect(args), args, config)
     except (Exception, KeyboardInterrupt) as e:
-        print("\nStopped: " + reason(e), file=sys.stderr)
-        if args.remove_operator and "Nothing was changed" in reason(e):
-            print(BOX_IS_FREE)
-        elif args.remove_operator:
+        print("".join("\nWRONG  " + line for line in wrong) + "\nStopped: " + reason(e), file=sys.stderr)
+        if args.remove_operator and "Nothing was changed" not in reason(e):
             print("Anything done is marked Removed above, and --check shows where it stands. It is safe to run this again.", file=sys.stderr)
         return 1
     print("\n".join(["", *("WRONG  " + line for line in wrong)]) if wrong else "\nEvery client has exactly the roles it should.")
