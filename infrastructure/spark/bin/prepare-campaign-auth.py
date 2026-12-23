@@ -18,6 +18,7 @@ refused, and the owner decides. --remove-operator is the only thing here that ch
 """
 import argparse
 import base64
+import collections
 import datetime
 import json
 import os
@@ -44,6 +45,8 @@ CLIENTS = {"control": ("campaign-operations", ["campaign-supervisor"]),
            "read": ("campaign-evidence", ["campaign-triage"])}
 # With either of these, SquadOps doesn't ask whether a Campaign delegated its escalated plan gate.
 BYPASS = {"cycles:write", "campaigns:control"}
+# How long taking operator off may last after the last look at the box: its two requests give up after 20 seconds each.
+ROOM = 60
 # Said once no token from before a removal can matter. remove-review-operator.sh gives the box back on it.
 BOX_IS_FREE = "SquadOps's box needn't be held any longer."
 
@@ -196,36 +199,52 @@ def no_campaign_running(config):
         raise Refused("a Campaign is running: " + ", ".join(running) + ". Nothing was changed")
 
 
-def box_held(config, seconds):
-    """Until when an operator holds SquadOps's box. Refused unless that is at least `seconds` from now. While it is
-    held SquadOps launches no Campaign, so none can begin between a check here and what follows it."""
+def box(config):
+    """SquadOps's lease on its box, or None if no operator holds it. SquadOps gives it to an operator only while no
+    Campaign is under way, and launches none until it is given back or runs out."""
     lease = API(config)("read", "GET", "/api/v1/box/lease", None)["lease"]
-    held = lease is not None and lease["operator_holds"]
-    until = datetime.datetime.fromisoformat(lease["expires_at"]).timestamp() if held else 0
+    return lease if lease and lease["operator_holds"] else None
+
+
+def box_held(config, seconds):
+    """That lease, and when it runs out. Refused unless that is at least `seconds` from now."""
+    lease = box(config)
+    until = datetime.datetime.fromisoformat(lease["expires_at"]).timestamp() if lease else 0
     if until < time.time() + seconds:
-        now = f"{lease['held_by']} holds it only until {clock(until)}" if held else "no operator does"
+        now = f"{lease['held_by']} holds it only until {clock(until)}" if lease else "no operator does"
         raise Refused(f"an operator has to hold SquadOps's box for the next {seconds // 60} minutes, and {now}. "
                       "How to take it: docs/runbooks/campaign-control.md. Nothing was changed")
-    return until
+    return lease, until
 
 
 def everything(kc):
-    """All that the realm holds, one line for each setting and grant, to compare before and after a change. Keycloak's
-    own export blanks the secrets, and has the clients' accounts but not the people's."""
+    """All that the realm holds, each setting and grant as its path and its value, to compare before and after a change.
+    Keycloak's own export blanks the secrets, and has the clients' accounts but not the people's."""
     realm = kc("POST", "/partial-export?exportClients=true&exportGroupsAndRoles=true")  # a POST, but it only reads
-    realm["people"] = [{**person, "grants": kc("GET", "/users/" + person["id"] + "/role-mappings"),
-                        "groups": kc("GET", "/users/" + person["id"] + "/groups")} for person in kc("GET", "/users?max=100000")]
+    realm["people"] = {person["id"]: {**person, "grants": kc("GET", "/users/" + person["id"] + "/role-mappings"),
+                                      "groups": kc("GET", "/users/" + person["id"] + "/groups")}
+                       for person in kc("GET", "/users?max=100000")}
 
     def lines(value, where):
         if isinstance(value, dict):
             return {line for key, part in value.items() for line in lines(part, f"{where}/{key}")}
         if isinstance(value, list):
             return {line for i, part in enumerate(value) for line in lines(part, f"{where}/{name(part, i)}" if isinstance(part, dict) else where)}
-        return {f"{where}: {value}"}
+        return {(where, str(value))}
 
     def name(part, i):
-        return next((part[key] for key in ("username", "clientId", "client", "clientScope", "id") if key in part), i)
+        return next((part[key] for key in ("serviceAccountClientId", "clientId", "client", "clientScope", "id") if key in part), i)
     return lines(realm, "")
+
+
+def changes(before, after):
+    """Where two readings of the realm differ, how, and in how many values. Never the values: this is printed into
+    evidence that is published. Of a person it gives Keycloak's id and the field, for even an attribute's name can be private."""
+    def count(side):
+        return collections.Counter("/".join(where.split("/")[:4]) if where.startswith("/people/") else where for where, _ in side)
+    gone, new = count(before - after), count(after - before)
+    return [f"{'gone' if not new[where] else 'new' if not gone[where] else 'changed'}  {where}  ({gone[where]} gone, {new[where]} new)"
+            for where in sorted(gone | new)]
 
 
 def remove_operator(args, config):
@@ -246,7 +265,7 @@ def remove_operator(args, config):
         return []
     _, _, issued, expires = permissions(API(config), "review")
     last = expires - issued + 120  # how long an older token can matter: SquadOps takes one for a minute after it expires
-    until = box_held(config, last + 300)
+    _, until = box_held(config, last + ROOM + 300)
     no_campaign_running(config)
     if not sys.stdin.isatty():
         raise Refused("the owner confirms this at a terminal. Nothing was changed")
@@ -255,22 +274,29 @@ def remove_operator(args, config):
              f"Take operator off {client_id}, in its {' and its '.join(grants)}? Type remove: ").strip() != "remove":
         raise Refused("not confirmed. Nothing was changed")
     kc = connect(args)  # again: Keycloak's admin sign-in lasts a minute, and reading the question may take longer
-    until = box_held(config, last)
     no_campaign_running(config)
+    lease, until = box_held(config, last + ROOM)  # after the Campaigns, because reading them takes its time
     for place, found in grants.items():
         kc("DELETE", places[place], found)
         print("Removed operator from its " + place, flush=True)
     waiting = time.time() + last
+    if until < waiting:
+        raise Refused(f"that took too long. The box is held only until {clock(until)}, and SquadOps may take an older token "
+                      f"until {clock(waiting)}. Run this again now, which holds the box for another hour")
     after = everything(kc)
-    changed = ["gone  " + line for line in sorted(before - after)] + ["new   " + line for line in sorted(after - before)]
+    meant = {(f"/users/{client_id}/realmRoles", "operator"), (f"/scopeMappings/{client_id}/roles", "operator")} & (before - after)
+    others = changes(before - meant, after)
     print(f"\nThe whole realm was compared, before and after: {len(before)} settings and grants. What changed:")
-    print("\n".join("  " + line for line in changed))
+    print("\n".join([f"  gone  {where}: {role}" for where, role in sorted(meant)] + ["  " + line for line in others]))
     print(f"\nWaiting until {clock(waiting)}. By then SquadOps takes no token from before this. The box is held until "
           f"{clock(until)}, so no Campaign can begin meanwhile. Leave this open.\n", flush=True)
     time.sleep(max(0, waiting - time.time()))
+    wrong = ["not part of the removal: " + line for line in others]
+    now = box(config)
+    if now is None or now["acquired_at"] != lease["acquired_at"]:
+        wrong.append("SquadOps's box was not held throughout the wait, so a Campaign may have begun while an older token still worked")
     print(BOX_IS_FREE + "\n")
-    meant = (f"gone  /users/service-account-{client_id}/realmRoles: operator", f"gone  /scopeMappings/{client_id}/roles: operator")
-    return ["also changed in the realm: " + line for line in changed if line not in meant]
+    return wrong
 
 
 def main():

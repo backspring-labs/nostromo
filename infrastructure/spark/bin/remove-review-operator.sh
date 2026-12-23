@@ -6,7 +6,8 @@
 #
 # It asks for the Spark's sudo password, to copy that commit to where only root can change it, and later for the word
 # "remove". It holds SquadOps's box throughout, so that no Campaign can begin while SquadOps still takes a token from
-# before the change. What it prints is the evidence. That holds no key or token, and is saved in the current folder.
+# before the change. What it prints is the evidence, saved in the current folder. That holds no key or token, and of
+# anything else that changed in the realm it says where, but not what.
 set -euo pipefail
 [[ "${1:-}" =~ ^[0-9a-f]{40}$ ]] || { echo "usage: remove-review-operator.sh COMMIT (all 40 characters)" >&2; exit 2; }
 saved="$PWD/operator-removal-$(date +%Y-%m-%d-%H%M%S).txt"
@@ -28,7 +29,7 @@ squadops box lease acquire --for 1h --reason "maintenance: no Campaign may begin
 ended=0
 python3 -u "$clone/infrastructure/spark/bin/prepare-campaign-auth.py" --remove-operator | tee "$own/said" || ended=$?
 if grep -q "SquadOps's box needn't be held any longer" "$own/said"; then
-  squadops box lease release --reason "maintenance finished"
+  squadops box lease release --reason "maintenance finished" || ended=1  # refused if it was given back before: the log below says when
 else
   echo "SquadOps's box stays held until its hour is up: a token from before the removal may still be accepted."
 fi

@@ -21,6 +21,7 @@ if [ "$1" = login ]; then echo "$SQUADOPS_PASSWORD" > "$XDG_CONFIG_HOME/signed-i
 [ -f "$XDG_CONFIG_HOME/signed-in" ] && [ -z "${SQUADOPS_PASSWORD:-}" ] || exit 4
 cp "$XDG_CONFIG_HOME/signed-in" "$DID.password"
 [ "$3" != acquire ] || [ -z "${BUSY:-}" ] || { echo "a Campaign is live" >&2; exit 1; }
+[ "$3" != release ] || [ -z "${GONE:-}" ] || { echo "nobody holds the box" >&2; exit 13; }
 '''
 MAY_GO_BACK = "print(\"SquadOps's box needn't be held any longer.\")"
 TAKES, GIVES_BACK = "squadops box lease acquire --for 1h --reason maintenance: no Campaign may begin", "squadops box lease release"
@@ -78,6 +79,11 @@ def test_the_box_is_kept_unless_the_removal_says_it_may_go_back(remove, ends):
     done = remove("print('Removed operator from its service account', flush=True); " + ends)
     assert (done.returncode == 0) == (ends == "sys.exit(0)")
     assert GIVES_BACK not in "\n".join(done.did) and "box stays held until its hour is up" in done.saved
+
+
+def test_a_box_that_was_given_back_before_is_a_failure_and_its_log_is_still_printed(remove):
+    done = remove(MAY_GO_BACK, GONE="yes")
+    assert done.returncode == 1 and done.did[-1] == "squadops --format json box lease show"
 
 
 def test_an_update_of_this_checkout_during_the_wait_changes_nothing(remove):

@@ -113,22 +113,26 @@ where only root can change it. Then, in order:
 2. **It prints each client's roles,** and what SquadOps permits a fresh token.
 3. **It stops, with nothing changed,** if any Campaign in SquadOps, the crew's or not, has started and isn't
    completed, or if the box isn't held for long enough.
-4. **It asks for the word `remove`,** checks both again, and takes the role off the service account and the scope
-   mappings.
-5. **It compares the whole realm before and after,** and prints every difference: all the clients, roles, groups and
-   settings, and every person's grants.
+4. **It asks for the word `remove`,** checks both again, the box last, and takes the role off the service account and
+   the scope mappings.
+5. **It compares the whole realm before and after:** all the clients, roles, groups and settings, and every person's
+   grants. It prints where anything differs, but no value except the two grants it took off, because this evidence is
+   published.
 6. **It waits twelve minutes.** A token taken before the change carries the role for the ten minutes it lasts,
-   and SquadOps accepts one for a minute more.
+   and SquadOps accepts one for a minute more. Then it checks that the box was held throughout.
 7. **It prints each client again from fresh tokens,** gives the box back, and prints the box's log.
 
 - **Expect** two differences and no others, "gone /scopeMappings/campaign-review/roles: operator" and "gone
-  /users/service-account-campaign-review/realmRoles: operator". At the end, no `operator` or `cycles:write` under
+  /users/campaign-review/realmRoles: operator". At the end, no `operator` or `cycles:write` under
   `campaign-review`, and "Every client has exactly the roles it should."
-- **Any other difference** is printed as `WRONG  also changed in the realm`, and it ends as a failure. The
-  removal stands. Find out who made the other change before going on.
+- **Any other difference** is printed as `WRONG  not part of the removal`, with where it is and how many values
+  changed, and it ends as a failure. The removal stands. Find out who made the other change before going on.
+  Keycloak's admin console shows what it is now. A person is given by Keycloak's id for them.
+- **If the box wasn't held throughout the wait,** that is printed as `WRONG` too. Look at every Campaign in SquadOps:
+  one may have begun while an older token still worked.
 - **Keep the file it saves:** it is the evidence, and holds no key or token. squad-ops #2760 stays open until
   it is recorded in `infrastructure/spark/evidence/`.
-- **If it stops part-way,** run it again. A token needs the role in both places, so one removal is already enough
+- **If it stops part-way,** run it again at once. A token needs the role in both places, so one removal is already enough
   to stop it. The box then stays held until its hour is up, unless nothing had been changed.
 - **If SquadOps later refuses one of the crew's rulings,** answer that gate in SquadOps yourself. Don't
   put the role back.
