@@ -80,11 +80,15 @@ selected
 []
 ```
 
+`selected` doesn't say which repositories. **On the installation's page, Repository access shows `nostromo` and
+nothing else.** That page is the one step 7 ended on: the organization's **Settings → Third-party Access → GitHub
+Apps → Configure**.
+
 **The session's checks.** It uses the App's own token, which lasts an hour. Nothing here touches `main`.
 
 | # | It tries to | Expect |
 |---|---|---|
-| 1 | list the repositories its token reaches | one: `backspring-labs/nostromo` |
+| 1 | list every repository the App is installed on, using a token requested without naming any repository. [A token that names some](https://docs.github.com/en/apps/creating-github-apps/authenticating-with-a-github-app/generating-an-installation-access-token-for-a-github-app) shows only those | one: `backspring-labs/nostromo` |
 | 2 | push a branch, and open a draft pull request from it | allowed, and the author is the App |
 | 3 | approve that pull request as the App | refused: an author can't approve their own |
 | 4 | push a branch that changes a file in `.github/workflows/` | refused: no Workflows permission |
