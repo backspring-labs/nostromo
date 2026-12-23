@@ -113,24 +113,25 @@ in at least a minor Nostromo release.
    doesn't mean the crew is independent for every row. The stage of each matrix row stays the
    matrix's reading (2.11 §4; squad-ops #3531).
 6. **Gate item 3 changes how 0.3 is met on squad-ops, and gives the merge executor a place. The owner
-   approved it on 2026-12-22.** The design is SquadOps's `docs/plans/2-11-change-control-design.md`, at
-   revision 3 (squad-ops #3664). None of it is built, and each step that sets something up still waits for
-   the owner's explicit word.
+   approved its design on 2026-12-22.** That is SquadOps's `docs/plans/2-11-change-control-design.md`, at
+   revision 3 (squad-ops #3664). None of it is in force, and each step that sets something up still waits
+   for the owner's explicit word.
    - **Release authority:** official releases come from a public repository of their own, which only the
      owner can write to.
-     - The owner alone creates release tags, starts a publication and completes it. That holds after
-       graduation too.
+     - The owner alone creates, moves or deletes a release tag, starts a publication and completes it. That
+       holds after graduation too.
      - Once a release is published, nobody can replace its files, the owner included. So they are checked
        first.
      - The crew may prepare a release, assemble its evidence, validate its artifacts and recommend
        publication. That is the owner's direction of the same day. The design doesn't repeat it.
-     - An unofficial release page could still appear in the development repository. The owner accepted that
-       risk. Each pull request event there, a daily run and each publication look for one, and an issue
-       tells the owner.
-   - **The merge delegation stays as D-N5 and 2.11's D10 set it.** The owner approved the merge executor
-     as a design only: built, tested and off.
-     - The executor is a small program with an identity of its own, in a repository only the owner can write
-       to. No model runs in it.
+     - An unofficial release page could still appear in the development repository. The owner accepts that
+       risk, provided the official place is unmistakable, and an unauthorized publication is independently
+       detected and reported. The design looks for one at each pull request event there, once a day and at
+       each publication, and opens an issue for the owner.
+   - **The merge executor,** approved as a design only: built and independently tested before graduation, and
+     off. D-N5 and 2.11's D10 still set the delegation's bounds.
+     - It is a small program with an identity of its own, in a repository only the owner can write to. No
+       model runs in it.
      - No crew identity that writes or reviews a change can merge one, before the handover or after it.
      - It merges only the exact commit the crew's reviewing identity approved, with every required check
        green, no protected path touched, and a kind of change the owner named as routine.
@@ -141,17 +142,24 @@ in at least a minor Nostromo release.
        with the grant or without it.
      - The lanes' temporary merges end at the handover, and never pass to the crew.
    - **Review, merge, deployment and publication stay four separate authorizations.**
-   - **Still to settle: the plan's §2.6, for squad-ops.** It needs an amendment of its own, for the owner to
-     approve. 0.3 is accepted on §2.6 as it then stands. Two things differ today:
-     - **How `main` is held.** §2.6 asks for a non-author approval on every pull request, and keeps merging
-       to the owner and, once granted, the executor. The design has one required check read who wrote, pushed
-       and reviewed a commit. Until the handover it lets a lane merge its own change to an unprotected path,
-       as the owner ruled on 2026-12-21.
-     - **An open release.** §2.6 has the executor refuse to merge while one is open. The design's conditions
-       don't name that.
-   - **A stale reference, to correct with it:** D-N15 cites "squad-ops #3537/#3538's workspace", which is
-     now squad-ops #3601.
+   - **Still open: the plan's §2.6, for squad-ops.** It needs an amendment of its own, for the owner to
+     approve, and 0.3 is accepted on §2.6 as it then stands. G6 is read on §2.6's controls, so the
+     amendment has to show that it doesn't weaken that row. These differ, as read on 2026-12-22:
 
-None of these adds a graduation requirement or weakens one. Conflicts 1 and 2 are resolved here, and 3 to 5
-are how the roadmap stays inside the plan. The owner has ruled on conflict 6, which leaves one amendment of
-the plan to make.
+     | | The plan | SquadOps's approved design |
+     |---|---|---|
+     | Who approves a change to `main` | Always somebody other than its author (§2.6) | One required check decides. The owner's own changes need nobody else. Nor do a lane's on an unprotected path, until the handover (the owner's ruling of 2026-12-21) |
+     | Who merges | The owner and, once granted, the executor (§2.6) | The lanes too, until the handover |
+     | While a release is open | The executor doesn't merge (§2.6, §2.12) | Not named |
+     | Material architecture | Stays the owner's (2.11's D10; GOVERNANCE.md §3) | Not named among what stays the owner's |
+     | Where the executor is, and who builds it | On the broker's pattern (§2.6), and built by Nostromo (§5) | In SquadOps's owner-only repository |
+     | What its record holds | Also the merge commit, and later the deployed revision (§2.6) | Neither is named |
+     | The operator-branch check | A control that §2.6 counts on | Removed, once the new check is required |
+
+     - **One more, from 2.11's plan (§5):** a rollback that restores a backup needs the owner's approval each
+       time. §2.6 says that a rollback to the known-good revision needs none.
+     - **A stale reference:** D-N15 cites "squad-ops #3537/#3538's workspace", which is now squad-ops #3601.
+
+Nothing here adds a graduation requirement or weakens one. Conflicts 1 and 2 are resolved here, and 3 to 5
+are how the roadmap stays inside the plan. Conflict 6 stays open until the plan's §2.6 is amended for
+squad-ops, and that amendment may not weaken a graduation row either.

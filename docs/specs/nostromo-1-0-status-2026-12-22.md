@@ -5,7 +5,7 @@
 (revision 8) and its commissioning matrix (revision 12, squad-ops `main` at `139ad68a0`). It comes
 from the owner's direction of 2026-12-20. The live readings are numbered at the end. They were taken
 read-only on 2026-12-22 between 15:19 and 15:25 ET, unless one says otherwise. The pull requests, and the
-owner's directions and rulings, are as they stood at 22:15 ET that day.
+owner's directions and rulings, are as they stood at 22:28 ET that day.
 
 ## In short
 
@@ -38,12 +38,13 @@ release.
 
 | What | Ready when |
 |---|---|
-| Merging #97: the steps for the GitHub App (D-N17), and the checks before linking the Claude credits (plan §2.14) | Now. It is reviewed |
+| Merging #97: the steps for the GitHub App (D-N17), and the checks before linking the Claude credits (plan §2.14) | Now. The small corrections its review asked for are made, and it asked for no further review |
 | Creating that App, and making those read-only checks | #97 is merged |
 | Applying #92's ruleset to `main`, then reading it back | Now. #92 is merged |
 | Merging #70 (this page and the roadmap) and #99 (the removal) | Each has an outside review at its exact head |
 | Taking `operator` off `campaign-review` in the live realm | #99 is merged, and the owner has set the window |
 | The owner's steps in SquadOps's change-control design (its §4): the Apps, two repositories, the check's policy and the settings | SquadOps reaches each one |
+| Approving an amendment of the plan's §2.6 for squad-ops (the roadmap's conflict 6) | Its pull request is written, and has an outside review |
 
 ## How to read the states
 
@@ -81,7 +82,8 @@ route → B → #1 → C → rung 4 → D → the final demonstration → gradua
 - **On this repository** it starts with `main`'s protection. #92, now merged, holds the ruleset and the
   script that proves it. All 18 cases passed again in an isolated public repository on 2026-12-22, after
   the outside review's corrections. `main` itself is still unprotected (reading 9).
-- **On squad-ops** it is N3. Its design is approved (gate item 3), and none of it is built.
+- **On squad-ops** it is N3. Its design is approved (gate item 3), and none of it is in force
+  (reading 10).
 
 **Two limits of B0 stay open:**
 - **The automatic message to the owner's phone** hasn't been seen live. Exercise B exercises it (plan §7,
@@ -105,13 +107,13 @@ route → B → #1 → C → rung 4 → D → the final demonstration → gradua
 | **N1**: cost and throughput for gate item 6 | yes | yes, by the crew | — | **Corroborated:** independently challenged by Dallas, who rechecked the arithmetic and withdrew two blocking objections | yes: gate item 6, 2026-12-21 | 13 rulings, median 133 s, worst 44 min. A clean ruling costs $1.1264 reserved. **Exercise A: $2.82–$6.20 for the first attempt, $5.63–$12.39 with one rerun.** Reservations, not a bill. |
 | **N1**: #3's probe | yes | code evidence | — | **Corroborated** in the code only, by the Spark lane (`credentials.py:89`). The live probe is outstanding | no | **#3 stays open.** The plan (§3) asks for the live probe through the running server before closing. It hasn't been run, because it writes. |
 | **N1**: the owner's pre-link checks (§2.14) | yes | — | — | — | no | The owner's. Not recorded. Anthropic's terms were read again on 2026-12-22, and nothing was linked. |
-| **N1**: the gate | yes (2.11 §14) | — | — | **Reviewed:** the designs of items 1–3, by outside reviews. The merge executor's part was added after them. That any of it works once built isn't verified | yes, all six items | Items 1, 2, 4, 5 and 6 were approved on 2026-12-21, and item 3 on 2026-12-22. **The gate is passed,** and SquadOps closed its assessment (squad-ops #3531). |
+| **N1**: the gate | yes (2.11 §14) | — | — | **Reviewed:** the designs of items 1–3, by outside reviews. The four changes that the owner approved on the evening of 2026-12-22, the merge executor among them, came after those. That any of it works once built isn't verified | yes, all six items | Items 1, 2, 4, 5 and 6 were approved on 2026-12-21, and item 3 on 2026-12-22. **The gate is passed,** and SquadOps closed its assessment (squad-ops #3531). |
 | **N2** | yes (§2.1, §2.10) | no | no | no | no | No `crewctl work` and no writer App (reading 6). No ledger (reading 5). Its contracts have to ask for a read-back before "done" (the interventions below, row 2). The token-report wrapper was fixed in #76 and #77. Its price table is stale: last checked on 2026-10-30, and one promotion ended on 2026-11-21. |
-| **N3** | yes (§2.6) | no | no | no | no | squad-ops `main`: 5 required checks, 0 approvals, no code owners; namespace rulesets active (reading 10). Gate item 3's design is approved and not built. It changes how §2.6 is met there, and gives the merge executor a place, off until the owner's grant (the roadmap's conflict 6). The workspace is squad-ops #3601, with no design yet. |
+| **N3** | yes (§2.6) | no | no | no | no | squad-ops `main`: 5 required checks, 0 approvals, no code owners; namespace rulesets active (reading 10). Gate item 3's design is approved, and none of it is in force. It gives the merge executor a place, off until the owner's grant. It also differs from §2.6 in several points, so §2.6 needs an amendment for squad-ops (the roadmap's conflict 6). The workspace is squad-ops #3601, with no design yet. |
 | **N3L** | yes (§2.14) | no | no | no | no | Lambert's unit is disabled (reading 2). Off the critical path. |
 | **N4** | yes | no | no | no | no | The gate set exercise A's scope: one Campaign of one increment, on a played product. squad-ops #3539 and #3540 show no activity on it. #56 is unmeasured. |
 | **N5** | yes (2.11 §14) | — | — | — | — | Waits on A. The lanes cut it. |
-| **N6** | yes | no | no | no | no | The deploy route's and the worker's designs were approved on 2026-12-21 (squad-ops #3532, #3533), and aren't built. The Spark last booted on 2026-12-06 (reading 1), and there has been no drill. The relay's newest backups were taken by hand on 2026-12-20; none is scheduled. #16 is open. |
+| **N6** | yes | no | no | no | no | The deploy route's and the worker's designs were approved on 2026-12-21, and corrections to them on 2026-12-22 (squad-ops #3532, #3533, #3664). They aren't built. The Spark last booted on 2026-12-06 (reading 1), and there has been no drill. The relay's newest backups were taken by hand on 2026-12-20; none is scheduled. #16 is open. |
 | **N7–N10** | yes | — | — | — | — | Not started. The gate put exercise B on a web product. SquadOps merged its held-out evaluation work on 2026-12-22 (squad-ops #3646, #3647, #3648). No custodian account exists on this side (reading 7). #1 is open. |
 | **N11** | yes | — | — | — | — | Not started. |
 | **N12** | yes (§8.1) | — | — | — | — | The graduated crew's own assignment. No Claude Code session writes it. |
@@ -127,7 +129,7 @@ None is met. A row is read once, at N11. This table shows how far its evidence h
 | G3 Durable state and restart | none | §2.1's done-when; one reboot recovered |
 | G4 Counted isolation | none; #1 is open | #1 in full before C |
 | G5 Communication and Mother | B0's five conditions met | Mother's bound through B; every detection reaching the owner |
-| G6 Structural governance | squad-ops: required checks, and namespace rulesets (verified for Ripley and Parker only, DEV-006). Nostromo: a ruleset proved in an isolated repository, not applied (#92) | Non-author review, merge restriction and code owners on both repositories, with negative tests and a readback; a planted defect caught; WP-7's probes |
+| G6 Structural governance | squad-ops: required checks, and namespace rulesets (verified for Ripley and Parker only, DEV-006). Nostromo: a ruleset proved in an isolated repository, not applied (#92) | §2.6's controls on both repositories, as amended for squad-ops, with negative tests and a readback; a planted defect caught; WP-7's probes |
 | G7 Economics | Provider-side caps; budget-watch at exhaustion (reading 3) | The ledger, admission, the monthly reconciliation, the measures, a 3.0 forecast |
 | G8 Release preparation | none | A 2.11.x candidate prepared by the crew |
 | G9 Planning | The crew's half joined the matrix (PR #69), and the owner approved gate item 6 on its figures | An adopted 2.11.x patch plan |
@@ -142,8 +144,8 @@ None is met. A row is read once, at N11. This table shows how far its evidence h
 |---|---|---|
 | B0 communication reliability | **Done,** 2026-12-21 | Exercise B exercises the automatic phone message. #91 is its own item |
 | Constitution deployment and verification | Deployed, and loaded by every active role (shown in the launch logs) | Independent verification: Dallas or the owner reads the launch logs |
-| Durable engineering state | Designed | N2: `crewctl work` and its App, after the gate |
-| Structural governance | Proved for this repository but not applied; partly enforced on squad-ops | The owner applies #92's ruleset. On squad-ops, N3 builds the approved design |
+| Durable engineering state | Designed | N2: `crewctl work` and its App. The gate before it is passed |
+| Structural governance | Proved for this repository but not applied; partly enforced on squad-ops | The owner applies #92's ruleset. For squad-ops, §2.6's amendment, then N3 |
 | Economic admission and cost measurement | Caps and budget-watch only. The crew's figures for A are approved | N2's ledger and its price table |
 | Independent engineering workspaces | Account isolation only | N3, with squad-ops #3601 and D-N15's runner |
 | Spark isolation | Not enforced (#1) | #1's admission half at N3, in full before C |
@@ -189,13 +191,13 @@ means the plan keeps it with a specialist, and it isn't counted against G2.
 | 1 | The Spark | `who -b`; `systemctl --failed` | Last booted 2026-12-06 10:54 ET. No failed units. At 22:06 ET there was one, Ubuntu's own firmware-update check (`fwupd-refresh`), and none of Nostromo's |
 | 2 | The crew's roles | `systemctl show nostromo@<role>` | Six active, with 0 restarts since 2026-12-20: Ash, Ripley, Dallas and Parker started at 21:36–21:38 ET on `57a42d3`, Mother and Brett at 22:53 ET on `5b6b1a3`. Lambert is disabled |
 | 3 | The services | `systemctl list-units 'nostromo*'`; `systemctl show` | comms-watch active since 2026-12-21 21:52 ET, with 0 restarts. budget-watch, the broker and the campaign watcher active since 21:30 ET that day. The five campaign timers are waiting |
-| 4 | The release | `deploy-spark.sh status`; `releases.jsonl` on the Spark; `git` | `55379c0` is live, read again at 22:03 ET. `main` is eight merges ahead (#89, #90, #93, #94, #69, #95, #98, #92). `instructions.md` is the same 14,636 bytes in `fcd4d45`, `57a42d3`, `5b6b1a3`, `55379c0` and `main` |
+| 4 | The release | `deploy-spark.sh status`; `releases.jsonl` on the Spark; `git` | `55379c0` is live, read again at 22:28 ET. `main` is eight merges ahead (#89, #90, #93, #94, #69, #95, #98, #92). `instructions.md` is the same 14,636 bytes in `fcd4d45`, `57a42d3`, `5b6b1a3`, `55379c0` and `main` |
 | 5 | A budget ledger | `ls /opt/nostromo/state/budget` | Empty |
 | 6 | Engineering work state | `git grep "crewctl work"` in the code | None |
 | 7 | A held-out custodian | `getent passwd` on the Spark | None |
 | 8 | The relay | NIP-11, and `nostr.json?name=<role>`, over HTTPS | Version 0.3.0. All seven roles' name handles are served, and match the manifest |
-| 9 | Nostromo's `main` | GitHub's API, under the owner's account | "Branch not protected", and no rulesets, read again at 22:03 ET. No `CODEOWNERS`. No tags or releases |
-| 10 | squad-ops's `main` | The same | Five required checks, admins held to them, 0 approvals, no code-owner review, no push restrictions. Seven `nostromo-<role>-branches` rulesets, active. Read again at 22:03 ET: unchanged |
+| 9 | Nostromo's `main` | GitHub's API, under the owner's account | "Branch not protected", and no rulesets, read again at 22:28 ET. No `CODEOWNERS`. No tags or releases |
+| 10 | squad-ops's `main` | The same | Five required checks, admins held to them, 0 approvals, no code-owner review, no push restrictions. Seven `nostromo-<role>-branches` rulesets, active. Read again at 22:28 ET: unchanged |
 | 11 | Campaigns | `campaignctl tracked`, a read, at 14:31 ET | All 16 the broker tracks are `completed` |
 
 **Not read for this page:** the roles' journals, comms-watch's own state, the Jetson, and the live
