@@ -44,7 +44,7 @@ are its §7.
 |---|---|---|---|---|---|
 | **0.1 Governed crew foundation** | N0a, N0b, N1 and the gap-assessment gate | **N0a:** the Buzz rebuild, the README's command, the stale copy removed. **N0b:** B0's five conditions (§2.2), CI for the suite, `main`'s protection verified in the isolated test repository, `GOVERNANCE.md` and `AGENTS.md`, the Constitution 1.0 loaded by every active role (shown in the launch logs), and the operative conflicts resolved. **N1:** the crew's half of the matrix with live readings, the answer to squad-ops #2760, the crew's baseline cost and throughput for gate item 6, #3's probe, and the owner's pre-link checks. **The gate:** the owner's ruling on its six items. | G5 (B0), G9 (the crew's half), G10 (the Constitution), G11 (#3) | none | B0, #3; squad-ops #3531, #2760 |
 | **0.2 Durable engineering organization** | N2 | `crewctl work` with D-N2's App: its authority checks and the seven negative tests (§2.1). The three contracts. The budget ledger with admission, reservation, failing closed and each turn's exposure bounded (§2.10). One price table, with Claude session reporting. Credit validation, then the old Dallas path disabled. | G3 (§2.1's done-when, in part), G7 (the ledger's measures begin) | 0.1; the owner's Console and App steps | #16 is not due until B |
-| **0.3 Controlled engineering** | N3 (with N3L alongside, never as a condition) | §2.6's structural controls on both repositories, with negative tests and a production readback. The guard manifest and `CODEOWNERS`. The workspace with lease admission (#1's admission half). D-N15's execution boundary. Implementing roles kept away from held-out material. | G6 (the controls), G4 (admission half) | 0.2; the owner's settings; gate item 3's final approval (conflict 6); squad-ops #3538, #3601 (the place to work; #3537 closed as docs only) | #1 (admission half) |
+| **0.3 Controlled engineering** | N3 (with N3L alongside, never as a condition) | §2.6's structural controls on both repositories, with negative tests and a production readback. The guard manifest and `CODEOWNERS`. The workspace with lease admission (#1's admission half). D-N15's execution boundary. Implementing roles kept away from held-out material. | G6 (the controls), G4 (admission half) | 0.2; the owner's settings; §2.6 amended for squad-ops (conflict 6); squad-ops #3538, #3601 (the place to work; #3537 closed as docs only) | #1 (admission half) |
 | **0.4 Guided engineering and Exercise A** | N4, N5 | The engineering loop on real issues, rungs 1–3: Ripley files, Parker or Lambert implements on a card, Dallas reviews the commit, the owner merges, a lane deploys rung 3. Exercise A passed. #56's bounded measurement. The broker re-read against the 2.11 API. The delegation draft begun. The crew-side lines of 2.11.0's floor read. | G1 (A), G6 (a non-author approval on every crew merge so far), G5 (#56) | 0.3 | #56; squad-ops #3539, #3540 |
 | **0.5 Operational independence and Exercise B** | N6, N7 | The broker's deploy command, with the crew's own failed deploy, rollback and recovery. #16. The restart drill, the reboot and the backup. Dallas's identity built for R1 and D8. Exercise B passed, with Mother measured and B0's signal live. | G1 (B), G3 (one Spark reboot recovered from the record), G5 (Mother inside the bound through B; every detection reached the owner), G12 (the deploy command) | 0.4; squad-ops #3532 (the route) | #16; squad-ops #3532, #3533, #3536 |
 | **0.6 Independent evaluation and Exercise C** | N8 | #1 complete before C's pre-registration. Held-out custody and Dallas's play under the gate's design. Exercise C passed. | G1 (C), G4 (#1 in full) | 0.5; squad-ops #3541, #3534, #3535 | #1 |
@@ -112,39 +112,46 @@ in at least a minor Nostromo release.
 5. **The release names are labels, not claims.** For example, "Operational independence" at 0.5
    doesn't mean the crew is independent for every row. The stage of each matrix row stays the
    matrix's reading (2.11 §4; squad-ops #3531).
-6. **Gate item 3 changes how 0.3 is met on squad-ops, and touches the merge executor. The owner has
-   given the direction; the design isn't approved yet.** The design is SquadOps's
-   `docs/plans/2-11-change-control-design.md`, at revision 2.
-   - **Release authority (the owner's preferred direction, 2026-12-22):** a separate releases
-     repository that only the owner controls.
-     - The owner alone publishes official releases, creates or changes release tags, replaces release
-       artifacts and authorizes publication. That holds after graduation too.
+6. **Gate item 3 changes how 0.3 is met on squad-ops, and gives the merge executor a place. The owner
+   approved it on 2026-12-22.** The design is SquadOps's `docs/plans/2-11-change-control-design.md`, at
+   revision 3 (squad-ops #3664). None of it is built, and each step that sets something up still waits for
+   the owner's explicit word.
+   - **Release authority:** official releases come from a public repository of their own, which only the
+     owner can write to.
+     - The owner alone creates release tags, starts a publication and completes it. That holds after
+       graduation too.
+     - Once a release is published, nobody can replace its files, the owner included. So they are checked
+       first.
      - The crew may prepare a release, assemble its evidence, validate its artifacts and recommend
-       publication.
-     - An unofficial release page could still appear in the development repository. The owner accepts
-       that risk in principle, provided the official place is unmistakable, and an unauthorized
-       publication is detected and reported.
-   - **The merge delegation stays as D-N5 and 2.11's D10 set it.** The design lets no App of the
-     operator's merge into `main`, and doesn't mention the delegation. An amendment went to SquadOps on
-     2026-12-22, as a proposal that awaits the owner's approval:
-     - No crew identity that implements or reviews may merge.
-     - The merge executor is deterministic, and has an identity of its own, apart from every crew role.
-     - It is built and tested before graduation. Its production delegation stays off through
-       commissioning and exercise D.
-     - Only the owner's explicit grant, at graduation, turns on bounded authority for the routine
-       changes it names.
-     - Independent review of the exact head, the required checks, the protected paths, an audit record
-       and immediate revocation all still apply.
-     - It can't approve its own changes.
-     - Publishing releases, security-sensitive changes, governance changes and privileged operations
-       stay the owner's.
-     - The lanes' temporary privileges end at the handover, and never pass to the crew.
+       publication. That is the owner's direction of the same day. The design doesn't repeat it.
+     - An unofficial release page could still appear in the development repository. The owner accepted that
+       risk. Each pull request event there, a daily run and each publication look for one, and an issue
+       tells the owner.
+   - **The merge delegation stays as D-N5 and 2.11's D10 set it.** The owner approved the merge executor
+     as a design only: built, tested and off.
+     - The executor is a small program with an identity of its own, in a repository only the owner can write
+       to. No model runs in it.
+     - No crew identity that writes or reviews a change can merge one, before the handover or after it.
+     - It merges only the exact commit the crew's reviewing identity approved, with every required check
+       green, no protected path touched, and a kind of change the owner named as routine.
+     - It stays off through commissioning and exercise D. The owner's grant turns it on, at graduation. The
+       executor reads the grant at each merge, and the owner ends it by taking it out.
+     - Each merge leaves a record.
+     - Protected paths, security, governance, privileged operations and every publication stay the owner's,
+       with the grant or without it.
+     - The lanes' temporary merges end at the handover, and never pass to the crew.
    - **Review, merge, deployment and publication stay four separate authorizations.**
-   - **What closes it:** the owner's final approval of SquadOps's consolidated design. The plan's §2.6 is
-     then amended for squad-ops, where one required check would read who wrote, pushed and reviewed a
-     commit. 0.3 is accepted on §2.6 as it then stands. No setting or permission changes before that.
+   - **Still to settle: the plan's §2.6, for squad-ops.** It needs an amendment of its own, for the owner to
+     approve. 0.3 is accepted on §2.6 as it then stands. Two things differ today:
+     - **How `main` is held.** §2.6 asks for a non-author approval on every pull request, and keeps merging
+       to the owner and, once granted, the executor. The design has one required check read who wrote, pushed
+       and reviewed a commit. Until the handover it lets a lane merge its own change to an unprotected path,
+       as the owner ruled on 2026-12-21.
+     - **An open release.** §2.6 has the executor refuse to merge while one is open. The design's conditions
+       don't name that.
    - **A stale reference, to correct with it:** D-N15 cites "squad-ops #3537/#3538's workspace", which is
      now squad-ops #3601.
 
 None of these adds a graduation requirement or weakens one. Conflicts 1 and 2 are resolved here, and 3 to 5
-are how the roadmap stays inside the plan. Conflict 6 stays open until the owner approves the design.
+are how the roadmap stays inside the plan. The owner has ruled on conflict 6, which leaves one amendment of
+the plan to make.

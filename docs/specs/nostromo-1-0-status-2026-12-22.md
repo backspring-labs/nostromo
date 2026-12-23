@@ -2,19 +2,20 @@
 
 **A reading, not a decision.** It is assessed against the adopted
 [1.0 commissioning plan](nostromo-1-0-commissioning-plan.md) (revision 4), squad-ops's 2.11 plan
-(revision 8) and its commissioning matrix (revision 11, squad-ops `main` at `850db733f`). It comes
+(revision 8) and its commissioning matrix (revision 12, squad-ops `main` at `139ad68a0`). It comes
 from the owner's direction of 2026-12-20. The live readings are numbered at the end. They were taken
 read-only on 2026-12-22 between 15:19 and 15:25 ET, unless one says otherwise. The pull requests, and the
-owner's directions, are as they stood at 16:30 ET that day.
+owner's directions and rulings, are as they stood at 22:15 ET that day.
 
 ## In short
 
 - **B0 is done.** Its five conditions were met by 2026-12-21, and the health signal (comms-watch) runs on
   the Spark.
-- **Next is the rest of N0b:** protecting `main` (#92, corrected and waiting for its re-review), and taking
-  `operator` off the review client in the live realm. The code for that is merged (#95).
-- **The 2.11 gate is nearly ruled.** The owner approved five of its six items on 2026-12-21. For item 3 the
-  owner gave the direction on 2026-12-22, and wants SquadOps's consolidated design back for final approval.
+- **Next is the rest of N0b:** protecting `main`, and taking `operator` off the review client in the live
+  realm. The ruleset for `main` is proved and merged (#92), and not applied. The command for the removal is
+  in review (#99).
+- **The 2.11 gate is passed.** The owner approved five of its six items on 2026-12-21, and item 3 on the
+  evening of 2026-12-22. Each step that sets something up on squad-ops still waits for the owner's word.
 - **Nothing in N2 or later has been built** on this side.
 - **N0b, N1 and 0.1 aren't complete.** Each still lacks evidence or a decision listed below.
 
@@ -25,24 +26,24 @@ release.
 
 | Subject | The direction | Still to come from the owner |
 |---|---|---|
-| Gate item 3: SquadOps's releases, and the merge delegation | A separate releases repository that only the owner controls. D-N5's bounded merge delegation is preserved, and stays off until the owner grants it. Review, merge, deployment and publication stay four authorizations. The details are in the [roadmap](nostromo-release-roadmap.md)'s conflict 6 | Final approval of SquadOps's consolidated design |
+| Gate item 3: SquadOps's releases, and the merge delegation | A separate releases repository that only the owner controls. D-N5's bounded merge delegation is preserved, and stays off until the owner grants it. Review, merge, deployment and publication stay four authorizations. The details are in the [roadmap](nostromo-release-roadmap.md)'s conflict 6 | The design was approved that evening. The owner's word at each step that sets something up |
 | The separate GitHub identity (D-N17) | Write exact instructions for one organization-owned App: this repository only, the least permissions, no administration or bypass, and nothing shared with SquadOps, Nemo or a crew role. Human approval stays the owner's | Creating it, and authorizing its credential |
 | The Claude credits (D-N11) | The conditional design stands: a dedicated organization with no payment method, purchased credit, invoicing or auto-reload, and at most $100 a billing cycle ($25 Dallas, $75 Lambert). Read the terms again first, and stop if they can't hold that limit | The checks, then a decision to link. No linking, key or activation yet |
 | `operator` on `campaign-review` | Rehearse the removal and report. It may take off only that client's two grants, and has to show that nothing else changed | The live removal, authorized separately, in a maintenance window with no active Campaign |
-| #96, the broker's keys | Fix it, with regression tests. No broker credential is prepared or installed until it is fixed and independently reviewed | — |
-| `main`'s protection (#92) | Correct it, and prove it in the isolated repository | Applying it to `main`, authorized separately, after the re-review and the merge |
+| #96, the broker's keys | Fix it, with regression tests. No broker credential is prepared or installed until it is fixed and independently reviewed | — (#98 fixes it: reviewed, and merged that evening) |
+| `main`'s protection (#92) | Correct it, and prove it in the isolated repository | Applying it to `main`, authorized separately. The re-review and the merge are done |
 | The [release roadmap](nostromo-release-roadmap.md) (D-N20) | Supported in principle: releases are demonstrated capability, and existing version markers establish none | Final adoption, after the re-review of #70 |
 
 ## What waits on the owner
 
 | What | Ready when |
 |---|---|
-| Creating the GitHub App for AI sessions (D-N17) | Its instructions are delivered |
-| The read-only checks before linking the Claude credits (plan §2.14) | Their checklist is delivered |
-| Merging #92 and #70, and the pull requests for #96 and for the removal | Each has an outside review at its exact head |
-| Applying #92's ruleset to `main`, then reading it back | #92 is merged |
-| Taking `operator` off `campaign-review` in the live realm | The removal's pull request is merged, and the owner has set the window |
-| Final approval of gate item 3 | SquadOps returns the consolidated design |
+| Merging #97: the steps for the GitHub App (D-N17), and the checks before linking the Claude credits (plan §2.14) | Now. It is reviewed |
+| Creating that App, and making those read-only checks | #97 is merged |
+| Applying #92's ruleset to `main`, then reading it back | Now. #92 is merged |
+| Merging #70 (this page and the roadmap) and #99 (the removal) | Each has an outside review at its exact head |
+| Taking `operator` off `campaign-review` in the live realm | #99 is merged, and the owner has set the window |
+| The owner's steps in SquadOps's change-control design (its §4): the Apps, two repositories, the check's policy and the settings | SquadOps reaches each one |
 
 ## How to read the states
 
@@ -77,10 +78,10 @@ The critical path (plan §7): N0a → B0 → **structural governance** → rungs
 route → B → #1 → C → rung 4 → D → the final demonstration → graduation.
 
 **N0a and B0 are complete, so structural governance is next.**
-- **On this repository** it starts with `main`'s protection. #92 holds the ruleset and the script that
-  proves it. All 18 cases passed again in an isolated public repository on 2026-12-22, after the outside
-  review's corrections. `main` itself is still unprotected (reading 9).
-- **On squad-ops** it is the final approval of gate item 3, then N3.
+- **On this repository** it starts with `main`'s protection. #92, now merged, holds the ruleset and the
+  script that proves it. All 18 cases passed again in an isolated public repository on 2026-12-22, after
+  the outside review's corrections. `main` itself is still unprotected (reading 9).
+- **On squad-ops** it is N3. Its design is approved (gate item 3), and none of it is built.
 
 **Two limits of B0 stay open:**
 - **The automatic message to the owner's phone** hasn't been seen live. Exercise B exercises it (plan §7,
@@ -95,18 +96,18 @@ route → B → #1 → C → rung 4 → D → the final demonstration → gradua
 | **N0b**: B0 conditions 1–2 | yes | PR #68 | n/a (a rehearsal) | **Reviewed:** the rehearsal's evidence, by the outside reviews of #68 | yes | Measured on 2026-12-16, and again on 2026-12-20 on relay 0.3.0 with evidence of the replay itself. **Complete.** Not covered: a drop in mid-replay, and a relay restart. |
 | **N0b**: B0 conditions 3–5 | yes | PRs #82, #85, #86, #88 | yes (reading 3) | **Reviewed:** the implementation, by the outside reviews of #82, #85, #88 and #89. **Observed live** by the owner on 2026-12-21 | yes | Installed and accepted live on 2026-12-21. An idle role was frozen, and the owner saw both posts in `#nostromo`: unreachable, then recovered. **Complete,** with the two limits above. No outside review is on record for the final commits of #86, #83 (the rehearsal) and #80 (the design). |
 | **N0b**: CI | yes | PRs #67, #90 | yes, on GitHub | **Reviewed:** one correction only, #90. CI is operating, and its enforcement is pending | yes | Both jobs run on every PR, and #90 fixed a random failure. **They aren't required** until #92's ruleset is applied, so they don't hold yet. |
-| **N0b**: `main`'s protection | yes | PR #92, in review | no (reading 9) | **Reviewed,** with changes requested. They are made, and wait for the re-review | no | Proved in the isolated repository. Left: the re-review, the merge, the owner's authorization to apply it, and the readback. `CODEOWNERS` comes with N3. |
+| **N0b**: `main`'s protection | yes | PR #92 | no (reading 9) | **Reviewed:** the outside reviews of #92 | the code: #92 | Proved in the isolated repository. Left: the owner's authorization to apply it, and the readback. `CODEOWNERS` comes with N3. |
 | **N0b**: `GOVERNANCE.md`, `AGENTS.md` | yes | PR #65 | yes (in the release) | **Reviewed:** the outside review of #65 | yes | **Complete** as documents. Their rules are at the maturity each row states. |
 | **N0b**: Constitution 1.0 | yes | PR #66 | yes | no | yes | All six active roles' launch logs showed it on 2026-12-16, and again on the morning of 2026-12-20. **The done-when holds.** Claude read the logs; no one else did. The roles restarted that evening on releases that hold the same file (readings 2 and 4). Those logs weren't read for this page. |
-| **N0b**: operative conflicts | yes | PRs #94, #95 | not yet in the live realm | **In part.** #94 and #95 were reviewed. The live correction of the authorization is outstanding | the code: #94, #95 | **Resolved:** the Constitution's version 0 mission. **Superseded by D-N12:** Lambert's persona and Mother's roster line, whose texts change at N3L. **Interim, and named so:** D-N17's control. **Open:** the review client's `operator` role, until the owner takes it off and fresh tokens show it gone. #95's review also found #96: a failed key preparation could leave a wrong key that the installer would use. |
+| **N0b**: operative conflicts | yes | PRs #94, #95, #98; the removal in #99, in review | not yet in the live realm | **In part.** #94, #95 and #98 were reviewed. The live correction of the authorization is outstanding | the code: #94, #95, #98 | **Resolved:** the Constitution's version 0 mission. **Superseded by D-N12:** Lambert's persona and Mother's roster line, whose texts change at N3L. **Interim, and named so:** D-N17's control. **Open:** the review client's `operator` role, until the owner takes it off and fresh tokens show it gone. #95's review also found #96: a failed key preparation could leave a wrong key that the installer would use. #98 fixes it. |
 | **N1**: the crew's half, live | yes | yes, by the crew | — | **Reviewed:** independently challenged by Dallas, then by the outside review of #69 | yes: #69, 2026-12-22 | Recorded in PR #69. The SquadOps lane joined it to the matrix in revision 6 (2026-12-20). |
 | **N1**: squad-ops #2760 | yes | answered | no | no | no | Closes on the owner's word, once fresh tokens show `operator` gone. |
 | **N1**: cost and throughput for gate item 6 | yes | yes, by the crew | — | **Corroborated:** independently challenged by Dallas, who rechecked the arithmetic and withdrew two blocking objections | yes: gate item 6, 2026-12-21 | 13 rulings, median 133 s, worst 44 min. A clean ruling costs $1.1264 reserved. **Exercise A: $2.82–$6.20 for the first attempt, $5.63–$12.39 with one rerun.** Reservations, not a bill. |
 | **N1**: #3's probe | yes | code evidence | — | **Corroborated** in the code only, by the Spark lane (`credentials.py:89`). The live probe is outstanding | no | **#3 stays open.** The plan (§3) asks for the live probe through the running server before closing. It hasn't been run, because it writes. |
 | **N1**: the owner's pre-link checks (§2.14) | yes | — | — | — | no | The owner's. Not recorded. Anthropic's terms were read again on 2026-12-22, and nothing was linked. |
-| **N1**: the gate | yes (2.11 §14) | — | — | **Reviewed:** the designs of items 1–3, by two outside reviews. That they work once built isn't verified | five of six items | Items 1, 2, 4, 5 and 6 were approved on 2026-12-21. Item 3 has the owner's direction, and waits for SquadOps's consolidated design. |
+| **N1**: the gate | yes (2.11 §14) | — | — | **Reviewed:** the designs of items 1–3, by outside reviews. The merge executor's part was added after them. That any of it works once built isn't verified | yes, all six items | Items 1, 2, 4, 5 and 6 were approved on 2026-12-21, and item 3 on 2026-12-22. **The gate is passed,** and SquadOps closed its assessment (squad-ops #3531). |
 | **N2** | yes (§2.1, §2.10) | no | no | no | no | No `crewctl work` and no writer App (reading 6). No ledger (reading 5). Its contracts have to ask for a read-back before "done" (the interventions below, row 2). The token-report wrapper was fixed in #76 and #77. Its price table is stale: last checked on 2026-10-30, and one promotion ended on 2026-11-21. |
-| **N3** | yes (§2.6) | no | no | no | no | squad-ops `main`: 5 required checks, 0 approvals, no code owners; namespace rulesets active (reading 10). Gate item 3's design would change how §2.6 is met there, and doesn't yet name a place for the merge executor (the roadmap's conflict 6). The workspace is squad-ops #3601, with no design yet. |
+| **N3** | yes (§2.6) | no | no | no | no | squad-ops `main`: 5 required checks, 0 approvals, no code owners; namespace rulesets active (reading 10). Gate item 3's design is approved and not built. It changes how §2.6 is met there, and gives the merge executor a place, off until the owner's grant (the roadmap's conflict 6). The workspace is squad-ops #3601, with no design yet. |
 | **N3L** | yes (§2.14) | no | no | no | no | Lambert's unit is disabled (reading 2). Off the critical path. |
 | **N4** | yes | no | no | no | no | The gate set exercise A's scope: one Campaign of one increment, on a played product. squad-ops #3539 and #3540 show no activity on it. #56 is unmeasured. |
 | **N5** | yes (2.11 §14) | — | — | — | — | Waits on A. The lanes cut it. |
@@ -131,7 +132,7 @@ None is met. A row is read once, at N11. This table shows how far its evidence h
 | G8 Release preparation | none | A 2.11.x candidate prepared by the crew |
 | G9 Planning | The crew's half joined the matrix (PR #69), and the owner approved gate item 6 on its figures | An adopted 2.11.x patch plan |
 | G10 Knowledge and governance | The Constitution at 1.0, loaded by every active role; `GOVERNANCE.md` exists | GOVERNANCE complete at evidenced maturity; the lessons path; the Platform Spec amended |
-| G11 Open items | #1, #3, #16, #43, #56, #91 and #96 open | Closed, or carried with an owner (#43 already carried) |
+| G11 Open items | #1, #3, #16, #43, #56, #91 and #100 open | Closed, or carried with an owner (#43 already carried) |
 | G12 Delegation mechanics | none | The executor and the deploy command, built and tested, grant disabled |
 | G13 The owner's decision | — | Last |
 
@@ -142,7 +143,7 @@ None is met. A row is read once, at N11. This table shows how far its evidence h
 | B0 communication reliability | **Done,** 2026-12-21 | Exercise B exercises the automatic phone message. #91 is its own item |
 | Constitution deployment and verification | Deployed, and loaded by every active role (shown in the launch logs) | Independent verification: Dallas or the owner reads the launch logs |
 | Durable engineering state | Designed | N2: `crewctl work` and its App, after the gate |
-| Structural governance | Proved for this repository but not applied; partly enforced on squad-ops | The re-review of #92, then the owner applies it. N3 follows gate item 3 |
+| Structural governance | Proved for this repository but not applied; partly enforced on squad-ops | The owner applies #92's ruleset. On squad-ops, N3 builds the approved design |
 | Economic admission and cost measurement | Caps and budget-watch only. The crew's figures for A are approved | N2's ledger and its price table |
 | Independent engineering workspaces | Account isolation only | N3, with squad-ops #3601 and D-N15's runner |
 | Spark isolation | Not enforced (#1) | #1's admission half at N3, in full before C |
@@ -185,16 +186,16 @@ means the plan keeps it with a specialist, and it isn't counted against G2.
 
 | # | What | How | Result |
 |---|---|---|---|
-| 1 | The Spark | `who -b`; `systemctl --failed` | Last booted 2026-12-06 10:54 ET. No failed units |
+| 1 | The Spark | `who -b`; `systemctl --failed` | Last booted 2026-12-06 10:54 ET. No failed units. At 22:06 ET there was one, Ubuntu's own firmware-update check (`fwupd-refresh`), and none of Nostromo's |
 | 2 | The crew's roles | `systemctl show nostromo@<role>` | Six active, with 0 restarts since 2026-12-20: Ash, Ripley, Dallas and Parker started at 21:36–21:38 ET on `57a42d3`, Mother and Brett at 22:53 ET on `5b6b1a3`. Lambert is disabled |
 | 3 | The services | `systemctl list-units 'nostromo*'`; `systemctl show` | comms-watch active since 2026-12-21 21:52 ET, with 0 restarts. budget-watch, the broker and the campaign watcher active since 21:30 ET that day. The five campaign timers are waiting |
-| 4 | The release | `deploy-spark.sh status`; `releases.jsonl` on the Spark; `git` | `55379c0` is live, read again at 16:21 ET. `main` is six merges ahead (#89, #90, #93, #94, #69, #95). `instructions.md` is the same 14,636 bytes in `fcd4d45`, `57a42d3`, `5b6b1a3`, `55379c0` and `main` |
+| 4 | The release | `deploy-spark.sh status`; `releases.jsonl` on the Spark; `git` | `55379c0` is live, read again at 22:03 ET. `main` is eight merges ahead (#89, #90, #93, #94, #69, #95, #98, #92). `instructions.md` is the same 14,636 bytes in `fcd4d45`, `57a42d3`, `5b6b1a3`, `55379c0` and `main` |
 | 5 | A budget ledger | `ls /opt/nostromo/state/budget` | Empty |
 | 6 | Engineering work state | `git grep "crewctl work"` in the code | None |
 | 7 | A held-out custodian | `getent passwd` on the Spark | None |
 | 8 | The relay | NIP-11, and `nostr.json?name=<role>`, over HTTPS | Version 0.3.0. All seven roles' name handles are served, and match the manifest |
-| 9 | Nostromo's `main` | GitHub's API, under the owner's account | "Branch not protected", and no rulesets, read again at 16:23 ET. No `CODEOWNERS`. No tags or releases |
-| 10 | squad-ops's `main` | The same | Five required checks, admins held to them, 0 approvals, no code-owner review, no push restrictions. Seven `nostromo-<role>-branches` rulesets, active |
+| 9 | Nostromo's `main` | GitHub's API, under the owner's account | "Branch not protected", and no rulesets, read again at 22:03 ET. No `CODEOWNERS`. No tags or releases |
+| 10 | squad-ops's `main` | The same | Five required checks, admins held to them, 0 approvals, no code-owner review, no push restrictions. Seven `nostromo-<role>-branches` rulesets, active. Read again at 22:03 ET: unchanged |
 | 11 | Campaigns | `campaignctl tracked`, a read, at 14:31 ET | All 16 the broker tracks are `completed` |
 
 **Not read for this page:** the roles' journals, comms-watch's own state, the Jetson, and the live
