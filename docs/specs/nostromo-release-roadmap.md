@@ -81,12 +81,15 @@ in at least a minor Nostromo release.
 
    | Check | Runs | Passes when |
    |---|---|---|
-   | **Pending** | On every pull request, and on `main` | Both markers agree. They equal the newest tag, or they are above it and the changelog has their section |
+   | **Pending** | On every pull request, and on `main` | Both markers agree. They equal the newest tag, or they are above it and the changelog has their section. With no tag yet, the first release's rule below |
    | **Completed** | On the tag, once the owner has pushed it | Both markers equal the tag, the changelog has its section and evidence index, and the commit is on `main` |
 
-   - **The first never waits for a tag.** So it holds up neither the release pull request nor what is
+   - **The first release needs no earlier tag.** While no release tag exists, both markers read
+     `0.1.0`, and the changelog has that section with its evidence index. The first release's pull
+     request adds them, and the owner then creates `v0.1.0` on the merged commit.
+   - **The first check never waits for a tag.** So it holds up neither the release pull request nor what is
      merged before the owner tags.
-   - **The second can't stop a tag that already exists.** It reports a wrong one, and the owner
+   - **The second check can't stop a tag that already exists.** It reports a wrong one, and the owner
      decides.
    - **What they are for:** SquadOps's markers drifted (squad-ops #336, #789).
 
