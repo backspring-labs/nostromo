@@ -5,12 +5,15 @@ which prepared keys the installer takes (prepare-campaign-auth.py, install-campa
 and repeated grants was read from Keycloak 24.0.5, the version SquadOps runs.
 """
 import base64
+import datetime
 import importlib.util
 import json
 import os
 import pwd
+import re
 import shutil
 import subprocess
+import sys
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -35,6 +38,10 @@ class Realm:
 
     def __init__(self):
         self.clients, self.writes, self.composites = {}, [], {}
+        self.now, self.wrote_at = lambda: 0, 0
+        self.people = {"squadops-admin": {"admin", "viewer"}, "squadops-supervisor": {"campaign-supervisor"}}
+        self.about, self.settings = {"squadops-admin": {"email": "before@private.example"}}, {}
+        self.scope_mappings = [{"clientScope": "offline_access", "roles": ["offline_access"]}]
 
     def add(self, name, key, roles):
         self.clients[name] = SimpleNamespace(held=set(roles), allowed=set(roles), body={
@@ -48,9 +55,26 @@ class Realm:
     def expand(self, roles):
         return set(roles).union(*(self.composites.get(r, set()) for r in roles))
 
+    def export(self):
+        """Keycloak's partial export, in the shape 24.0.5 gives it: a client's grants are in two places, neither in the client."""
+        named = sorted(self.clients.items())
+        return {"realm": "squadops-local", "accessTokenLifespan": 600, **self.settings, "clients": [{**c.body, "secret": "**********"} for _, c in named],
+                "roles": {"realm": [{"id": "r-" + r, "name": r, "composite": r in self.composites} for r in [*SCOPES, *self.composites]]},
+                "users": [{"id": "account-" + c.body["id"], "username": "service-account-" + n, "serviceAccountClientId": n,
+                           "realmRoles": sorted(c.held | {"default-roles-squadops-local"}), "groups": []} for n, c in named],
+                "scopeMappings": [{"client": n, "roles": sorted(c.allowed)} for n, c in named] + self.scope_mappings}
+
     def __call__(self, method, path, body=None):
+        if (method, path) == ("POST", "/partial-export?exportClients=true&exportGroupsAndRoles=true"):
+            return self.export()  # it changes nothing, so it isn't one of the writes
+        if path == "/users?max=100000":
+            return [{"id": f"person-{i}", "username": name, **self.about.get(name, {})} for i, name in enumerate(self.people)]
+        for i, (name, roles) in enumerate(self.people.items()):
+            if path.startswith("/users/" + self.about.get(name, {}).get("id", f"person-{i}") + "/"):
+                return [] if path.endswith("/groups") else {"realmMappings": [{"id": "r-" + r, "name": r} for r in sorted(roles)]}
         if method != "GET":
             self.writes.append((method, path, body))
+            self.wrote_at = self.now()
         named = {c.body["id"]: c for c in self.clients.values()}
         parts = path.strip("/").split("/")
         out = lambda roles: [{"name": r} for r in sorted(roles)]
@@ -90,8 +114,43 @@ def signing_key(tmp_path_factory):
     return pem, "".join(line for line in public.splitlines() if not line.startswith("---"))
 
 
+NOW = 1_797_976_800  # 5 PM Eastern on 2026-12-22. Only the tests move their clock.
+
+
+def held(minutes, by="operator", since="2026-12-22T21:55:42Z"):
+    """SquadOps's answer on its box, held until `minutes` from NOW. It names the last holder even after that has run out."""
+    until = datetime.datetime.fromtimestamp(NOW + round(minutes * 60), datetime.UTC)
+    return {"holder": by, "held_by": "the-owner", "campaign_id": None, "acquired_at": since, "expires_at": until.isoformat().replace("+00:00", "Z")}
+
+
+GIVEN_BACK = held(0, "squad", since="2026-12-22T22:01:07Z") | {"expires_at": None}
+TAKEN_AGAIN = held(60, since="2026-12-22T22:01:07Z")
+
+# All that the evidence of a removal may say, whatever Keycloak and SquadOps answer. It is written out again here, so that
+# the script can't come to say more without a change here too.
+CLIENT, AT = "campaign-(?:operations|review|evidence)", r"\d{4}-\d\d-\d\d \d\d:\d\d:\d\d [A-Z]{3,4}"
+NAME = "(?:campaign-supervisor|campaign-triage|operator|agents:read|campaigns:(?:control|manage|read|supervise)|cycles:(?:read|write)|" \
+       "memory:(?:read|replay)|scenarios:(?:draft|read)|tasks:(?:read|write)|workers:read)"
+NAMES = rf"(?:|{NAME}(?:, {NAME})*|(?:{NAME}(?:, {NAME})* and )?\d+ not named here)"
+KIND = "(?:clients|client scopes|groups|people|roles|scope mappings|service accounts|other settings of the realm)"
+MAY_SAY = re.compile("|".join([
+    "", "Before:", "After:", CLIENT, rf"  (?:service account |scope mappings  |fresh token     |SquadOps permits) {NAMES}",
+    rf"  token issued     {AT}, for \d+ min",
+    rf"At {AT} no Campaign was running, and SquadOps's box was held, since {AT} and until {AT}\.",
+    "Removed operator from its (?:service account|scope mappings)",
+    r"campaign-review has no operator grant of its own left to remove\. An earlier run may have just removed it, so this waits too\.",
+    r"The whole realm was compared, before and after: \d+ settings and grants\. What changed:", "  nothing",
+    "  gone  /(?:users/campaign-review/realmRoles|scopeMappings/campaign-review/roles): operator",
+    rf"(?:  |WRONG  )not part of the removal, in {KIND}: \d+ gone, \d+ new",
+    rf"Waiting until {AT}, always 12 minutes\. By then SquadOps takes no token from before this, if it lasts 10 minutes or less\.",
+    rf"SquadOps's box was held throughout, since {AT}\. This doesn't give it back: the hold ends by itself, at {AT}\.",
+    "WRONG  SquadOps's box was not held throughout, so a Campaign may have begun while an older token still worked",
+    rf"WRONG  {CLIENT}: (?:not in the realm|SquadOps permits it {NAMES}|(?:extra|missing) in its (?:service account|scope mappings|fresh token): {NAMES})",
+    r"Every client has exactly the roles it should\.", r"Stopped before the end(?:\. A removal may be missing above|, with nothing changed)\."]))
+
+
 @pytest.fixture
-def spark(tmp_path, monkeypatch, signing_key):
+def spark(tmp_path, monkeypatch, signing_key, capsys):
     """The owner's staging folder, a realm whose three clients are right, and SquadOps with no Campaign."""
     pem, public = signing_key
     staging = tmp_path / "campaign-provision"
@@ -100,7 +159,8 @@ def spark(tmp_path, monkeypatch, signing_key):
     for principal, name in PRINCIPALS.items():
         shutil.copy(pem, staging / (principal + ".pem"))
         realm.add(name, public, EXPECTED[name])
-    s = SimpleNamespace(realm=realm, staging=staging, campaigns=[], scopes=dict(SCOPES), asked=[], answer="remove", tty=True)
+    s = SimpleNamespace(realm=realm, staging=staging, campaigns=[], scopes=dict(SCOPES), asked=[], answer="remove", tty=True, lease=held(60), slept=[],
+                        clock=NOW, life=600, during=lambda path: None, evidence=[])
 
     class API:
         """Like the broker's own client, it keeps the first token it takes, with the roles of that moment."""
@@ -109,7 +169,7 @@ def spark(tmp_path, monkeypatch, signing_key):
 
         def token(self, principal):
             if principal not in self.tokens:
-                claims = {"iat": 1_766_430_000, "exp": 1_766_430_600, "roles": sorted(realm.token_roles(PRINCIPALS[principal]))}
+                claims = {"iat": s.clock, "exp": s.clock + s.life, "roles": sorted(realm.token_roles(PRINCIPALS[principal]))}
                 self.tokens[principal] = "h." + base64.urlsafe_b64encode(json.dumps(claims).encode()).rstrip(b"=").decode() + ".s"
             return self.tokens[principal]
 
@@ -122,8 +182,11 @@ def spark(tmp_path, monkeypatch, signing_key):
 
         def __call__(self, principal, method, path, body, query=None):
             assert method == "GET"
+            s.during(path)
             if path == "/api/v1/projects":
                 return [{"project_id": "empty"}, {"project_id": "group_run"}]
+            if (principal, path) == ("read", "/api/v1/box/lease"):
+                return {"lease": s.lease, "log": []}
             assert (principal, path) == ("read", "/api/v1/campaigns")
             rows = s.campaigns if query["project_id"] == "group_run" else []
             return rows[int(query["offset"]):][:int(query["limit"])]
@@ -131,15 +194,42 @@ def spark(tmp_path, monkeypatch, signing_key):
     def ask(prompt):
         s.asked.append(prompt)
         return s.answer() if callable(s.answer) else s.answer
+
+    def sleep(seconds):
+        s.slept.append((seconds, len(realm.writes)))
+        s.clock += seconds
+    realm.now = lambda: s.clock
     monkeypatch.setattr(provisioning, "API", API)
     monkeypatch.setattr(provisioning, "connect", lambda args: realm)
+    monkeypatch.setattr(provisioning.time, "time", lambda: s.clock)
+    monkeypatch.setattr(provisioning.time, "sleep", sleep)
     monkeypatch.setattr(provisioning.pwd, "getpwnam", lambda role: SimpleNamespace(pw_uid=9000 + len(role)))
     monkeypatch.setattr(provisioning.sys, "stdin", SimpleNamespace(isatty=lambda: s.tty))
     monkeypatch.setattr("builtins.input", ask)
 
     def run(*mode):
         monkeypatch.setattr(provisioning.sys, "argv", ["prepare-campaign-auth.py", "--staging", str(staging), *mode])
-        return provisioning.main()
+        began, printed = s.clock, capsys.readouterr()
+        try:
+            code = provisioning.main()
+        finally:
+            now = capsys.readouterr()
+            sys.stdout.write(printed.out + now.out), sys.stderr.write(printed.err + now.err)  # for the test to read
+        # As the owner's script takes it from what is printed: by how a line begins, after the last return in it.
+        lines = [line.rsplit("\r", 1) for line in (now.out + now.err).split("\n")]
+        s.evidence = [line[-1].removeprefix(provisioning.MARK) for line in lines if line[-1].startswith(provisioning.MARK)]
+        assert not [line for line in lines if len(line) == 1 and line[0].startswith(provisioning.MARK)]  # a key pressed before it would hide it
+        if mode == ("--remove-operator",):
+            assert [line for line in s.evidence if not MAY_SAY.fullmatch(line)] == []
+            assert code or s.clock - max(began, realm.wrote_at) >= 720  # no success without the whole wait
+        else:
+            assert s.evidence == []
+        return code
+
+    def box_taken_again():
+        """What the owner's script does first, each time: it holds the box for another hour, and SquadOps keeps since when."""
+        s.lease = held((s.clock - NOW) / 60 + 60)
+    s.box_taken_again = box_taken_again
     s.run = run
     return s
 
@@ -287,6 +377,7 @@ def test_removal_takes_operator_off_both_places_and_nothing_else(spark, capsys):
     # The record: what SquadOps permitted before, and with a token taken after. A kept token would still say write.
     before, after = capsys.readouterr().out.split("Removed operator from its scope mappings")
     assert "cycles:write" in before and "cycles:write" not in after
+    spark.box_taken_again()
     assert spark.run("--remove-operator") == 0 and len(spark.asked) == 1 and len(spark.realm.writes) == 2
 
 
@@ -310,6 +401,400 @@ def test_a_campaign_that_starts_while_the_owner_decides_stops_the_removal(spark)
     assert spark.realm.writes == []
 
 
+@pytest.mark.parametrize("lease, said", [
+    (None, "no operator does"),
+    (GIVEN_BACK, "no operator does"),
+    (held(55, "supervisor"), "no operator does"),
+    (held(-1), "no operator does"),
+    (held(49), "the-owner holds it only until"),  # it is held for 45 minutes at the change, and there are 5 to decide in
+])
+def test_removal_needs_the_box_held_for_far_longer_than_an_older_token_lasts(spark, capsys, lease, said):
+    # A look at the Campaigns only says that none is running now. The held box is what keeps one from beginning.
+    overprivileged(spark)
+    spark.lease = lease
+    assert spark.run("--remove-operator") == 1
+    err = capsys.readouterr().err
+    assert "an operator has to hold SquadOps's box for the next 50 minutes, and " + said in err and "Nothing was changed" in err
+    assert spark.evidence[-1] == "Stopped before the end, with nothing changed."
+    assert spark.realm.writes == [] and spark.asked == []
+
+
+@pytest.mark.parametrize("life", [1, 60, 300, 600])
+def test_it_always_waits_twelve_minutes_and_only_then_reads_the_clients_again(spark, life):
+    # Measured: SquadOps takes a ten-minute token for one minute more. How long a new one lasts says nothing of an older one.
+    overprivileged(spark)
+    spark.life = life
+    assert spark.run("--remove-operator") == 0
+    assert spark.slept == [(12 * 60, 2)]  # both grants had gone by then
+    said = "\n".join(spark.evidence)
+    assert said.index("Removed operator from its scope mappings") < said.index("\nWaiting until ") < said.index(
+        "SquadOps's box was held throughout, since " + provisioning.clock(NOW - 258)) < said.rindex("campaign-review\n")
+
+
+def cut_off_during_the_wait(spark, monkeypatch):
+    monkeypatch.setattr(provisioning.time, "sleep", lambda seconds: (_ for _ in ()).throw(KeyboardInterrupt))
+
+
+def cut_off_after_one_place(spark, monkeypatch):
+    def keycloak(*request):
+        if request[0] == "DELETE" and spark.realm.writes:
+            raise provisioning.Refused("Keycloak didn't answer")
+        return spark.realm(*request)
+    monkeypatch.setattr(provisioning, "connect", lambda args: keycloak)
+
+
+@pytest.mark.parametrize("cut_off, gone", [(cut_off_during_the_wait, 2), (cut_off_after_one_place, 1)])
+@pytest.mark.parametrize("life", [600, 60])
+def test_a_run_after_one_that_was_cut_off_waits_in_full_however_long_tokens_last_by_then(spark, cut_off, gone, life):
+    # The outside review's case: with tokens cut from ten minutes to one in between, the second run waited three minutes.
+    # A token from before the first may still be taken for eleven.
+    overprivileged(spark)
+    with pytest.MonkeyPatch.context() as until_then:
+        cut_off(spark, until_then)
+        assert spark.run("--remove-operator") == 1 and len(spark.realm.writes) == gone
+    said = "\n".join(spark.evidence)
+    assert (f"At {provisioning.clock(NOW)} no Campaign was running, and SquadOps's box was held, since {provisioning.clock(NOW - 258)} "
+            f"and until {provisioning.clock(NOW + 3600)}.\nRemoved operator from its service account\n") in said
+    assert said.count("Removed operator") == gone and said.endswith("\nStopped before the end. A removal may be missing above.")
+    spark.life = life
+    spark.box_taken_again()
+    if gone == 2:
+        with pytest.MonkeyPatch.context() as until_then:
+            cut_off(spark, until_then)
+            assert spark.run("--remove-operator") == 1 and spark.evidence[-1] == "Stopped before the end, with nothing changed."
+    assert spark.run("--remove-operator") == 0
+    assert spark.slept == [(720, 2)] and len(spark.asked) == 3 - gone
+    left = {2: ["campaign-review has no operator grant of its own left to remove. An earlier run may have just removed it, so this waits too."],
+            1: ["Removed operator from its scope mappings"]}[gone]
+    assert [line for line in spark.evidence if line.startswith(("Removed", "campaign-review has"))] == left
+
+
+@pytest.mark.parametrize("life, wait", [(601, 12), (900, 17), (3600, 62)])
+@pytest.mark.parametrize("when", ["before", "while the owner decides", "after a run that was cut off"])
+def test_tokens_that_last_longer_than_the_wait_covers_stop_it(spark, capsys, life, wait, when):
+    overprivileged(spark)
+    if when == "after a run that was cut off":
+        with pytest.MonkeyPatch.context() as until_then:
+            cut_off_during_the_wait(spark, until_then)
+            assert spark.run("--remove-operator") == 1
+
+    def answer():
+        spark.life = life
+        return "remove"
+    spark.answer, spark.life = answer, 600 if "decides" in when else life
+    done = len(spark.realm.writes)
+    assert spark.run("--remove-operator") == 1
+    assert len(spark.realm.writes) == done and spark.slept == []
+    # Once they are shortened, a run at once would wait too short a time for an older one, and couldn't know.
+    assert (f"a token lasts {life / 60:g} minutes here, and this covers only ones of up to 10. If that is shortened, wait {wait} minutes after it before "
+            "running this again: a token from before keeps its longer life. Nothing was changed") in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("deciding, code", [(300, 0), (301, 1)])
+def test_there_are_five_minutes_to_decide_in(spark, deciding, code):
+    overprivileged(spark)
+    spark.lease = held(50)
+
+    def answer():
+        spark.clock += deciding
+        return "remove"
+    spark.answer = answer
+    assert spark.run("--remove-operator") == code and len(spark.realm.writes) == (0 if code else 2)
+    assert f"Answer before {provisioning.clock(NOW + 300)}. Type remove: " in spark.asked[0]
+
+
+@pytest.mark.parametrize("left, reading, removed", [(2700, 7, False), (2706, 7, False), (2707, 7, True), (3500, 801, False)])
+def test_the_box_is_held_for_45_minutes_at_the_change_however_long_the_campaigns_take_to_read(spark, left, reading, removed):
+    # As an outside review found it: enough was left at the last look, but the Campaigns were read after that.
+    overprivileged(spark)
+
+    def answer():
+        spark.lease = held(left / 60)
+        spark.during = lambda path: setattr(spark, "clock", spark.clock + reading * (path == "/api/v1/projects"))
+        return "remove"
+    spark.answer = answer
+    assert spark.run("--remove-operator") == (0 if removed else 1)
+    assert len(spark.realm.writes) == (2 if removed else 0)
+
+
+@pytest.mark.parametrize("pause", [80, 3000])
+def test_a_paused_terminal_holds_up_neither_the_change_nor_the_wait(spark, monkeypatch, pause):
+    # Measured: Ctrl-S stops the program at the next line it prints, until the owner goes on. The last look has to be recent at the change.
+    overprivileged(spark)
+    pauses, whole = [pause], provisioning.whole
+
+    def paused(*line):
+        spark.clock += pauses.pop() if spark.asked and pauses else 0
+        return whole(*line)
+    monkeypatch.setattr(provisioning, "whole", paused)
+    assert spark.run("--remove-operator") == 0
+    assert len(spark.realm.writes) == 2 and spark.realm.wrote_at == NOW and not pauses
+    assert any(line.startswith(f"At {provisioning.clock(NOW)} no Campaign was running") for line in spark.evidence)
+    assert sum(seconds for seconds, _ in spark.slept) == max(0, 720 - pause)
+
+
+def test_a_removal_that_was_not_reported_is_not_ruled_out(spark, monkeypatch):
+    # As when the owner takes a paused terminal for a stuck one and presses Ctrl-C.
+    review, whole = overprivileged(spark), provisioning.whole
+
+    def interrupted(*line):
+        if len(spark.realm.writes) == 2 and not interrupts:
+            interrupts.append(1)
+            raise KeyboardInterrupt
+        return whole(*line)
+    interrupts = []
+    monkeypatch.setattr(provisioning, "whole", interrupted)
+    assert spark.run("--remove-operator") == 1 and "operator" not in review.held | review.allowed
+    assert spark.evidence[-1] == "Stopped before the end. A removal may be missing above."
+
+
+@pytest.mark.parametrize("each, in_time", [(990, True), (991, False)])
+def test_a_change_that_outlasts_the_box_is_a_failure(spark, monkeypatch, each, in_time):
+    # As when the program is stopped in the middle of it. The box is held for 45 minutes at the last look, and the wait takes 12.
+    overprivileged(spark)
+
+    def keycloak(*request):
+        spark.clock += each * (request[0] == "DELETE")
+        return spark.realm(*request)
+    monkeypatch.setattr(provisioning, "connect", lambda args: keycloak)
+
+    def answer():
+        spark.lease = held(45)
+        return "remove"
+    spark.answer = answer
+    assert spark.run("--remove-operator") == (0 if in_time else 1) and len(spark.realm.writes) == 2
+    assert any("not held throughout" in line for line in spark.evidence) != in_time
+
+
+def test_a_clock_set_back_during_the_wait_makes_it_longer(spark, monkeypatch):
+    # SquadOps judges a token by the same clock.
+    overprivileged(spark)
+    sleep = provisioning.time.sleep
+
+    def set_back(seconds):
+        sleep(seconds)
+        spark.clock -= 300 * (len(spark.slept) == 1)
+    monkeypatch.setattr(provisioning.time, "sleep", set_back)
+    assert spark.run("--remove-operator") == 0
+    assert [seconds for seconds, _ in spark.slept] == [720, 300]
+
+
+@pytest.mark.parametrize("lease, kept", [
+    (GIVEN_BACK, False),
+    (TAKEN_AGAIN, False),
+    (held(11), False),  # renewed for less than the wait, and run out
+    (held(70), True),  # renewed: SquadOps then keeps the time it was first taken
+    (held(12), True),  # run out just as the wait ends
+])
+def test_a_box_not_held_throughout_the_wait_is_a_failure(spark, monkeypatch, capsys, lease, kept):
+    overprivileged(spark)
+    sleep = provisioning.time.sleep
+
+    def meanwhile(seconds):
+        sleep(seconds)
+        spark.lease = lease
+    monkeypatch.setattr(provisioning.time, "sleep", meanwhile)
+    assert spark.run("--remove-operator") == (0 if kept else 1)
+    out = capsys.readouterr().out
+    assert ("SquadOps's box was held throughout" in out) == kept and ("WRONG  SquadOps's box was not held throughout" in out) != kept
+
+
+@pytest.mark.parametrize("meanwhile", ["decides", "reads"])
+@pytest.mark.parametrize("lease, kept", [(TAKEN_AGAIN, False), (held(70), True)])
+def test_nothing_is_changed_under_another_hold_than_the_first_look_saw(spark, capsys, meanwhile, lease, kept):
+    # A Campaign may have begun in between, and one that is then paused or escalated doesn't keep the box from being taken.
+    overprivileged(spark)
+
+    def answer():
+        if meanwhile == "decides":
+            spark.lease = lease
+        spark.during = lambda path: setattr(spark, "lease", lease) if path == "/api/v1/campaigns" else None
+        return "remove"
+    spark.answer = answer
+    assert spark.run("--remove-operator") == (0 if kept else 1)
+    assert len(spark.realm.writes) == (2 if kept else 0)
+    assert ("given back meanwhile, and taken again. Nothing was changed" in capsys.readouterr().err) != kept
+
+
+def test_a_box_given_back_while_the_owner_decides_stops_the_removal(spark):
+    overprivileged(spark)
+
+    def answer():
+        spark.lease = GIVEN_BACK
+        return "remove"
+    spark.answer = answer
+    assert spark.run("--remove-operator") == 1
+    assert spark.realm.writes == []
+
+
+@pytest.mark.parametrize("slow", ["SquadOps, before the question", "the owner", "SquadOps, after the answer", "the change"])
+def test_nothing_slow_outlasts_keycloaks_sign_in(spark, monkeypatch, slow):
+    # Measured on Keycloak 24.0.5: the admin sign-in lasts 60 seconds, and a removal confirmed after 75 got HTTP 401.
+    review = overprivileged(spark)
+    signed_in = []
+
+    def connect(args):
+        signed_in.append(mine := object())
+
+        def kc(*request):
+            if mine not in signed_in:
+                raise provisioning.Refused("Keycloak refused it (HTTP 401)")
+            answered = spark.realm(*request)
+            if slow == "the change" and request[0] == "DELETE" and len(spark.realm.writes) == 2:
+                signed_in.clear()
+            return answered
+        return kc
+    monkeypatch.setattr(provisioning, "connect", connect)
+    spark.during = lambda path: signed_in.clear() if (path, bool(spark.asked)) == ("/api/v1/campaigns", "after" in slow) and "SquadOps" in slow else None
+
+    def answer():
+        if slow == "the owner":
+            signed_in.clear()
+        return "remove"
+    spark.answer = answer
+    assert spark.run("--remove-operator") == 0
+    assert "operator" not in review.held | review.allowed
+
+
+def test_what_was_wrong_is_said_even_if_the_last_look_at_the_clients_fails(spark, monkeypatch, capsys):
+    overprivileged(spark)
+
+    def meanwhile(seconds):
+        spark.clock, spark.lease = spark.clock + seconds, TAKEN_AGAIN
+        monkeypatch.setattr(provisioning, "connect", lambda args: (_ for _ in ()).throw(provisioning.Refused("Keycloak didn't answer")))
+    monkeypatch.setattr(provisioning.time, "sleep", meanwhile)
+    assert spark.run("--remove-operator") == 1
+    assert spark.evidence[-2].startswith("WRONG  SquadOps's box was not held throughout")
+    assert "Stopped: Keycloak didn't answer" in capsys.readouterr().err
+
+
+def test_the_evidence_of_a_removal_in_full(spark):
+    overprivileged(spark)
+    assert spark.run("--remove-operator") == 0
+    at, usual = lambda minutes: provisioning.clock(NOW + minutes * 60), "campaigns:supervise, cycles:read"
+
+    def client(name, roles, permitted, minutes):
+        return [name, "  service account  " + roles, "  scope mappings   " + roles, "  fresh token      " + roles,
+                "  SquadOps permits " + permitted, f"  token issued     {at(minutes)}, for 10 min"]
+    size = next(line for line in spark.evidence if line.startswith("The whole realm")).split()[8]
+    assert int(size) > 50
+    assert spark.evidence == [
+        "Before:",
+        *client("campaign-operations", "campaign-supervisor", usual, 0),
+        *client("campaign-review", "campaign-supervisor, operator", usual + ", cycles:write", 0),
+        *client("campaign-evidence", "campaign-triage", "campaigns:read", 0),
+        "",
+        f"At {at(0)} no Campaign was running, and SquadOps's box was held, since {provisioning.clock(NOW - 258)} and until {at(60)}.",
+        "Removed operator from its service account",
+        "Removed operator from its scope mappings",
+        f"The whole realm was compared, before and after: {size} settings and grants. What changed:",
+        "  gone  /scopeMappings/campaign-review/roles: operator",
+        "  gone  /users/campaign-review/realmRoles: operator",
+        f"Waiting until {at(12)}, always 12 minutes. By then SquadOps takes no token from before this, if it lasts 10 minutes or less.",
+        f"SquadOps's box was held throughout, since {provisioning.clock(NOW - 258)}. This doesn't give it back: the hold ends by itself, at {at(60)}.",
+        "",
+        "After:",
+        *client("campaign-operations", "campaign-supervisor", usual, 12),
+        *client("campaign-review", "campaign-supervisor", usual, 12),
+        *client("campaign-evidence", "campaign-triage", "campaigns:read", 12),
+        "",
+        "Every client has exactly the roles it should."]
+
+
+@pytest.mark.parametrize("where, line", [("held", "  gone  /users/campaign-review/realmRoles: operator"),
+                                         ("allowed", "  gone  /scopeMappings/campaign-review/roles: operator")])
+def test_only_a_grant_that_was_there_is_said_to_have_gone(spark, where, line):
+    getattr(overprivileged(spark), "allowed" if where == "held" else "held").discard("operator")
+    assert spark.run("--remove-operator") == 0
+    assert [said for said in spark.evidence if said.startswith("  gone")] == [line]
+
+
+def changed_meanwhile(spark, capsys, change):
+    """The removal, while somebody else changes something in the realm. Returns its exit code and what isn't published."""
+    overprivileged(spark)
+
+    def answer():
+        change(spark.realm)
+        return "remove"
+    spark.answer = answer
+    code = spark.run("--remove-operator")
+    return code, [line for line in "".join(capsys.readouterr()).split("\n") if not line.startswith(provisioning.MARK)]
+
+
+@pytest.mark.parametrize("change, kind, place", [
+    (lambda r: r.clients["campaign-evidence"].held.add("operator"), "service accounts: 0 gone, 1 new", "/users/campaign-evidence/realmRoles"),
+    (lambda r: r.clients["campaign-operations"].allowed.clear(), "scope mappings: 1 gone, 0 new", "/scopeMappings/campaign-operations/roles"),
+    (lambda r: r.clients["campaign-review"].held.add("viewer"), "service accounts: 0 gone, 1 new", "/users/campaign-review/realmRoles"),
+    (lambda r: r.clients["campaign-review"].body.update(enabled=False), "clients: 0 gone, 1 new", "/clients/campaign-review/enabled"),
+    (lambda r: r.people["squadops-admin"].discard("admin"), "people: 2 gone, 0 new", "/people/person-0/grants"),
+    (lambda r: r.composites.update(viewer={"operator"}), "roles: 0 gone, 3 new", "/roles/realm/r-viewer"),
+    (lambda r: r.settings.update(accessTokenLifespan=60), "other settings of the realm: 1 gone, 1 new", "/accessTokenLifespan"),
+])
+def test_anything_else_that_changed_meanwhile_is_counted_and_is_a_failure(spark, capsys, change, kind, place):
+    code, private = changed_meanwhile(spark, capsys, change)
+    assert code == 1 and "WRONG  not part of the removal, in " + kind in spark.evidence
+    assert f"    {place}: {kind.split(': ')[1]}" in private  # where it is, for the owner alone
+    assert sum(line.startswith("  gone") for line in spark.evidence) == 2
+
+
+PRIVATE = ["alice@private.example", "Jo Private", *("0777-private" + end + provisioning.MARK + "Jo Private" for end in "\n\r")]
+
+
+def on_one_line(name):
+    return name.replace("\n", " ").replace("\r", " ")
+
+
+@pytest.mark.parametrize("name", PRIVATE)
+@pytest.mark.parametrize("change, kind", [
+    (lambda r, name: r.settings.update(attributes={name: "x"}), "other settings of the realm: 0 gone, 1 new"),  # the outside review's case
+    (lambda r, name: r.settings.update({name: "x"}), "other settings of the realm: 0 gone, 1 new"),
+    (lambda r, name: r.settings.update(smtpServer={"user": name, name: "x"}), "other settings of the realm: 0 gone, 2 new"),
+    (lambda r, name: r.add(name, "key", {"operator"}), "clients: 0 gone, 5 new"),  # and with it a service account and a scope mapping
+    (lambda r, name: r.clients["campaign-evidence"].body.update({name: "x"}), "clients: 0 gone, 1 new"),
+    (lambda r, name: r.clients["campaign-evidence"].body.update(registeredNodes={name: 1}), "clients: 0 gone, 1 new"),
+    (lambda r, name: r.settings.update(clientScopes=[{"id": name, "name": name}]), "client scopes: 0 gone, 2 new"),
+    (lambda r, name: r.scope_mappings.append({"clientScope": name, "roles": [name]}), "scope mappings: 0 gone, 2 new"),
+    (lambda r, name: r.settings.update(clientScopeMappings={name: [{"client": name, "roles": [name]}]}), "scope mappings: 0 gone, 2 new"),
+    (lambda r, name: r.settings.update(groups=[{"id": name, "name": name, "attributes": {name: [name]}}]), "groups: 0 gone, 3 new"),
+    (lambda r, name: r.composites.update({name: {"viewer"}}), "roles: 0 gone, 3 new"),
+    (lambda r, name: r.about["squadops-admin"].update(email=name, attributes={name: [name]}), "people: 1 gone, 2 new"),
+    (lambda r, name: r.about["squadops-admin"].update(id="f:0b1c:" + name), "people: 7 gone, 7 new"),  # somebody from another directory
+])
+def test_no_private_name_in_the_realm_gets_into_the_evidence(spark, capsys, name, change, kind):
+    code, private = changed_meanwhile(spark, capsys, lambda realm: change(realm, name))
+    assert code == 1 and any(line.startswith("WRONG  not part of the removal, in " + kind) for line in spark.evidence)
+    assert "rivate" not in "\n".join(spark.evidence)
+
+
+@pytest.mark.parametrize("name", PRIVATE)
+def test_a_private_role_or_permission_is_counted_in_the_evidence_and_named_only_in_the_log(spark, capsys, name):
+    review = overprivileged(spark)
+    review.held.add(name), review.allowed.add(name)
+    spark.scopes[name] = {name + " scope"}
+    assert spark.run("--remove-operator") == 1
+    log = "".join(capsys.readouterr())
+    assert "  service account  campaign-supervisor, operator and 1 not named here" in spark.evidence  # before
+    assert "  service account  campaign-supervisor and 1 not named here" in spark.evidence  # and after
+    assert "  SquadOps permits campaigns:supervise, cycles:read and 1 not named here" in spark.evidence
+    assert "WRONG  campaign-review: extra in its fresh token: 1 not named here" in spark.evidence
+    assert "rivate" not in "\n".join(spark.evidence)
+    assert "WRONG  campaign-review: extra in its fresh token: " + on_one_line(name) in log
+
+
+@pytest.mark.parametrize("name", PRIVATE)
+@pytest.mark.parametrize("private", [
+    lambda s, name: s.campaigns.append({"campaign_id": name, "state": name}),
+    lambda s, name: setattr(s, "lease", held(5) | {"held_by": name}),
+    lambda s, name: setattr(s, "during", lambda path: (_ for _ in ()).throw(provisioning.Refused("SquadOps refused GET /" + name))),
+])
+def test_why_it_stopped_is_only_in_the_log(spark, capsys, name, private):
+    overprivileged(spark)
+    private(spark, name)
+    assert spark.run("--remove-operator") == 1
+    assert on_one_line(name) in capsys.readouterr().err
+    assert spark.evidence[-1].startswith("Stopped before the end") and "rivate" not in "\n".join(spark.evidence)
+
+
 def test_finished_and_unstarted_campaigns_do_not_hold_it_up(spark):
     overprivileged(spark)
     spark.campaigns = [{"campaign_id": "a", "state": "completed"}, {"campaign_id": "b", "state": "draft"}]
@@ -329,6 +814,7 @@ def test_an_operator_that_comes_through_a_composite_is_still_reported_after_a_re
     spark.realm.composites["bundle"] = {"operator"}
     assert spark.run("--remove-operator") == 1
     assert "WRONG  campaign-review: extra in its service account: bundle, operator" in capsys.readouterr().out
+    assert "WRONG  campaign-review: extra in its service account: operator and 1 not named here" in spark.evidence
 
 
 def test_a_failure_says_which_server_and_never_the_credential(spark, monkeypatch, capsys):

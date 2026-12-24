@@ -3,7 +3,8 @@
 
   prepare-campaign-auth.py --channels UUID...   create the clients that don't exist; check the ones that do
   prepare-campaign-auth.py --check              check all three; change nothing
-  prepare-campaign-auth.py --remove-operator    take `operator` off campaign-review, after asking
+  prepare-campaign-auth.py --remove-operator    take `operator` off campaign-review, after asking, while an operator
+                                                holds SquadOps's box
 
 Runs as the owner on the Spark. The existing Keycloak bootstrap admin credential is read in
 memory from its container. New signing keys remain in a 0700 staging directory until the root
@@ -17,6 +18,10 @@ refused, and the owner decides. --remove-operator is the only thing here that ch
 """
 import argparse
 import base64
+import collections
+import datetime
+import hashlib
+import itertools
 import json
 import os
 import pwd
@@ -42,6 +47,50 @@ CLIENTS = {"control": ("campaign-operations", ["campaign-supervisor"]),
            "read": ("campaign-evidence", ["campaign-triage"])}
 # With either of these, SquadOps doesn't ask whether a Campaign delegated its escalated plan gate.
 BYPASS = {"cycles:write", "campaigns:control"}
+
+# The rest is for --remove-operator, in seconds. A token from before it carries the role for as long as it lasts, and SquadOps
+# takes one for a minute after it expires. WAIT covers that for a token of up to LIFE, which is what SquadOps's realm file has
+# always set, and a minute more. It's never worked out from a token issued now: an older one may have been given longer.
+LIFE, WAIT = 600, 720
+# For how much longer SquadOps's box has to be held at the last look before the change. Nothing here gives it back, so this
+# covers a run that is cut off too.
+HOLD = 2700
+# Of what it prints, only evidence() is published: remove-review-operator.sh gives a key for it, new each time, and saves only
+# the lines that are signed with that. They hold this code's own words, numbers, times, and of the names that Keycloak and
+# SquadOps give, only these: the roles above and operator, and what SquadOps permits those.
+MARK = "EVIDENCE  "
+KEY = os.environ.pop("EVIDENCE_KEY", "")  # so no program that this starts has it
+NUMBERS = itertools.count(1)
+PUBLIC = {"campaign-supervisor", "campaign-triage", "operator", "agents:read", "campaigns:control", "campaigns:manage",
+          "campaigns:read", "campaigns:supervise", "cycles:read", "cycles:write", "memory:read", "memory:replay",
+          "scenarios:draft", "scenarios:read", "tasks:read", "tasks:write", "workers:read"}
+# What a change that isn't part of the removal is called there, by where the realm has it. The place itself stays private.
+KINDS = {"clients": "clients", "clientScopes": "client scopes", "clientScopeMappings": "scope mappings", "groups": "groups",
+         "people": "people", "roles": "roles", "scopeMappings": "scope mappings", "users": "service accounts"}
+
+
+def whole(text, names=()):
+    """A line with everything in it. What a server named stays on that one line, so that none can pass for the evidence."""
+    return text + " ".join(", ".join(sorted(names)).splitlines())
+
+
+def log(text, names=()):
+    print(whole(text, names), flush=True)
+
+
+def evidence(text, names=()):
+    """One line to publish. `text` is only ever this code's own words, numbers and times. Anything that a server named comes
+    in `names`: what isn't in PUBLIC is counted here, and named only in the line after it, which isn't published. It starts
+    with a return, because the terminal shows a key that is pressed meanwhile, and the mark has to come first."""
+    others = set(names) - PUBLIC
+    line = (whole(text, set(names) & PUBLIC) + (" and " if others and set(names) & PUBLIC else "")
+            + (f"{len(others)} not named here" if others else ""))
+    if KEY:  # numbered, so that a line that is lost on the way is missed
+        line = f"{next(NUMBERS)}  {line}"
+        line = hashlib.sha256(f"{KEY}  {line}".encode()).hexdigest()[:16] + "  " + line  # no longer, because the owner reads it too
+    print("\r" + MARK + line, flush=True)
+    if others:
+        log(text, names)
 
 
 def fetch(open_request, request, server):
@@ -100,8 +149,8 @@ def effective(kc, realm, client):
 
 
 def differences(client_id, roles, has):
-    """Every place that doesn't have exactly `roles`, in words."""
-    return [f"{client_id}: {what} in its {place}: {', '.join(sorted(names))}" for place, held in has.items()
+    """Every place that doesn't have exactly `roles`: what is wrong there, and with which roles."""
+    return [(f"{client_id}: {what} in its {place}: ", names) for place, held in has.items()
             for what, names in (("extra", held - set(roles)), ("missing", set(roles) - held)) if names]
 
 
@@ -124,7 +173,7 @@ def not_ready(kc, realm, staging, principal):
     client, key = registered(kc, client_id), staging/(principal + ".pem")
     if client is None:
         return []
-    wrong = differences(client_id, roles, effective(kc, realm, client))
+    wrong = [whole(*line) for line in differences(client_id, roles, effective(kc, realm, client))]
     if not key.exists():
         return [*wrong, f"{client_id}: its signing key is not in {staging}, and a new one would not be accepted. Copy the broker's back"]
     if client["attributes"].get("jwt.credential.public.key") != public_half(key):
@@ -149,26 +198,29 @@ def permissions(api, principal):
     return set(seen["roles"]), set(seen["scopes"]), claims["iat"], claims["exp"]
 
 
-def report(kc, args, config):
-    """Print each client's roles, and what SquadOps lets a fresh token do. Returns what is wrong."""
+def clock(moment):
+    return time.strftime("%Y-%m-%d %H:%M:%S %Z", time.localtime(moment))
+
+
+def report(kc, args, config, say=log):
+    """Print each client's roles, and what SquadOps lets a fresh token do. Returns what is wrong, each with the names in it."""
     api = API(config)  # new each time, because it keeps tokens, and an older token keeps its older roles
     wrong = []
     for principal, (client_id, roles) in CLIENTS.items():
         client = registered(kc, client_id)
         if client is None:
-            wrong.append(client_id + ": not in the realm")
+            wrong.append((client_id + ": not in the realm", ()))
             continue
         has = effective(kc, args.realm, client)
         carried, permitted, issued, expires = permissions(api, principal)
         has["fresh token"] = carried
-        print(client_id)
-        for place, names in has.items():
-            print(f"  {place:<16} {', '.join(sorted(names))}")
-        print(f"  {'SquadOps permits':<16} {', '.join(sorted(permitted))}")
-        print(f"  {'token issued':<16} {time.strftime('%Y-%m-%d %H:%M:%S %Z', time.localtime(issued))}, for {(expires - issued) // 60} min", flush=True)
+        say(client_id)
+        for place, names in [*has.items(), ("SquadOps permits", permitted)]:
+            say(f"  {place:<16} ", names)
+        say(f"  {'token issued':<16} {clock(issued)}, for {(expires - issued) // 60} min")
         wrong += differences(client_id, roles, has)
         if permitted & BYPASS:
-            wrong.append(f"{client_id}: SquadOps permits it {', '.join(sorted(permitted & BYPASS))}")
+            wrong.append((client_id + ": SquadOps permits it ", permitted & BYPASS))
     return wrong
 
 
@@ -188,8 +240,68 @@ def no_campaign_running(config):
         raise Refused("a Campaign is running: " + ", ".join(running) + ". Nothing was changed")
 
 
-def remove_operator(kc, config):
-    """Take `operator` off campaign-review in both places, once the owner says so at a terminal."""
+def box(config):
+    """Which operator last took SquadOps's box, since when and until when. SquadOps gives it to one only while no Campaign
+    is under way, and launches none until it is given back or runs out."""
+    lease = API(config)("read", "GET", "/api/v1/box/lease", None)["lease"]
+    if not lease or lease["holder"] != "operator":
+        return None, None, 0
+    return lease["held_by"], *(datetime.datetime.fromisoformat(lease[at]).timestamp() for at in ("acquired_at", "expires_at"))
+
+
+def box_held(config, seconds, since=None):
+    """Since when and until when an operator holds it. Refused unless that is for at least `seconds` more, and still the
+    hold that began at `since`."""
+    by, start, until = box(config)
+    if until < time.time() + seconds:
+        now = f"{by} holds it only until {clock(until)}" if until > time.time() else "no operator does"
+        raise Refused(f"an operator has to hold SquadOps's box for the next {seconds // 60} minutes, and {now}. "
+                      "How to take it: docs/runbooks/campaign-control.md. Nothing was changed")
+    if since not in (None, start):
+        raise Refused("SquadOps's box was given back meanwhile, and taken again. Nothing was changed")
+    return start, until
+
+
+def short_tokens(config):
+    """Refuse while SquadOps's tokens last longer than the wait covers."""
+    _, _, issued, expires = permissions(API(config), "review")
+    if (lasts := expires - issued) > LIFE:
+        raise Refused(f"a token lasts {lasts / 60:g} minutes here, and this covers only ones of up to {LIFE // 60}. If that is "
+                      f"shortened, wait {lasts // 60 + 2} minutes after it before running this again: a token from before keeps "
+                      "its longer life. Nothing was changed")
+
+
+def everything(kc):
+    """All that the realm holds, each setting and grant as its path and its value, to compare before and after a change.
+    Keycloak's own export blanks the secrets, and has the clients' accounts but not the people's."""
+    realm = kc("POST", "/partial-export?exportClients=true&exportGroupsAndRoles=true")  # a POST, but it only reads
+    realm["people"] = {person["id"]: {**person, "grants": kc("GET", "/users/" + person["id"] + "/role-mappings"),
+                                      "groups": kc("GET", "/users/" + person["id"] + "/groups")}
+                       for person in kc("GET", "/users?max=100000")}
+
+    def lines(value, where):
+        if isinstance(value, dict):
+            return {line for key, part in value.items() for line in lines(part, f"{where}/{key}")}
+        if isinstance(value, list):
+            return {line for i, part in enumerate(value) for line in lines(part, f"{where}/{name(part, i)}" if isinstance(part, dict) else where)}
+        return {(where, str(value))}
+
+    def name(part, i):
+        return next((part[key] for key in ("serviceAccountClientId", "clientId", "client", "clientScope", "id") if key in part), i)
+    return lines(realm, "")
+
+
+def changes(before, after, place):
+    """Where two readings of the realm differ, by what `place` makes of a path, and in how many values. Never which values."""
+    gone, new = (collections.Counter(place(where.split("/")) for where, _ in side) for side in (before - after, after - before))
+    return [f"{where}: {gone[where]} gone, {new[where]} new" for where in sorted(gone | new)]
+
+
+def remove_operator(args, config):
+    """Take `operator` off campaign-review in both places, once the owner says so at a terminal, and wait until SquadOps
+    takes no older token. With nothing left to take off it waits all the same, because an earlier run may just have done it.
+    SquadOps's box has to be held for longer than that, and stays so. Returns what else is wrong, as report() does."""
+    kc = connect(args)
     client_id = CLIENTS["review"][0]
     client = registered(kc, client_id)
     if client is None:
@@ -198,19 +310,57 @@ def remove_operator(kc, config):
               "scope mappings": "/clients/" + client["id"] + "/scope-mappings/realm"}
     grants = {place: [r for r in kc("GET", path) if r["name"] == "operator"] for place, path in places.items()}
     grants = {place: found for place, found in grants.items() if found}
+    short_tokens(config)
+    since, until = box_held(config, HOLD + 300)
+    no_campaign_running(config)
+    before = everything(connect(args))  # signed in again, here and below: that lasts a minute, and SquadOps can take longer
+    if grants:
+        if not sys.stdin.isatty():
+            raise Refused("the owner confirms this at a terminal. Nothing was changed")
+        if input(f"\nNo Campaign is running, and SquadOps launches none before {clock(until)}. Take operator off {client_id}, in its "
+                 f"{' and its '.join(grants)}? Answer before {clock(until - HOLD)}. Type remove: ").strip() != "remove":
+            raise Refused("not confirmed. Nothing was changed")
+        no_campaign_running(config)
+        short_tokens(config)
+        kc = connect(args)
+        _, until = box_held(config, HOLD, since)  # last, because the others take their time
+    args.begun, looked, removed = bool(grants), time.time(), []
+    try:  # nothing is printed between that look and the change, because a paused terminal would hold the change up
+        for place, found in grants.items():
+            kc("DELETE", places[place], found)
+            removed.append(place)
+    finally:
+        waiting = time.time() + WAIT
+        evidence("")
+        evidence(f"At {clock(looked)} no Campaign was running, and SquadOps's box was held, since {clock(since)} "
+                 f"and until {clock(until)}.")
+        for place in removed:
+            evidence("Removed operator from its " + place)
     if not grants:
-        print("\n" + client_id + " has no operator grant of its own to remove.\n")
-        return
-    no_campaign_running(config)
-    if not sys.stdin.isatty():
-        raise Refused("the owner confirms this at a terminal. Nothing was changed")
-    if input(f"\nNo Campaign is running. Take operator off {client_id}, in its {' and its '.join(grants)}? Type remove: ").strip() != "remove":
-        raise Refused("not confirmed. Nothing was changed")
-    no_campaign_running(config)
-    for place, found in grants.items():
-        kc("DELETE", places[place], found)
-        print("Removed operator from its " + place, flush=True)
-    print(flush=True)
+        evidence(client_id + " has no operator grant of its own left to remove. An earlier run may have just removed it, "
+                 "so this waits too.")
+    after = everything(connect(args))
+    meant = {(f"/users/{client_id}/realmRoles", "operator"), (f"/scopeMappings/{client_id}/roles", "operator")} & (before - after)
+    others = changes(before - meant, after, lambda path: KINDS.get(path[1], "other settings of the realm"))
+    evidence(f"The whole realm was compared, before and after: {len(before)} settings and grants. What changed:")
+    for line in [*(f"gone  {where}: {role}" for where, role in sorted(meant)),
+                 *("not part of the removal, in " + kind for kind in others)] or ["nothing"]:
+        evidence("  " + line)
+    for place in changes(before - meant, after, lambda path: "/".join(path[:4])):
+        log("    ", {place})
+    evidence(f"Waiting until {clock(waiting)}, always {WAIT // 60} minutes. By then SquadOps takes no token from before this, "
+             f"if it lasts {LIFE // 60} minutes or less.")
+    log("SquadOps launches no Campaign meanwhile. Leave this open.")
+    while (left := waiting - time.time()) > 0:  # again if the clock is set back, because SquadOps goes by it too
+        time.sleep(left)
+    wrong = [("not part of the removal, in " + kind, ()) for kind in others]
+    _, start, end = box(config)
+    if start == since and end >= waiting:  # SquadOps keeps that time when the box is renewed, not when it is taken again
+        evidence(f"SquadOps's box was held throughout, since {clock(since)}. This doesn't give it back: the hold ends by "
+                 f"itself, at {clock(end)}.")
+    else:
+        wrong.append(("SquadOps's box was not held throughout, so a Campaign may have begun while an older token still worked", ()))
+    return wrong
 
 
 def main():
@@ -224,6 +374,7 @@ def main():
     mode.add_argument("--channels", nargs="+", help="decision channel UUIDs, not names")
     mode.add_argument("--check", action="store_true")
     mode.add_argument("--remove-operator", action="store_true")
+    p.set_defaults(begun=False)  # whether --remove-operator has come to its change
     args = p.parse_args()
     os.umask(0o077)
     staging = Path(args.staging)
@@ -238,18 +389,26 @@ def main():
     missing = [c["key_file"] for c in config["clients"].values() if not Path(c["key_file"]).exists()]
     if missing:
         raise SystemExit("no staged signing key: " + ", ".join(missing) + ". To copy the broker's back: docs/runbooks/campaign-control.md")
+    wrong, say = [], evidence if args.remove_operator else log
     try:
-        kc = connect(args)
-        wrong = report(kc, args, config)
         if args.remove_operator:
-            remove_operator(kc, config)
-            wrong = report(kc, args, config)
+            say("Before:")
+            report(connect(args), args, config, say)
+            wrong += remove_operator(args, config)
+            say("")
+            say("After:")
+        wrong += report(connect(args), args, config, say)
     except (Exception, KeyboardInterrupt) as e:
-        print("\nStopped: " + reason(e), file=sys.stderr)
+        print(whole("\nStopped: ", {reason(e)}), file=sys.stderr, flush=True)
+        for text, names in wrong:
+            say("WRONG  " + text, names)
         if args.remove_operator:
-            print("Anything done is marked Removed above, and --check shows where it stands. It is safe to run this again.", file=sys.stderr)
+            say("Stopped before the end" + (". A removal may be missing above." if args.begun else ", with nothing changed."))
+            log("--check shows where it stands. It is safe to run this again.")
         return 1
-    print("\n".join(["", *("WRONG  " + line for line in wrong)]) if wrong else "\nEvery client has exactly the roles it should.")
+    say("")
+    for text, names in wrong or [("Every client has exactly the roles it should.", ())]:
+        say(("WRONG  " if wrong else "") + text, names)
     return 1 if wrong else 0
 
 
@@ -318,7 +477,7 @@ def prepare(args, staging):
         kc = connect(args)  # again: Keycloak's admin sign-in lasts a minute, and SquadOps may have been slow to answer
         wrong = report(kc, args, config)  # and after: every client, new or not, as SquadOps will see it
         if wrong:
-            raise Refused("; ".join(wrong))
+            raise Refused("; ".join(whole(*line) for line in wrong))
         for principal, client in config["clients"].items():
             client["key_file"] = str(staging/(principal + ".pem"))
         (new/"config.json").write_text(json.dumps(config, indent=2) + "\n")
