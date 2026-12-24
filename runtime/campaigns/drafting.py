@@ -17,7 +17,7 @@ from .core import Refused, exact, identifier
 
 ROOT = Path(__file__).resolve().parents[2]
 ET = ZoneInfo("America/New_York")
-# Increments and hours. Each fits the $25 / 60-call allowance ceiling at the largest reservation.
+# Increments and hours. Each fits the $25 / 60-call allowance ceiling.
 PRESETS = {"small": (3, 3), "medium": (6, 6), "large": (8, 8)}
 # Two reviewers at each of two gates, plus one revision; one more for the closing analysis.
 REVIEWS_PER_INCREMENT = 5
@@ -176,6 +176,7 @@ def campaign_number(store, project_id):
 
 
 def draft(broker, args, now=None):
+    from .automation import MAX_ALLOWANCE_MICROUSD
     from .review import reservation_microusd
     now = time.time() if now is None else now
     exact(args, {"project", "goal", "thread", "goals_commit"}, {"size", "hours"})
@@ -215,7 +216,9 @@ def draft(broker, args, now=None):
     if type(hours) not in (int, float) or not 1 <= hours <= PRESETS["large"][1]:
         raise Refused(f"hours is between 1 and {PRESETS['large'][1]}")
     reviews = REVIEWS_PER_INCREMENT * increments + 1
-    cap = math.ceil(reviews * reservation_microusd(now))
+    # Enough for every review at the largest size, or the most that an allowance may be. Each review
+    # reserves for its own size, so a long campaign needs less than the first.
+    cap = min(math.ceil(reviews * reservation_microusd(now)), MAX_ALLOWANCE_MICROUSD)
     not_after = now + APPROVAL_WINDOW_S + hours * 3600
     name = free_name(broker.store, args["project"], now)
     allowance = {"name": name, "cap_microusd": cap, "max_dispatches": reviews, "expires_at": iso(not_after + 3600)}

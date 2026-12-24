@@ -12,18 +12,18 @@ MODELS = {"ripley": "gpt-5.6-sol", "dallas": "claude-opus-5-5"}
 # Published prices, USD per million tokens, for the two review models: standard tier, no fast or
 # priority tier, no tools or cache controls. Re-check each against its source and update `checked`.
 PRICES = {
-    "gpt-5.6-sol": {"input": 4.00, "output": 20.00, "checked": "2026-10-30T00:00:00Z",
-                    "promotional_until": "2026-11-21T00:00:00Z",  # "at least through November 21, 2026"
+    "gpt-5.6-sol": {"input": 5.00, "output": 30.00, "checked": "2026-12-24T00:00:00Z",
+                    "promotional_until": None,  # $4 and $20 until the promotion ended
                     "source": "https://developers.openai.com/api/docs/models/gpt-5.6-sol"},
-    "claude-opus-5-5": {"input": 4.00, "output": 20.00, "checked": "2026-10-30T00:00:00Z",
+    "claude-opus-5-5": {"input": 4.00, "output": 20.00, "checked": "2026-12-24T00:00:00Z",
                         "promotional_until": None,
                         "source": "https://platform.claude.com/docs/en/about-claude/pricing"},
 }
 PRICE_STALE_AFTER_S = 90 * 86400
 # Conservative input accounting: one token per serialized UTF-8 byte plus framing. A reservation
-# never assumes less than 5 USD/M input (covers GPT cache writes) or 20 USD/M output (includes hidden
-# reasoning), and adds a 10% regional allowance.
-FLOOR = {"input": 5.00, "output": 20.00}
+# never assumes less than 6.25 USD/M input (GPT's cache writes, 1.25 times its input) or 20 USD/M
+# output (includes hidden reasoning), and adds a 10% regional allowance.
+FLOOR = {"input": 6.25, "output": 20.00}
 
 
 def price_basis(now):
@@ -50,7 +50,7 @@ def reservation_microusd(now, request_bytes=MAX_REQUEST_BYTES):
     return round(base * (2 if price_basis(now) else 1))
 
 
-# What one reservation is while every price is current (563,200 microUSD at today's prices).
+# What one reservation is while every price is current (749,056 microUSD at today's prices).
 RESERVATION_MICROUSD = round(((MAX_REQUEST_BYTES + 4096) * max(FLOOR["input"], *(p["input"] for p in PRICES.values()))
                             + MAX_OUTPUT_TOKENS * max(FLOOR["output"], *(p["output"] for p in PRICES.values()))) * 110 / 100)
 

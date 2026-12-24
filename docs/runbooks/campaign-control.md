@@ -232,15 +232,15 @@ API. API unavailability can delay abort; it is reported as unreadable, never saf
 SquadOps' own token bound remains additional protection. The shared TensorFold engine stays up.
 
 Ripley and Dallas have separate timer-driven workers under their actual Unix UIDs. Each claims
-one durable job, which reserves **563,200 microdollars ($0.5632)** before accessing its private
+one durable job, which reserves up to **749,056 microdollars ($0.7491)** before accessing its private
 provider key. Accounting uses at most 65,536 serialized request bytes plus 4,096 framing tokens,
-8,192 output tokens including reasoning, $5/M input, $20/M output and 10% regional allowance.
+8,192 output tokens including reasoning, $6.25/M input, $30/M output and 10% regional allowance.
 No tools, conversation history, automatic provider retry, premium service tier, model fallback,
 or additional agent mention is allowed. Actual usage is retained separately; reservations are
 never refunded automatically. One call's allowance is preserved for closing interpretation.
 
-The pinned models are `gpt-5.6-sol` and `claude-opus-5-5`; pricing was verified on October 24,
-2026 and this implementation refuses new calls after November 1 until reviewed. Sources:
+The pinned models are `gpt-5.6-sol` and `claude-opus-5-5`; pricing was verified on December 24,
+2026. A price that is older than 90 days, or whose promotion has ended, doubles each reservation. Sources:
 [OpenAI model pricing](https://developers.openai.com/api/docs/models/gpt-5.6-sol),
 [OpenAI token limits](https://developers.openai.com/api/docs/guides/token-counting),
 [Claude model pricing](https://platform.claude.com/docs/en/models/opus-5-5/overview), and

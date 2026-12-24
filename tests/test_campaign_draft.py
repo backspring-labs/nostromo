@@ -187,3 +187,21 @@ def test_the_crew_can_read_a_product_file_but_not_outside_it(broker, monkeypatch
             broker.handle("dallas", {"command": "source", "args": {"project": "shelfnote", "path": bad}})
     with pytest.raises(Refused, match="drafting roles or the owner"):
         broker.handle("parker", {"command": "source", "args": {"project": "shelfnote", "path": "backend/routes.py"}})
+
+
+@pytest.mark.parametrize("size,cents", [("small", 1199), ("medium", 2323), ("large", 2500)])
+def test_a_drafts_allowance_at_current_prices(broker, size, cents):
+    goal = {**GOAL, "items": [f"Item number {n} of the goal." for n in range(8)]}
+    result = draft(broker, {"project": "shelfnote", "goal": goal, "thread": THREAD, "goals_commit": GOALS_COMMIT, "size": size}, NOW)
+    assert -(-result["allowance"]["cap_microusd"] // 10000) == cents
+
+
+@pytest.mark.parametrize("size", sorted(PRESETS))
+def test_a_draft_still_fits_when_a_price_is_no_longer_trusted(broker, monkeypatch, size):
+    # From 2026-11-21, when a promotion ended, until 2026-12-24 every draft of five increments or more
+    # was refused: each reservation is doubled then, and medium came to $34.92.
+    from runtime.campaigns import review
+    monkeypatch.setitem(review.PRICES, "gpt-5.6-sol", {**review.PRICES["gpt-5.6-sol"], "promotional_until": "2026-10-01T00:00:00Z"})
+    goal = {**GOAL, "items": [f"Item number {n} of the goal." for n in range(8)]}
+    result = draft(broker, {"project": "shelfnote", "goal": goal, "thread": THREAD, "goals_commit": GOALS_COMMIT, "size": size}, NOW)
+    assert result["allowance"]["cap_microusd"] <= 25000000

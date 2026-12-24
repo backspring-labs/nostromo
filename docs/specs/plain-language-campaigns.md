@@ -201,14 +201,14 @@ Beyond the English-only thread, that means:
 60-call allowance ceiling.
 - **Reviews** = 5 per increment + 1 for the closing analysis. Five is two reviewers at each of two
   gates, plus one revision.
-- **Allowance** = reviews × the largest possible reservation ($0.5632 at current prices), rounded
-  up.
+- **Allowance** = reviews × the largest possible reservation ($0.7491 at the prices of December 24,
+  2026), rounded up, and never more than $25.
 
 | Preset | Increments | Hours | Reviews | Allowance |
 |---|---|---|---|---|
-| small | 3 | 3 | 16 | $9.02 |
-| medium | 6 | 6 | 31 | $17.46 |
-| large | 8 | 8 | 41 | $23.10 |
+| small | 3 | 3 | 16 | $11.99 |
+| medium | 6 | 6 | 31 | $23.23 |
+| large | 8 | 8 | 41 | $25.00 |
 
 - **Ten increments don't fit:** 51 reviews, $28.73. A request for more than the largest preset gets a
   card that says so, and offers eight increments now and a follow-up campaign, or a ceiling change

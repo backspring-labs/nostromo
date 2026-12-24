@@ -13,16 +13,15 @@
 version: 1
 models:
   gpt-5.6-sol:
-    input: 4.00
-    cached_input: 0.40
-    cache_write: 5.00            # "1.25x the uncached input token rate"
-    output: 20.00
+    input: 5.00
+    cached_input: 0.50
+    cache_write: 6.25            # "1.25x the uncached input rate"
+    output: 30.00
     long_context_over: 272000
     long_context_input_x: 2.0
     long_context_output_x: 1.5
     source: https://developers.openai.com/api/docs/models/gpt-5.6-sol
-    checked: 2026-10-30
-    promotional_until: 2026-11-21  # "available at least through November 21, 2026"
+    checked: 2026-12-24
 
   # Anthropic, for Dallas (claude-agent-acp). The report prices each Claude call by the model the API
   # recorded, so the model Dallas actually ran is the one billed here. A 1-hour cache write is 2x
@@ -36,7 +35,7 @@ models:
     fast_input_x: 2.0              # fast mode $8 / $40
     fast_output_x: 2.0
     source: https://platform.claude.com/docs/en/about-claude/pricing
-    checked: 2026-10-30
+    checked: 2026-12-24
   claude-opus-5:
     input: 5.00
     cached_input: 0.50
@@ -46,4 +45,4 @@ models:
     fast_input_x: 2.0              # fast mode $10 / $50
     fast_output_x: 2.0
     source: https://platform.claude.com/docs/en/about-claude/pricing
-    checked: 2026-10-03
+    checked: 2026-12-24

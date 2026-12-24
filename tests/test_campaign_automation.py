@@ -792,31 +792,45 @@ def test_a_failed_emission_is_not_evidence(world):
 
 # Prices: a checked table, and no cliff. Stale or post-promotion prices double the reservation.
 
-def test_current_prices_reserve_what_they_always_did():
+LARGEST = 749056  # The largest request at the prices checked on 2026-12-24, in millionths of a dollar.
+
+
+def test_the_largest_request_reserves_this_much_at_current_prices():
     from runtime.campaigns.review import RESERVATION_MICROUSD, price_basis, reservation_microusd
-    now = timestamp("2026-10-30T12:00:00Z")
-    assert RESERVATION_MICROUSD == 563200 and reservation_microusd(now) == 563200 and price_basis(now) == []
+    now = timestamp("2026-12-24T20:00:00Z")
+    assert RESERVATION_MICROUSD == LARGEST == reservation_microusd(now) and price_basis(now) == []
 
 
-def test_an_ended_promotion_doubles_the_reservation_instead_of_stopping_reviews():
-    from runtime.campaigns.review import price_basis, reservation_microusd
-    after = timestamp("2026-11-22T00:00:00Z")
-    assert price_basis(after) == ["gpt-5.6-sol promotion ended 2026-11-21"]
-    assert reservation_microusd(after) == 2 * 563200
-
-
-def test_a_price_unchecked_for_ninety_days_doubles_the_reservation(monkeypatch):
+def test_an_ended_promotion_doubles_the_reservation_instead_of_stopping_reviews(monkeypatch):
     from runtime.campaigns import review
-    monkeypatch.setitem(review.PRICES, "gpt-5.6-sol", {**review.PRICES["gpt-5.6-sol"], "promotional_until": None})
-    later = timestamp("2027-02-01T00:00:00Z")
-    assert set(review.price_basis(later)) == {"gpt-5.6-sol last checked 2026-10-30", "claude-opus-5-5 last checked 2026-10-30"}
-    assert review.reservation_microusd(later) == 2 * 563200
+    monkeypatch.setitem(review.PRICES, "gpt-5.6-sol", {**review.PRICES["gpt-5.6-sol"], "promotional_until": "2027-01-10T00:00:00Z"})
+    after = timestamp("2027-01-11T00:00:00Z")
+    assert review.price_basis(after) == ["gpt-5.6-sol promotion ended 2027-01-10"]
+    assert review.reservation_microusd(after) == 2 * LARGEST
+
+
+def test_the_two_price_tables_say_the_same():
+    # The broker reserves from one and the token report reads the other, until there is one (the plan's N2).
+    import yaml
+    from runtime.campaigns.review import FLOOR, PRICES
+    crew = yaml.safe_load((Path(__file__).resolve().parents[1] / "crew/prices.yaml").read_text())["models"]
+    for model, price in PRICES.items():
+        assert (price["input"], price["output"], price["checked"][:10]) == (crew[model]["input"], crew[model]["output"], str(crew[model]["checked"]))
+        assert (price["promotional_until"] or "")[:10] == str(crew[model].get("promotional_until") or "")
+        assert FLOOR["input"] >= crew[model]["cache_write"]
+
+
+def test_a_price_unchecked_for_ninety_days_doubles_the_reservation():
+    from runtime.campaigns import review
+    later = timestamp("2027-03-25T00:00:00Z")
+    assert set(review.price_basis(later)) == {"gpt-5.6-sol last checked 2026-12-24", "claude-opus-5-5 last checked 2026-12-24"}
+    assert review.reservation_microusd(later) == 2 * LARGEST
 
 
 def test_a_higher_published_price_raises_the_reservation(monkeypatch):
     from runtime.campaigns import review
-    monkeypatch.setitem(review.PRICES, "claude-opus-5-5", {**review.PRICES["claude-opus-5-5"], "output": 30.00})
-    assert review.reservation_microusd(timestamp("2026-10-30T12:00:00Z")) > 563200
+    monkeypatch.setitem(review.PRICES, "claude-opus-5-5", {**review.PRICES["claude-opus-5-5"], "output": 40.00})
+    assert review.reservation_microusd(timestamp("2026-12-24T20:00:00Z")) > LARGEST
 
 
 def test_an_allowance_may_run_past_the_old_price_date(world):
@@ -828,11 +842,11 @@ def test_an_allowance_may_run_past_the_old_price_date(world):
 
 def test_a_reservation_is_sized_to_its_request_and_never_below_the_output_cap():
     from runtime.campaigns.review import MAX_OUTPUT_TOKENS, MAX_REQUEST_BYTES
-    now = timestamp("2026-10-30T12:00:00Z")
+    now = timestamp("2026-12-24T20:00:00Z")
     small, large = reservation_microusd(now, 10000), reservation_microusd(now, 10 ** 9)
-    assert small == round(((10000 + 4096) * 5 + MAX_OUTPUT_TOKENS * 20) * 1.1)
-    assert large == reservation_microusd(now) == 563200  # sizes cap at the largest request
-    assert small > MAX_OUTPUT_TOKENS * 20  # the full output cap is always reserved
+    assert small == round(((10000 + 4096) * 6.25 + MAX_OUTPUT_TOKENS * 30) * 1.1)
+    assert large == reservation_microusd(now) == LARGEST  # sizes cap at the largest request
+    assert small > MAX_OUTPUT_TOKENS * 30  # the full output cap is always reserved
 
 
 @pytest.mark.parametrize("field,value,ok", [("cap_microusd", 25000000, True), ("cap_microusd", 25000001, False),
