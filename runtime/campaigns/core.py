@@ -430,7 +430,7 @@ class Broker:
         try:
             read = self.api("control", "POST", "/api/v1/campaigns/validate", body)
         except RefusedBySquadOps as error:
-            if error.status in {404, 405}:
+            if error.status == 405:  # 2.10.0's answer. A 404 isn't one that any version gives here.
                 return {"checked": False, "why": "this SquadOps has no check of a definition", "at": time.time()}
             if error.status == 422 and error.said:
                 raise Refused("SquadOps would refuse this definition: " + error.said["message"]) from None

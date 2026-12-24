@@ -163,8 +163,10 @@ will send. `draft` and `propose` do the same before they give a card:
   stored as before, and its record says that it wasn't checked.
 - **A SquadOps that can't be asked, or whose check fails,** approves nothing either: the
   refusal says so, nothing is stored, and the same approval can be given again. The owner's
-  "approve" under a card is passed on again at every run of `nostromo-campaign-launch.timer`
-  while that card is the live one, so a SquadOps that was away for a moment needs no second reply.
+  "approve" under a card is passed on again at every run of `nostromo-campaign-launch.timer`,
+  so a SquadOps that was away for a moment needs no second reply. **It counts for ten minutes.**
+  After that nothing is launched, and Mother asks the owner in the thread to approve again. A
+  later reply of the owner's to that card, such as "stop", takes a waiting approval back at once.
 - **An approval that is only repeated** asks nothing again.
 
 `approval` reads the record, for any role: `{"definition": NAME}` gives the definition's digest,
