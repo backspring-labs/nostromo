@@ -275,7 +275,7 @@ def cycle_lines(facts):
         ending = words(c["ending"]) if c["ending"] else words(c["status"]) if c["stopped"] else "still stopping"
         verdict = f"verdict: {words(c['verdict'])}" if c["verdict"] else "no verdict"
         carried = f", for proposal {number[c['proposal']]}" if c["proposal"] in number else ""
-        lines.append(f"{c['number']}. {words(c['kind']).capitalize()}{carried}: {ending}; {verdict}.")
+        lines.append(f"{c['number']}. {(words(c['kind']) or 'cycle').capitalize()}{carried}: {ending}; {verdict}.")
     return lines
 
 

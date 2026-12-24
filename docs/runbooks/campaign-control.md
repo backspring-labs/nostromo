@@ -559,6 +559,8 @@ Ripley's analysis. Then every number, each copied or counted from a record:
   again at every poll for a day, and publishes again only when the report says something new.
 - **After an abort, SquadOps goes on recording for a while.** For three minutes the report names that
   as missing, and Ripley isn't asked for her analysis before they are over.
+- **If the crew's reviews were on hold when it closed,** Ripley is asked at the Campaign's cutoff. The
+  report says so, and says when no analysis is to come.
 - A report over 60 KB gives the first 200 characters of each reason instead of up to 2,000.
 - The definition file's own sha256 isn't in it: the broker never sees that file.
 

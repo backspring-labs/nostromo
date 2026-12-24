@@ -1157,6 +1157,23 @@ def test_a_campaign_stopped_by_its_cutoff_still_gets_one_closing_analysis(world,
     assert rpc(broker, "mother", "packet", {"campaign": "cmp_test"})["analysis"]
 
 
+def test_a_campaign_that_closed_on_hold_gets_its_analysis_at_the_cutoff(world, monkeypatch):
+    # What the closing report promises of one.
+    from runtime.campaigns.watch import analysis_to_come
+    broker, api, store = world
+    deadline = store.db.execute("SELECT deadline FROM automation").fetchone()[0]
+    Automation(broker).park("cmp_test", "Ripley requires an owner decision")
+    api.campaign["state"] = "completed"
+    for now in (deadline - 3600, deadline - 1):
+        monkeypatch.setattr(time, "time", lambda now=now: now)
+        rpc(broker, "mother", "advance", {"campaign": "cmp_test"})
+        assert rpc(broker, "ripley", "review-claim") is None
+        assert analysis_to_come(rpc(broker, "mother", "packet", {"campaign": "cmp_test"})) is True
+    monkeypatch.setattr(time, "time", lambda: deadline + 1)
+    rpc(broker, "mother", "advance", {"campaign": "cmp_test"})
+    assert rpc(broker, "ripley", "review-claim")["kind"] == "analysis"
+
+
 def test_the_closing_grace_ends_half_an_hour_after_the_cutoff(world, monkeypatch):
     broker, api, store = world
     deadline = store.db.execute("SELECT deadline FROM automation").fetchone()[0]

@@ -154,6 +154,21 @@ def progress(packet):
     return text + "."
 
 
+def analysis_to_come(packet, now=None):
+    """Whether a closed campaign's closing analysis is still to come. Ripley is asked three minutes
+    after an abort, or at the cutoff when the crew's reviews were on hold as it closed."""
+    import time
+    from .automation import CLOSING_GRACE_S, in_closing_grace
+    automation = packet.get("automation") or {}
+    control, jobs = automation.get("control") or {}, [j for j in automation.get("jobs") or [] if j.get("kind") == "analysis"]
+    if jobs:
+        return any(job.get("state") not in FINISHED_JOBS for job in jobs)
+    if control.get("state") == "active":
+        return True
+    now = time.time() if now is None else now
+    return (control.get("state") == "parked" or in_closing_grace(control)) and now + 900 <= control["deadline"] + CLOSING_GRACE_S
+
+
 def next_actor(packet):
     """Whose move it is: the squad, Ripley, Dallas, the owner, or nobody."""
     campaign, automation = packet["campaign"], packet.get("automation") or {}
@@ -161,9 +176,7 @@ def next_actor(packet):
     if campaign["state"] == "completed":
         if packet.get("analysis"):
             return "nobody; it has closed"
-        pending = [job for job in automation.get("jobs") or []
-                   if job.get("kind") == "analysis" and job.get("state") not in FINISHED_JOBS]
-        return "Ripley, for the closing analysis" if pending else "nobody; it has closed, with no closing analysis to come"
+        return "Ripley, for the closing analysis" if analysis_to_come(packet) else "nobody; it has closed, with no closing analysis to come"
     if waits_for_owner(packet):
         return "you"
     if campaign["state"] == "paused":
@@ -242,12 +255,22 @@ def report(packet, facts, label):
         lines.append(f"**Why it ended:** {text(facts['ended']['reason']).rstrip('.')}.")
     lines.append(f"**Progress:** {progress(packet)}")
     analysis = packet.get("analysis")
-    lines += ["", "## Ripley's closing analysis", "",
-              analysis["analysis"] if analysis else "Pending. Ripley's analysis will be added here when it is done."]
+    lines += ["", "## Ripley's closing analysis", "", analysis["analysis"] if analysis else no_analysis(packet)]
     if analysis:
         lines += judged(analysis, packet)
     full = "\n".join(lines + sections(facts)) + "\n"
     return full if len(full.encode()) <= MOST_BYTES else "\n".join(lines + sections(facts, 200)) + "\n"
+
+
+def no_analysis(packet):
+    if not analysis_to_come(packet):
+        return "There is none, and none is to come."
+    control = (packet.get("automation") or {}).get("control") or {}
+    if control.get("state") == "parked":
+        from .drafting import et
+        return (f"Pending. The crew's reviews were on hold when it closed, so Ripley is asked at its cutoff, {et(control['deadline'])}. "
+                "Her analysis will be added here.")
+    return "Pending. Ripley's analysis will be added here when it is done."
 
 
 def judged(analysis, packet):

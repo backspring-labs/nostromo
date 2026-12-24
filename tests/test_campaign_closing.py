@@ -230,6 +230,12 @@ def test_the_cycles_are_numbered_in_the_order_they_began():
     assert [c["cycle"] for c in facts(broker)["cycles"]] == ["cyc_3", "cyc_1", "cyc_2"]
 
 
+def test_a_cycle_whose_kind_squadops_does_not_say_is_a_cycle():
+    broker, squadops = world()
+    squadops.cycles["cyc_1"]["kind"] = None
+    assert section(page(broker), "Cycles").splitlines()[0].startswith("1. Cycle, for proposal 1: ")
+
+
 def test_only_an_applied_decision_about_the_ending_gives_a_verdict():
     broker, squadops = world()
     squadops.log += [row(19, "decide", "evaluating", "evaluating", "17:50:00", outcome="refused", refusal="stale_state", cycle_id="cyc_3", ending="assessed", verdict="accepted"),
