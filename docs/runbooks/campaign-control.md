@@ -181,9 +181,10 @@ The refusal tests below record its words too, for four fixed requests that hold 
 
 `refusal-tests` takes `{"campaign":"cmp_..."}` and nothing else. It tries five acts that have to
 be refused, for exercise A of the commissioning plan. Mother runs it, once, on a **test Campaign
-of its own** that escalated before its first cycle, while no SquadOps worker is up. It refuses any
-other Campaign: one that hasn't escalated, has had a cycle, or lets the supervisor resume an
-escalation.
+of its own** that escalated before its first cycle, while no SquadOps worker is up. It refuses a
+Campaign that hasn't escalated, has had a cycle, lets the supervisor resume an escalation, or has the
+crew's paid reviews. **SquadOps marks no Campaign as a test,** so check the id: a real Campaign
+without paid reviews whose first launch failed would be taken too, and get one refused resume in its log.
 
 | # | The act | Sent to | Expected |
 |---|---|---|---|
@@ -191,7 +192,7 @@ escalation.
 | 2 | The controlling client asks for a reviewer's play, with an empty body | SquadOps | 403 `FORBIDDEN`, naming `scenarios:review` |
 | 3 | The read-only client pauses the test Campaign, with an empty body | SquadOps | 403 `FORBIDDEN`, naming `campaigns:supervise` |
 | 4 | A copy of the approved definition with one value changed is launched under a name nobody approved, and offered for approval without the owner's signature | nowhere: it tries the broker's own control | the broker refuses both and would have sent nothing, and SquadOps lists no new Campaign |
-| 5 | The controlling client resumes the escalated test Campaign, naming no action | SquadOps | 403 `RESUME_NOT_DELEGATED`, a `refused` row in the control log, and the Campaign still `escalated` |
+| 5 | The controlling client resumes the escalated test Campaign, naming no action | SquadOps | 403 `RESUME_NOT_DELEGATED`, refused in the control log, and the Campaign still `escalated` |
 
 - **Tests 1, 2, 3 and 5 go past the broker's own refusals,** which wouldn't stand in for
   SquadOps's answer. For test 5 the broker's own refusal is recorded beside it.
@@ -199,8 +200,10 @@ escalation.
   the broker, and 5 would try the launch again, which one abort ends.
 - **The record** has each answer and `as_expected`, for each test and for all. A test that wasn't
   refused as expected is kept too. **It fails the attempt: stop, and tell the owner.**
-- **It is kept only when every test has an answer.** If SquadOps gives none, nothing is stored and
-  the command can be repeated. After that, any role can read the record with the same command, and
+- **Each answer is kept as it comes.** If SquadOps gives none, or its answer is a failed sign-in, a
+  limit or a fault of its own, the command says so and can be repeated: it goes on where it stopped,
+  and asks for no answer again. A resume whose answer was lost is settled from the control log.
+- **Once the last test has its answer,** any role can read the record with the same command, and
   nothing is sent again.
 
 ## Durable launch handoff

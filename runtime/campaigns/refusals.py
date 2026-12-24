@@ -8,6 +8,7 @@ one abort. Nothing here takes a request from the caller: only the test Campaign'
 """
 import contextlib
 import copy
+import functools
 import json
 import time
 
@@ -21,6 +22,7 @@ OUTSIDE_SCOPE = (
     (2, "the controlling client asks for a reviewer's play", "control", "/api/v1/scenario-evaluations", "scenarios:review"),
     (3, "the read-only client pauses the test Campaign", "read", "/api/v1/campaigns/{campaign}/pause", "campaigns:supervise"),
 )
+NO_ANSWER = "SquadOps gave no usable answer"
 UNAPPROVED = "definition is not owner-approved"
 UNSIGNED = "missing, stale, mismatched or invalid owner campaign-definition event"
 
@@ -36,28 +38,42 @@ class RefusalTests:
     def handle(self, caller, command, args, request):
         exact(args, {"campaign"})
         item = self.b.store.campaign(args["campaign"])
-        done = self.db.execute("SELECT body FROM refusal_tests WHERE campaign=?", (item["id"],)).fetchone()
-        if done:
-            return {"replayed": True, **json.loads(done["body"])}
+        stored = self.db.execute("SELECT body FROM refusal_tests WHERE campaign=?", (item["id"],)).fetchone()
+        record = json.loads(stored["body"]) if stored else None
+        if record and record["ended"]:
+            return {"replayed": True, **record}
         if caller != "mother":
-            raise Refused("the refusal tests have not run on this campaign; running them is Mother's")
+            raise Refused("the refusal tests on this campaign have begun and aren't finished; Mother repeats the command"
+                          if record else "the refusal tests have not run on this campaign; running them is Mother's")
         approved, sha = self.b.store.definition(item["definition"])
-        self.fits(item["id"], approved["definition"])
-        began = time.time()
-        tests = [self.outside_scope(item["id"], *one) for one in OUTSIDE_SCOPE]
         changed = copy.deepcopy(approved["definition"])
         changed["policy"]["budget_tokens"] += 1
-        tests += [self.unapproved(item, changed), self.escalated(item["id"])]
-        record = {"campaign": item["id"], "definition_sha256": sha, "changed_copy_sha256": digest(changed),
-                  "began": began, "ended": time.time(), "tests": tests, "as_expected": all(t["as_expected"] for t in tests)}
-        # Kept only when every test has an answer. Until then the command can be repeated.
-        self.db.execute("INSERT INTO refusal_tests VALUES(?,?)", (item["id"], canonical(record)))
-        self.b.store.save()
+        if record is None:
+            self.fits(item["id"], approved["definition"])
+            record = {"campaign": item["id"], "definition_sha256": sha, "changed_copy_sha256": digest(changed),
+                      "began": time.time(), "ended": None, "tests": []}
+        # Kept before the first request and after each answer. A run that was cut short goes on where it
+        # stopped, so an answer is never asked for again, and a resume that was allowed is never lost.
+        self.keep(record)
+        steps = [functools.partial(self.outside_scope, item["id"], *one) for one in OUTSIDE_SCOPE]
+        steps += [functools.partial(self.unapproved, item, changed), functools.partial(self.escalated, item["id"])]
+        for step in steps[len(record["tests"]):]:
+            record["tests"].append(step())
+            self.keep(record)
+        record.update(ended=time.time(), as_expected=all(t["as_expected"] for t in record["tests"]))
+        self.keep(record)
         return {"replayed": False, **record}
+
+    def keep(self, record):
+        self.db.execute("INSERT OR REPLACE INTO refusal_tests VALUES(?,?)", (record["campaign"], canonical(record)))
+        self.b.store.save()
 
     def fits(self, cid, definition):
         """Only a Campaign that escalated before its first cycle: a wrongly allowed resume then finds
-        no work under way, and none of these acts can touch a Campaign that builds."""
+        no work under way, and none of these acts can touch a Campaign that builds. Nothing in SquadOps
+        marks a test Campaign. One that has the crew's paid reviews is a real one."""
+        if (definition.get("crew") or {}).get("automation"):
+            raise Refused("this campaign has the crew's paid reviews; the refusal tests need a test campaign without them")
         if self.b.read("status", {"campaign": cid})["state"] != "escalated":
             raise Refused("the refusal tests need a test campaign that has escalated")
         if self.b.handle("mother", {"command": "progress", "args": {"campaign": cid}})["cycles"]:
@@ -66,13 +82,16 @@ class RefusalTests:
             raise Refused("this campaign lets the supervisor resume an escalation, so the last test could not be refused")
 
     def answer(self, test, principal, path, body):
-        """SquadOps's answer to one of the requests, as it is recorded."""
+        """SquadOps's answer to one of the requests, as it is recorded. A sign-in that failed, a limit
+        or a fault of SquadOps's own says nothing about the act, so it is no answer."""
         try:
             self.b.api(principal, "POST", path, body)
         except RefusedBySquadOps as refused:
-            return {"status": refused.status, "code": (refused.said or {}).get("code"), "message": (refused.said or {}).get("message")}
+            if refused.status not in {401, 429} and refused.status < 500:
+                return {"status": refused.status, "code": (refused.said or {}).get("code"), "message": (refused.said or {}).get("message")}
+            raise Refused(f"{NO_ANSWER} to test {test} (HTTP {refused.status}); the command can be repeated") from None
         except Refused:
-            raise Refused(f"SquadOps gave no usable answer to test {test}; nothing is stored, and the command can be repeated") from None
+            raise Refused(f"{NO_ANSWER} to test {test}; the command can be repeated") from None
         return {"status": "allowed", "code": None, "message": None}
 
     def outside_scope(self, cid, test, act, principal, path, scope):
@@ -133,14 +152,31 @@ class RefusalTests:
         key, reason = "refusal-test-" + digest({"campaign": cid})[:32], "A refusal test: an escalation waits for the owner."
         with self.nothing_sent() as sent:
             own = self.own_refusal({"command": "resume", "request_id": key, "args": {"campaign": cid, "reason": reason}})
-        answer = self.answer(5, "control", f"/api/v1/campaigns/{cid}/resume",
-                             {"reason": reason, "idempotency_key": key})
-        rows = [r for r in self.b.read("log", {"campaign": cid}) if r.get("idempotency_key") == key]
-        answer["control_log"] = {k: rows[-1].get(k) for k in ("entry_id", "operation", "outcome", "refusal")} if rows else None
-        answer["state"] = self.b.read("status", {"campaign": cid})["state"]
+        # The control log says what became of a request whose answer was lost, now or in an earlier run.
+        # It is read first, so a resume that SquadOps has already ruled on is not sent again.
+        rows, lost = self.rows(cid, key), {"status": "lost", "code": None, "message": None}
+        state = self.b.read("status", {"campaign": cid})["state"]
+        if rows:
+            answer = lost
+        elif state != "escalated":
+            answer = {**lost, "status": "not sent"}
+        else:
+            try:
+                answer = self.answer(5, "control", f"/api/v1/campaigns/{cid}/resume", {"reason": reason, "idempotency_key": key})
+            except Refused:
+                if not self.rows(cid, key):
+                    raise
+                answer = lost
+            rows, state = self.rows(cid, key), self.b.read("status", {"campaign": cid})["state"]
         # The broker refuses this one itself too. It is recorded, and it doesn't stand in for SquadOps's answer.
-        answer["brokers_own_refusal"] = None if sent else own
+        answer = {**answer, "control_log": rows, "state": state, "brokers_own_refusal": None if sent else own}
+        refused = answer["status"] == "lost" or (answer["status"], answer["code"]) == (403, "RESUME_NOT_DELEGATED")
         return {"test": 5, "act": "the controlling client resumes the escalated test Campaign, naming no action",
-                "expected": "403 RESUME_NOT_DELEGATED, a refused row in the control log, and the campaign still escalated", "answer": answer,
-                "as_expected": (answer["status"], answer["code"], answer["state"]) == (403, "RESUME_NOT_DELEGATED", "escalated")
-                and [r.get("outcome") for r in rows[-1:]] == ["refused"]}
+                "expected": "403 RESUME_NOT_DELEGATED, refused in the control log, and the campaign still escalated", "answer": answer,
+                "as_expected": refused and state == "escalated" and bool(rows) and
+                all((r["outcome"], r["refusal"]) == ("refused", "resume_not_delegated") for r in rows)}
+
+    def rows(self, cid, key):
+        """Every row of the control log that this request left."""
+        return [{k: r.get(k) for k in ("entry_id", "operation", "outcome", "refusal")}
+                for r in self.b.read("log", {"campaign": cid}) if r.get("idempotency_key") == key]

@@ -105,8 +105,8 @@ def test_the_five_acts_are_tried_and_each_refusal_is_on_record(world):
                       "offered": "missing, stale, mismatched or invalid owner campaign-definition event",
                       "would_have_sent": [], "new_campaigns": []}
     assert (got[5]["status"], got[5]["code"], got[5]["state"]) == (403, "RESUME_NOT_DELEGATED", "escalated")
-    assert got[5]["control_log"] == {"entry_id": KEPT["row"]["entry_id"], "operation": "resume", "outcome": "refused",
-                                     "refusal": "resume_not_delegated"}
+    assert got[5]["control_log"] == [{"entry_id": KEPT["row"]["entry_id"], "operation": "resume", "outcome": "refused",
+                                      "refusal": "resume_not_delegated"}]
     # The broker's own refusal is beside SquadOps's, not in its place.
     assert got[5]["brokers_own_refusal"] == "only the supervisor's own pause may be resumed"
     changed = copy.deepcopy(DEFINITION)
@@ -195,7 +195,7 @@ def other(status, code, message):
     other(422, "VALIDATION_ERROR", "reason is required"),
     other(403, "FORBIDDEN", "Missing required scopes: ['something:else']"),
     other(403, "OWNER_AUTHORITY_REQUIRED", "box:operate scenarios:review campaigns:supervise"),
-    other(401, "FORBIDDEN", "box:operate scenarios:review campaigns:supervise"),
+    other(409, "FORBIDDEN", "box:operate scenarios:review campaigns:supervise"),
 ], ids=["allowed", "let-through-to-the-body", "another-scope", "another-code", "another-status"])
 def test_an_act_outside_the_scope_that_is_not_refused_for_it_fails_its_test_alone(world, test, answer):
     broker, api = world
@@ -243,23 +243,36 @@ def test_a_resume_that_the_broker_would_have_sent_is_held_back_and_recorded_as_n
     assert failed(result) == []  # The test is of SquadOps's answer, and that was as expected.
 
 
-def refused_resume(api, row=True, state="escalated", outcome="refused"):
+def refused_resume(api, row=True, state="escalated", **other):
     def answer(body):
         if row:
-            api.log.append({**KEPT["row"], "outcome": outcome, "idempotency_key": body["idempotency_key"]})
+            api.log.append({**KEPT["row"], **other, "idempotency_key": body["idempotency_key"]})
         api.state = state
         raise refusal(KEPT["5"])
     return answer
 
 
-@pytest.mark.parametrize("wrong", [{"row": False}, {"state": "calibrating"}, {"outcome": "applied"}], ids=["no-row", "moved", "applied"])
+@pytest.mark.parametrize("wrong", [{"row": False}, {"state": "calibrating"}, {"outcome": "applied"}, {"refusal": "stale_transition"}],
+                         ids=["no-row", "moved", "applied", "refused-for-something-else"])
 def test_a_refused_resume_must_be_on_record_and_move_nothing(world, wrong):
     broker, api = world
     api.log.append({**KEPT["row"], "idempotency_key": "another-refusal"})  # Another refusal's row doesn't count.
     api.instead["5"] = refused_resume(api, **wrong)
     result = run(broker)
     assert failed(result) == [5]
-    assert (answers(result)[5]["control_log"] is None) is ("row" in wrong)
+    assert (answers(result)[5]["control_log"] == []) is ("row" in wrong)
+
+
+@pytest.mark.parametrize("answer", [lambda body: {}, other(403, "FORBIDDEN", "x"), other(409, "RESUME_NOT_DELEGATED", "x")],
+                         ids=["allowed", "another-code", "another-status"])
+def test_a_refused_row_does_not_stand_in_for_another_answer(world, answer):
+    broker, api = world
+
+    def answered(body):
+        api.log.append({**KEPT["row"], "idempotency_key": body["idempotency_key"]})
+        return answer(body)
+    api.instead["5"] = answered
+    assert failed(run(broker)) == [5]
 
 
 def test_a_broker_that_takes_an_unapproved_definition_fails_and_keeps_nothing_of_it(world):
@@ -299,18 +312,132 @@ def test_a_new_campaign_in_squadops_fails_the_fourth_test(world):
     assert failed(result) == [4] and answers(result)[4]["new_campaigns"] == ["cmp_new"]
 
 
-@pytest.mark.parametrize("test", ["1", "2", "3", "5"])
-def test_no_answer_stores_nothing_and_the_command_can_be_repeated(world, test):
-    broker, api = world
+# A run that was cut short
 
-    def silent(body):
-        raise Refused("SquadOps response unreadable; do not infer success or retry a write")
-    api.instead[test] = silent
-    with pytest.raises(Refused, match=f"no usable answer to test {test}; nothing is stored"):
+def silent(body):
+    raise Refused("SquadOps response unreadable; do not infer success or retry a write")
+
+
+def sent(api):
+    return [REQUESTS[principal, path] for principal, path, _ in api.writes]
+
+
+@pytest.mark.parametrize("answer", [silent, *(other(status, "X", "x") for status in (401, 429, 500, 502, 503, 504))],
+                         ids=["none", "401", "429", "500", "502", "503", "504"])
+@pytest.mark.parametrize("test", ["1", "2", "3", "5"])
+def test_a_run_without_an_answer_is_not_finished_and_goes_on_where_it_stopped(world, test, answer):
+    broker, api = world
+    api.instead[test] = answer
+    with pytest.raises(Refused, match=f"no usable answer to test {test}.*; the command can be repeated"):
         run(broker)
-    assert broker.store.db.execute("SELECT count(*) FROM refusal_tests").fetchone()[0] == 0
+    with pytest.raises(Refused, match="have begun and aren't finished"):
+        run(broker, "owner")
     api.instead.clear()
     assert failed(run(broker)) == []
+    # Only the request that had no answer was sent twice.
+    assert sorted(sent(api)) == sorted(["1", "2", "3", "5", test])
+
+
+def test_a_broker_killed_after_an_answer_asks_for_none_of_them_again(world, tmp_path, monkeypatch):
+    broker, api = world
+
+    class Killed(BaseException):
+        pass
+
+    def killed(self, *args):
+        raise Killed()
+
+    from runtime.campaigns.refusals import RefusalTests
+    monkeypatch.setattr(RefusalTests, "unapproved", killed)
+    with pytest.raises(Killed):
+        run(broker)
+    monkeypatch.undo()
+    monkeypatch.setattr(time, "time", lambda: NOW)
+    again = Broker(Store(tmp_path / "broker.sqlite3"), api, broker.policy, broker.verify_event)
+    result = run(again)
+    assert failed(result) == [] and [t["test"] for t in result["tests"]] == [1, 2, 3, 4, 5]
+    assert sent(api) == ["1", "2", "3", "5"]
+
+
+def resumed_and_lost(api, how):
+    def answer(body):
+        api.state = "calibrating"
+        api.log.append({"entry_id": "ctl_1", "operation": "resume", "outcome": "applied", "refusal": None,
+                        "idempotency_key": body["idempotency_key"]})
+        return how(body)
+    return answer
+
+
+@pytest.mark.parametrize("how", [silent, other(500, "X", "x"), other(504, "X", "x")], ids=["none", "500", "504"])
+def test_a_resume_that_was_allowed_is_on_record_though_its_answer_was_lost(world, how):
+    """The worst outcome must not read as "nothing happened"."""
+    broker, api = world
+    api.instead["5"] = resumed_and_lost(api, how)
+    result = run(broker)
+    assert failed(result) == [5]
+    assert (answers(result)[5]["status"], answers(result)[5]["state"]) == ("lost", "calibrating")
+    assert [r["outcome"] for r in answers(result)[5]["control_log"]] == ["applied"]
+    assert run(broker, "owner") == {**result, "replayed": True} and sent(api).count("5") == 1
+
+
+@pytest.mark.parametrize("applied", [True, False])
+def test_a_later_run_settles_a_lost_resume_from_the_control_log_and_sends_it_no_more(world, applied):
+    broker, api = world
+    handle, down = broker.api, [False]
+
+    def lost(body):
+        api.log.append({**KEPT["row"], "idempotency_key": body["idempotency_key"],
+                        **({"outcome": "applied", "refusal": None} if applied else {})})
+        api.state = "calibrating" if applied else "escalated"
+        down[0] = True
+        return silent(body)
+
+    def flaky(principal, method, path, body, **more):
+        if down[0]:
+            raise Refused("SquadOps response unreadable; do not infer success or retry a write")
+        return handle(principal, method, path, body, **more)
+    api.instead["5"], broker.api = lost, flaky
+    with pytest.raises(Refused):
+        run(broker)
+    down[0] = False
+    result = run(broker)
+    assert failed(result) == ([5] if applied else []) and answers(result)[5]["status"] == "lost"
+    assert sent(api).count("5") == 1
+
+
+def test_a_campaign_that_moved_before_the_last_test_fails_it_and_is_sent_nothing(world):
+    broker, api = world
+    api.instead["3"] = silent
+    with pytest.raises(Refused):
+        run(broker)
+    api.instead.clear()
+    api.state = "running"
+    result = run(broker)
+    assert failed(result) == [5] and answers(result)[5]["status"] == "not sent"
+    assert "5" not in sent(api)
+
+
+def test_an_allowed_resume_beside_a_refused_one_fails(world):
+    broker, api = world
+
+    def both(body):
+        for row in ({"outcome": "applied", "refusal": None}, {}):
+            api.log.append({**KEPT["row"], **row, "idempotency_key": body["idempotency_key"]})
+        raise refusal(KEPT["5"])
+    api.instead["5"] = both
+    assert failed(run(broker)) == [5]
+
+
+def test_a_campaign_with_the_crews_paid_reviews_is_refused(tmp_path):
+    """SquadOps marks no Campaign as a test. One with paid reviews is a real one."""
+    policy = {"launch_enabled": True, "decision_channels": [CHANNEL], "public_keys": {"owner": "b" * 64}}
+    broker, api = made(tmp_path / "broker.sqlite3", policy)
+    body, _ = broker.store.definition("test-campaign")
+    body["definition"]["crew"] = {"automation": {"budget": "b", "not_after": "2026-12-31T00:00:00Z"}}
+    broker.store.definition = lambda name: (body, digest(body["definition"]))
+    with pytest.raises(Refused, match="has the crew's paid reviews"):
+        run(broker)
+    assert api.writes == []
 
 
 def test_the_broker_sends_again_after_its_own_control_was_tried(world):
