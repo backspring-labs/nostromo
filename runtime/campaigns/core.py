@@ -206,6 +206,26 @@ class Broker:
                     "revision": revisions[0] if len(revisions) == 1 else None,
                     "all_match_deploy": bool(agents) and all(a.get("revision_matches_deploy") is True for a in agents),
                     "covers": "the squad agents' images; a runtime-API-only change isn't visible here"}
+        if command == "squadops-ready":
+            # Read-only: what an exercise's opening checks ask of the box before a campaign starts. No
+            # role could see whether a squad agent takes tasks (#102, row 5). What SquadOps doesn't say
+            # reads as null here and never as ready.
+            exact(args, set())
+            agents = [a for a in (self.api.agents() or []) if isinstance(a, dict)]
+            away = [{k: a.get(k) for k in ("agent_id", "runtime_status")} for a in agents if a.get("runtime_status") != "online"]
+            told = self.api.host()
+            told = told if isinstance(told, dict) else {}
+            host, box, engines = told.get("host") or {}, told.get("box") or {}, told.get("engines")
+            unread = engines is None or any(e.get("loaded") is None for e in engines)
+            loaded = None if unread else [model for e in engines for model in e["loaded"]]
+            model = self.policy.get("shared_model", "qwen3.8-27b-tf-nvfp4")
+            return {"agents": len(agents), "agents_not_online": away, "every_agent_online": bool(agents) and not away,
+                    "models_loaded": loaded, "engine_loaded": loaded == [model],
+                    "box_quiet": box.get("quiet"), "box_held_by": (box.get("lease") or {}).get("holder"),
+                    "load_one_minute": host.get("load_one_minute"),
+                    "gpu_utilization_percent": host.get("gpu_utilization_percent"),
+                    "covers": "this moment only. box_quiet says which models are loaded, not whether the box is idle: "
+                              "read the load and the GPU for that"}
         if command == "goals":
             # Read-only: the product's current goals from SquadOps, with the commit they were read at.
             if caller not in {"mother", "ripley", "dallas", "owner"}:

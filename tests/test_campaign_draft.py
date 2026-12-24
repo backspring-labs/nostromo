@@ -137,6 +137,50 @@ def test_the_crew_can_read_which_squadops_revision_is_live(broker):
     assert "runtime-API-only change isn't visible" in result["covers"]
 
 
+HOST = {"host": {"load_one_minute": 0.4, "gpu_utilization_percent": 0.0, "gpu_power_watts": 12.5},
+        "engines": [{"engine": "tensorfold", "loaded": ["qwen3.8-27b-tf-nvfp4"]}],
+        "box": {"quiet": True, "lease": {"holder": "squad", "expires_at": None}}}
+
+
+def ready(broker, agents=("online", "online"), **host):
+    from types import SimpleNamespace
+    broker.api = SimpleNamespace(host=lambda: {**HOST, **host}, agents=lambda: [
+        {"agent_id": f"agent-{n}", "runtime_status": status, "revision": "1068c094"} for n, status in enumerate(agents)])
+    return broker.handle("mother", {"command": "squadops-ready", "args": {}})
+
+
+def test_a_ready_squadops_reads_so_in_one_short_answer(broker):
+    result = ready(broker)
+    del result["covers"]
+    assert result == {"agents": 2, "agents_not_online": [], "every_agent_online": True, "box_quiet": True, "box_held_by": "squad",
+                      "models_loaded": ["qwen3.8-27b-tf-nvfp4"], "engine_loaded": True, "load_one_minute": 0.4, "gpu_utilization_percent": 0.0}
+
+
+@pytest.mark.parametrize("status", ["degraded", "recovering", "offline", None])
+def test_an_agent_that_takes_no_tasks_is_named(broker, status):
+    result = ready(broker, agents=("online", status))
+    assert result["every_agent_online"] is False and result["agents_not_online"] == [{"agent_id": "agent-1", "runtime_status": status}]
+
+
+def test_no_agent_at_all_is_not_ready(broker):
+    assert ready(broker, agents=())["every_agent_online"] is False
+
+
+@pytest.mark.parametrize("engines,loaded", [
+    (None, None), ([], []), ([{"engine": "tensorfold", "loaded": []}], []), ([{"engine": "tensorfold", "loaded": None}], None),
+    ([{"engine": "tensorfold", "loaded": ["another-model"]}], ["another-model"]),
+    ([{"engine": "tensorfold", "loaded": ["qwen3.8-27b-tf-nvfp4"]}, {"engine": "ollama", "loaded": ["another-model"]}],
+     ["qwen3.8-27b-tf-nvfp4", "another-model"])])
+def test_the_engine_is_ready_only_with_the_crews_model_and_no_other(broker, engines, loaded):
+    result = ready(broker, engines=engines)
+    assert result["engine_loaded"] is False and result["models_loaded"] == loaded
+
+
+def test_what_squadops_does_not_know_is_null_and_never_quiet(broker):
+    result = ready(broker, host={"load_one_minute": None}, box=None)
+    assert (result["box_quiet"], result["box_held_by"], result["load_one_minute"], result["gpu_utilization_percent"]) == (None,) * 4
+
+
 def earlier_campaign(broker, monkeypatch, started, verdicts):
     """An earlier ShelfNote campaign that started from `started` and reached these ledger verdicts."""
     import json as _json
