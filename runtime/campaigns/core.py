@@ -83,6 +83,8 @@ class Store:
                 thread TEXT NOT NULL, state TEXT NOT NULL, body TEXT NOT NULL, created REAL NOT NULL,
                 claimed REAL, attempts INTEGER NOT NULL DEFAULT 0, card_event TEXT UNIQUE, posted REAL,
                 answer_event TEXT UNIQUE, outcome TEXT);
+            CREATE TABLE IF NOT EXISTS away(campaign TEXT NOT NULL, step TEXT NOT NULL, since REAL NOT NULL,
+                PRIMARY KEY(campaign, step));
             CREATE TABLE IF NOT EXISTS review_recoveries(job TEXT PRIMARY KEY, state TEXT NOT NULL,
                 authorized REAL NOT NULL, claimed REAL, failure TEXT, event_id TEXT);
             CREATE TABLE IF NOT EXISTS launch_workflows(
@@ -151,6 +153,8 @@ class Store:
 
 READS = {"status", "log", "ledger", "package", "escalations", "lease"}
 READ_PATHS = {"log": "control-log"}
+# The client's refusal when it can't fetch a token. The request that needed it was not sent.
+SIGN_IN_AWAY = "SquadOps's sign-in server unreadable; the request was not sent"
 OPERATIONS = {"create", "start", "pause", "resume", "abort", "materialize", "lease-take", "lease-give"}
 GATES = {"plan", "increment"}
 ROLES = {"mother", "ripley", "dallas", "parker", "brett", "ash", "lambert", "owner", "watcher"}
@@ -333,6 +337,12 @@ class Broker:
             record = self.store.campaign(args["campaign"])
             if self.store.inference_mode(record["definition"]) == "shared":
                 self.window.check_shared()
+        lease = None
+        if self.window is not None and command in GATES:
+            # Read before the receipt: with SquadOps away here nothing was sent, and the ruling can be sent later.
+            lease = self.api("read", "GET", f"/api/v1/campaigns/{args['campaign']}/lease", None)
+            if lease and lease.get("supervisor_holds") and lease.get("held_by") != self.policy["control_principal"]:
+                raise Refused("another actor holds the box lease")
         self.store.db.execute("INSERT INTO receipts VALUES(?,?,?,?,?,?)",
                              (rid, caller, fingerprint, "pending", None, time.time(),))
         if command == "create":
@@ -345,15 +355,11 @@ class Broker:
             exclusive = record and self.store.inference_mode(record["definition"]) == "exclusive"
             if self.window is not None and exclusive and (command == "start" or command in GATES or command == "lease-give"):
                 self.window.close()
-            if self.window is not None and command in GATES:
-                lease = self.api("read", "GET", f"/api/v1/campaigns/{args['campaign']}/lease", None)
-                if lease and lease.get("supervisor_holds"):
-                    if lease.get("held_by") != self.policy["control_principal"]:
-                        raise Refused("another actor holds the box lease")
-                    self.api("control", "POST", f"/api/v1/campaigns/{args['campaign']}/lease/release", {
-                        "reason": "gate submission; exclusive local harnesses quiesced where required",
-                        "idempotency_key": rid + "-lease-release",
-                    })
+            if lease and lease.get("supervisor_holds"):
+                self.api("control", "POST", f"/api/v1/campaigns/{args['campaign']}/lease/release", {
+                    "reason": "gate submission; exclusive local harnesses quiesced where required",
+                    "idempotency_key": rid + "-lease-release",
+                })
             result = self.api(principal, method, path, body)
             if after:
                 after(result)
@@ -361,8 +367,11 @@ class Broker:
                                   (canonical(result), rid))
             self.store.save()
             return {"replayed": False, "result": result}
-        except Exception:
-            # A transport failure may follow a committed action. Never repeat an ambiguous write.
+        except Exception as error:
+            # A transport failure may follow a committed action. Never repeat an ambiguous write. A request
+            # that found no sign-in server was never sent, so a ruling keeps no receipt of it.
+            if command in GATES and str(error) == SIGN_IN_AWAY:
+                self.store.db.execute("DELETE FROM receipts WHERE id=? AND state='pending'", (rid,))
             self.store.save()
             raise
 

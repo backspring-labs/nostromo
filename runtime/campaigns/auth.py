@@ -1,5 +1,6 @@
 """Short-lived private_key_jwt authentication. No token files or credentials in argv."""
 import base64
+import http.client
 import json
 import os
 import subprocess
@@ -88,7 +89,12 @@ class API:
             token = data["access_token"]
             self.tokens[principal] = token, time.time() + min(int(data["expires_in"]), 300)
             return token
-        except Exception:
+        except Exception as error:
+            # No answer, or 502 to 504, as while it restarts. Any other answer is about our own key or client.
+            if (error.code in {502, 503, 504} if isinstance(error, urllib.error.HTTPError)
+                    else isinstance(error, (OSError, http.client.HTTPException))):
+                from .core import SIGN_IN_AWAY
+                raise Refused(SIGN_IN_AWAY) from None
             raise Refused("service authentication failed; ask the owner to check provisioning") from None
 
     def __call__(self, principal, method, path, body, *, query=None):
