@@ -333,6 +333,13 @@ class Broker:
             control = self.store.db.execute("SELECT state FROM automation WHERE campaign=?", (args["campaign"],)).fetchone()
             if control and control[0] != "active":
                 raise Refused("bounded automation is parked or expired; no automatic override")
+            # SquadOps takes the supervisor's resume whenever the row that began the pause is the
+            # supervisor's, even with the owner's pause on top of it (measured on 2026-12-24). So the
+            # broker reads whose pause it is itself, before anything is sent.
+            from .automation import own_pause
+            if not own_pause(self, args["campaign"], self.read("log", {"campaign": args["campaign"]})):
+                raise Refused("only Mother's own pause, inside its fifteen minutes, is hers to resume; "
+                              "any other is the owner's to lift")
         if command == "start" and self.window is not None:
             record = self.store.campaign(args["campaign"])
             if self.store.inference_mode(record["definition"]) == "shared":
@@ -436,9 +443,11 @@ class Broker:
                 result["crew_policy"] = {**result["crew_policy"], "inference_mode": self.store.inference_mode(item["definition"])}
             except Refused:
                 result["crew_policy"] = {"paid_dispatches": 0}
-            from .automation import Automation
+            from .automation import Automation, own_pause
             if self.store.db.execute("SELECT 1 FROM automation WHERE campaign=?", (cid,)).fetchone():
                 result["automation"] = Automation(self).status(cid)
+            # Mother's own pause while it is hers to lift, so that the watcher doesn't call the owner.
+            result["own_pause"] = result["campaign"].get("state") == "paused" and own_pause(self, cid, result["log"])
             return result
         return self.api("read", "GET", base + ("" if command == "status" else f"/{READ_PATHS.get(command, command)}"), None)
 

@@ -265,6 +265,27 @@ def test_a_ruling_is_sent_once_squadops_is_back(away):
     assert jobs(store)[1][2] == "submitted" and control(store) == "active"
 
 
+def test_a_restart_during_mothers_own_pause_holds_nothing_up(away):
+    # Exercise A pauses on purpose and exercise B restarts on purpose. A Campaign can meet both.
+    broker, api, store = away
+    ruled(broker)
+    broker.window = Shared()
+    rpc(broker, "mother", "pause", {**CID, "reason": "a planned pause"}, request_id="pause-1")
+    for step in (lambda: advance(broker), lambda: rpc(broker, "ripley", "review-submit")):
+        for nth in range(1, requests(broker, step) + 1):
+            broker.api.at(nth)
+            try:
+                step()
+            except Refused:
+                pass
+            assert (control(store), jobs(store)[1][2]) == ("active", "done"), nth
+    assert [p[1].rsplit("/", 1)[-1] for p in api.posts] == ["pause"]
+    broker.api.at(None)
+    rpc(broker, "mother", "resume", {**CID, "reason": "it is over"}, request_id="resume-1")
+    assert rpc(broker, "ripley", "review-submit")
+    assert [p[1].rsplit("/", 1)[-1] for p in api.posts] == ["pause", "resume", "progress_increment_ruling"]
+
+
 def test_a_ruling_refused_before_it_is_sent_still_goes_to_the_owner(away):
     broker, api, store = away
     ruled(broker)
