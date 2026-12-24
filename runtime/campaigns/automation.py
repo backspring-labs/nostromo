@@ -6,9 +6,10 @@ import re
 import time
 from pathlib import Path
 
-from .closing import UNSETTLED_S, aborted, decided, settling
+from .closing import UNSETTLED_S, aborted, settling
 from .core import Refused, canonical, digest, exact, identifier
 from .evidence import Evidence
+from .history import NEAR, in_order, reviews, split
 from .review import REFUSAL_CODES, body, price_basis, render, reservation_microusd, timestamp, validate, decision_request
 from .review_policy import BINDING, POLICY_REFUSAL, decision_contract, declared_gaps, validate_decision
 
@@ -35,6 +36,13 @@ GATE_EVIDENCE = {
     "progress_increment_ruling": {"included": GATE_TYPES | {REVIEW_PAGES}, "required": set()},
 }
 CLOSING_EVIDENCE_TYPES = {"definition_of_done", "test_report", "accepted_tree"}
+# Those files of every cycle go to the closing analysis, the latest cycle's first, as long as they fit
+# in this much. One that doesn't is left out, and those after it aren't. Three cycles of the crew's real campaigns came to 13 KB at most.
+CLOSING_EVIDENCE_BYTES = 24576
+# What Ripley's request leaves free. Dallas's holds the same records and the ruling, twice, so without
+# it a paid ruling could end at a request too big to be reviewed (#16). It takes notes of up to about
+# 3,500 characters. The longest real ruling so far had 1,557.
+DALLAS_ROOM = 8192
 
 
 def artifact_metadata(meta):
@@ -335,9 +343,7 @@ class Automation:
         jid = "job_" + digest({"campaign": cid, "kind": kind, "gate": gate, "parent": parent})[:32]
         if self.db.execute("SELECT 1 FROM review_jobs WHERE id=?", (jid,)).fetchone():
             return jid
-        persona = Path(self.b.policy["review_personas"][role]).read_text()
-        payload = {"packet": packet, "gate": gate, "parent": parent,
-                   "body": body(role, kind, packet, persona)}
+        payload = {"packet": packet, "gate": gate, "parent": parent, "body": self.request(role, kind, packet)}
         item = self.b.store.campaign(cid)
         payload["destination"] = {"channel": item["channel"], "thread": item["thread"]}
         self.db.execute("INSERT INTO review_jobs(id,campaign,role,kind,state,payload) VALUES(?,?,?,?,?,?)",
@@ -350,28 +356,11 @@ class Automation:
         # The control log and ledger are authoritative. Artifact excerpts are never passed
         # off as full records: selected authoritative documents are included in full.
         packet = {k: p[k] for k in ("campaign", "escalations")}
-        packet["ledger"], packet["log"] = bounded_ledger(p["ledger"], gate), bounded_log(p["log"], gate)
         approved, _ = self.b.store.definition(self.b.store.campaign(cid)["definition"])
         packet["approved_policy"] = approved["definition"]["policy"]
-        packet["budget"] = self.status(cid)
+        packet["budget"] = reviews(self.status(cid))
         evidence = Evidence(self.b)
         progress = evidence.handle("progress", {"campaign": cid})
-        # Closing interpretation needs outcomes and interventions, not every historical
-        # planning document. Keep the current gate's full cycle and summarize prior cycles.
-        packet["cycles"] = []
-        for cycle in progress["cycles"]:
-            if gate and cycle["cycle_id"] == gate["cycle"]:
-                packet["cycles"].append(cycle)
-            else:
-                packet["cycles"].append({k: cycle.get(k) for k in
-                                         ("cycle_id", "kind", "status", "runs", "cycle_outcome")})
-        if gate is None:
-            given = decided(p["log"])
-            for cycle in packet["cycles"]:
-                cycle["squadops_decision"] = given.get(cycle["cycle_id"], "none: SquadOps recorded no decision on this cycle")
-                if cycle["cycle_id"] not in given:
-                    # What is left there is its proposal's outcome, and it reads like the build's.
-                    del cycle["cycle_outcome"]
         packet["artifacts"] = []
         if gate is None:
             selected = CLOSING_EVIDENCE_TYPES
@@ -384,13 +373,21 @@ class Automation:
             required = contract["required"]
         present = set()
         # A gate's evidence is its own run's; listing other cycles only adds reads that can fail.
-        cycles = [c for c in progress["cycles"] if not gate or c["cycle_id"] == gate["cycle"]]
+        cycles = [c for c in progress["cycles"] if c["cycle_id"] == gate["cycle"]] if gate else in_order(progress["cycles"], p["log"])[::-1]
+        room, left_out = CLOSING_EVIDENCE_BYTES, 0
         for cycle in cycles:
             for meta in evidence.listing(f"/api/v1/projects/{identifier(p['campaign']['project_id'])}/cycles/{cycle['cycle_id']}/artifacts"):
                 if gate and meta.get("run_id") != gate["run"]:
                     continue
                 key = evidence_key(meta)
                 if key in selected:
+                    if gate is None:
+                        # A size that isn't a number is content()'s to refuse.
+                        needs = meta["size_bytes"] if type(meta.get("size_bytes")) is int else 0
+                        if needs > room:
+                            left_out += 1
+                            continue
+                        room -= needs
                     try:
                         full = evidence.content(p["campaign"], meta["artifact_id"])
                     except Refused as error:
@@ -403,6 +400,8 @@ class Automation:
             raise Refused(f"required evidence missing for {gate['gate']}: {', '.join(sorted(missing))}")
         packet["evidence_selection"] = {"included_types": sorted(selected), "required_types": sorted(required),
             "source_files_included": False, "note": "A proposal ruling authorizes work, not acceptance of implemented code. Full source is available through campaignctl artifact. Hold if needed evidence is absent."}
+        if left_out:
+            packet["evidence_selection"]["files_left_out"] = left_out
         if gate:
             packet["gate"] = gate
             if gate["gate"] == "progress_increment_ruling":
@@ -413,9 +412,28 @@ class Automation:
                 if gaps:
                     # Named only when there are any, so every other packet stays as it was.
                     packet["coverage_gaps"] = gaps
-            packet["decision_contract"] = decision_contract(packet)
-        packet["references"] = [r["entry_id"] for r in p["log"]] + [a["artifact_id"] for a in packet["artifacts"]]
-        return packet
+        # As much of the earlier cycles as fits, told in full: the last two, the last, or none.
+        for near in NEAR:
+            told = {**packet, **split(progress["cycles"], p["ledger"], p["log"], gate, near)}
+            told["references"] += [a["artifact_id"] for a in packet["artifacts"]]
+            told["ledger"], told["log"] = bounded_ledger(told["ledger"], gate), bounded_log(told["log"], gate)
+            if "older_cycles" in told:
+                told["evidence_selection"] = {**packet["evidence_selection"], "older_cycles": "One entry for each cycle before "
+                                              "those in cycles. Their full records are in SquadOps, and not in this packet."}
+            if gate:
+                told["decision_contract"] = decision_contract(told)
+            if near == NEAR[-1] or self.fits("decision" if gate else "analysis", told):
+                return told
+
+    def request(self, role, kind, packet):
+        persona = Path(self.b.policy["review_personas"][role]).read_text()
+        return body(role, kind, packet, persona, spare=DALLAS_ROOM if kind == "decision" else 0)
+
+    def fits(self, kind, packet):
+        try:
+            return bool(self.request("ripley", kind, packet))
+        except Refused:
+            return False
 
     def analysis(self, cid, log):
         """Ask Ripley for the closing analysis, once, when the records have settled after an abort."""
