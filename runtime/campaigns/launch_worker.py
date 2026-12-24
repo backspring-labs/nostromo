@@ -104,7 +104,7 @@ class Publisher:
 def relay_approvals(rpc, thread_events, owner):
     """Pass each owner message that reads "approve" in a live card's thread to the broker. The broker
     verifies every one, signature included, so this only narrows the search; it decides nothing."""
-    from .proposals import near_miss, unqualified_approval
+    from .proposals import EXPIRED, near_miss, unqualified_approval
     results = []
     try:
         posted = rpc({"command": "proposals", "args": {"state": "posted"}})
@@ -130,12 +130,17 @@ def relay_approvals(rpc, thread_events, owner):
                 if proposal.get("card_event") in replies and near_miss(event.get("content")):
                     results.append({"hint": hint(proposal, event, "launch")})
                 continue
+            if taken_back(event, events, owner, proposal.get("card_event")):
+                results.append({"proposal": proposal["id"], "refused": "the owner said something else to the card after approving it"})
+                continue
             try:
                 results.append(rpc({"command": "proposal-approve", "args": {"proposal": proposal["id"]},
                                     "decision_event": event}))
                 break
             except Exception as error:  # one refusal or failure never stops the run's launch steps
                 results.append({"proposal": proposal["id"], "refused": str(error) if isinstance(error, Refused) else type(error).__name__})
+                if str(error) == EXPIRED:
+                    results.append({"hint": expired(proposal, event)})
     return results
 
 
@@ -179,6 +184,23 @@ def relay_answers(rpc, thread_events, owner):
             except Exception as error:
                 results.append({"card": card["id"], "refused": str(error) if isinstance(error, Refused) else type(error).__name__})
     return results
+
+
+def taken_back(approval, events, owner, card):
+    """Whether the owner answered the card again, with anything but an approval, after this one. An
+    approval that is still waiting for SquadOps then waits no more."""
+    from .proposals import unqualified_approval
+    return any(e.get("pubkey") == owner and e.get("created_at", 0) > approval.get("created_at", 0)
+               and card in {t[1] for t in e.get("tags", []) if len(t) >= 2 and t[0] == "e"}
+               and not unqualified_approval(e.get("content")) for e in events)
+
+
+def expired(item, event):
+    """The owner's "approve" that couldn't be used in time. Said once, as a hint is."""
+    return {"id": "expired-" + event["id"], "phase": "hint", "channel": item["channel"], "thread": item["thread"],
+            "content": "I couldn't act on your **approve** within ten minutes, so it no longer counts. Nothing was launched. "
+                       "The usual reason is that SquadOps was away. To go ahead, reply **approve** to the card again.",
+            "mention_owner": True}
 
 
 def hint(item, event, kind):

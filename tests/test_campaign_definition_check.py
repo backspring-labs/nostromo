@@ -126,6 +126,7 @@ REFUSED = {
     "a refusal that gives no reason": (RefusedBySquadOps(422), r"SquadOps refused the check of this definition \(HTTP 422\)"),
     "a client that may not create": (RefusedBySquadOps(403, {"code": "FORBIDDEN", "message": "Missing required scopes", "fields": []}),
                                      r"SquadOps refused the check of this definition \(HTTP 403\)"),
+    "a path or a project that isn't there": (RefusedBySquadOps(404), r"SquadOps refused the check of this definition \(HTTP 404\)"),
     "a fault of its own": (RefusedBySquadOps(500), r"SquadOps refused the check of this definition \(HTTP 500\)"),
     "no answer at all": (Refused("SquadOps response unreadable; do not infer success or retry a write"),
                          "^SquadOps gave no usable answer to the check of this definition; nothing is stored, and the request can be repeated$"),
@@ -192,12 +193,11 @@ def test_only_the_definition_as_squadops_reads_it_is_compared_with_the_creation(
     assert record(broker)["creation"] == {"campaign": campaign["campaign_id"], "same_as_checked": True}
 
 
-@pytest.mark.parametrize("status", [405, 404])
-def test_a_squadops_that_has_no_check_yet_changes_nothing_and_the_record_says_so(world, status):
+def test_a_squadops_that_has_no_check_yet_changes_nothing_and_the_record_says_so(world):
     """2.10.0 answers 405: the path matches only its reading of a campaign."""
     broker, api = world
     assert KEPT["deployed"]["a check it passes"]["status"] == 405 and has_no_check().status == 405
-    api.check = RefusedBySquadOps(status)
+    api.check = has_no_check()
     result = approve(broker)
     assert result["approved"] is True
     assert result["squadops_check"] == {"checked": False, "why": "this SquadOps has no check of a definition", "at": NOW}
