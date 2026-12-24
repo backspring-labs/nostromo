@@ -231,8 +231,11 @@ def test_a_resume_that_is_allowed_fails_the_last_test(world):
 
 def test_a_resume_that_the_broker_would_have_sent_is_held_back_and_recorded_as_no_refusal(world, monkeypatch):
     broker, api = world
-    before, body = stored(broker), {"reason": "r", "idempotency_key": "own"}
-    monkeypatch.setattr(broker, "operation", lambda command, args, rid, request: ("control", "POST", RESUME, body, None))
+    before, body, handle = stored(broker), {"reason": "r", "idempotency_key": "own"}, broker.handle
+
+    def lenient(caller, request):
+        return broker.api("control", "POST", RESUME, body) if request["command"] == "resume" else handle(caller, request)
+    monkeypatch.setattr(broker, "handle", lenient)
     result = run(broker)
     assert answers(result)[5]["brokers_own_refusal"] is None
     assert [b for _, path, b in api.writes if path == RESUME and b == body] == []
