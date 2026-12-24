@@ -6,7 +6,7 @@ import re
 import time
 from pathlib import Path
 
-from .closing import decided, settling
+from .closing import UNSETTLED_S, aborted, decided, settling
 from .core import Refused, canonical, digest, exact, identifier
 from .evidence import Evidence
 from .review import REFUSAL_CODES, body, price_basis, render, reservation_microusd, timestamp, validate, decision_request
@@ -368,7 +368,7 @@ class Automation:
         if gate is None:
             given = decided(p["log"])
             for cycle in packet["cycles"]:
-                cycle["squadops_decision"] = given.get(cycle["cycle_id"], "none: the cycle ended before its build was judged")
+                cycle["squadops_decision"] = given.get(cycle["cycle_id"], "none: SquadOps recorded no decision on this cycle")
                 if cycle["cycle_id"] not in given:
                     # What is left there is its proposal's outcome, and it reads like the build's.
                     del cycle["cycle_outcome"]
@@ -419,8 +419,11 @@ class Automation:
 
     def analysis(self, cid, log):
         """Ask Ripley for the closing analysis, once, when the records have settled after an abort."""
-        asked = self.db.execute("SELECT 1 FROM review_jobs WHERE campaign=? AND kind='analysis'", (cid,)).fetchone()
-        if not asked and not settling(log, self.now):
+        if self.db.execute("SELECT 1 FROM review_jobs WHERE campaign=? AND kind='analysis'", (cid,)).fetchone():
+            return
+        since = aborted(log)
+        if since is None or self.now - since >= UNSETTLED_S or not settling(
+                log, Evidence(self.b).handle("progress", {"campaign": cid})["cycles"], self.now):
             self.queue(cid, "ripley", "analysis", self.packet(cid))
 
     def current_decision_packet(self, cid, gate):
@@ -451,6 +454,10 @@ class Automation:
             self.db.execute("UPDATE automation SET state='expired',reason='deadline reached' WHERE campaign=?", (cid,))
             self.b.store.save()
             self.stop(cid, "abort", "deadline reached")
+            # A review that never came back is over here too, as in an active campaign below.
+            self.db.execute("UPDATE review_jobs SET state='uncertain' WHERE campaign=? AND state='claimed' AND claimed<?",
+                            (cid, self.now - 900))
+            self.b.store.save()
             # A campaign stopped by its cutoff still gets Ripley's closing analysis: one call, within
             # the closing grace, inside the approved allowance (which runs an hour past the cutoff).
             # Owner's call by delegation, 2026-11-02 (#40); campaign 4 closed with none.
@@ -529,6 +536,8 @@ class Automation:
                 self.db.execute("UPDATE review_jobs SET state='cancelled' WHERE id=?", (row["id"],))
                 self.b.store.save()
                 return None
+        elif row["kind"] == "analysis" and control and control["state"] == "active" and self.now + 900 > control["deadline"]:
+            return WAITS  # Too close to the cutoff for a whole review. She is asked after it, in the closing grace.
         elif not control or control["state"] != "active" or self.now + 900 > control["deadline"]:
             self.park(cid, "insufficient time for a bounded review")
             return None

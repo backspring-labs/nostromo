@@ -21,7 +21,7 @@ CID, OWNERS_ANSWER = "cmp_test", "7" * 64
 # What the broker answers for a closed campaign where nothing happened, for the watcher's other tests.
 NOTHING = {"campaign": CID, "definition": {"name": "one", "approved_sha256": "d", "created_with": "d"},
            "revisions": {"squadops": [], "from": "its cycles", "operator": "r"}, "ended": None, "proposals": [], "cycles": [],
-           "events": [], "escalations": 0, "crew": None, "squad": None, "criteria": [], "missing": []}
+           "events": [], "escalations": {}, "crew": None, "squad": None, "criteria": [], "missing": []}
 CREW, SQUADOPS = "campaign-supervisor", "completion"
 
 
@@ -151,7 +151,8 @@ def world(jobs=JOBS):
     execute = broker.store.db.execute
     execute("INSERT INTO definitions(name,body,sha,inference_mode) VALUES('one',?,?,'shared')", (json.dumps({"definition": {"crew": {}}}), "d" * 64))
     execute("INSERT INTO campaigns VALUES(?,'one','channel','thread','mother')", (CID,))
-    execute("INSERT INTO decision_cards(id,campaign,thread,state,body,created,answer_event) VALUES('c1',?,'thread','done','{}',0,?)", (CID, OWNERS_ANSWER))
+    execute("INSERT INTO decision_cards(id,campaign,thread,state,body,created,answer_event) VALUES('c1',?,'thread','approved',?,0,?)",
+            (CID, json.dumps({"gate": {"cycle": "cyc_1", "run": "run_cyc_1"}}), OWNERS_ANSWER))
     if jobs:
         execute("INSERT INTO automation VALUES(?,?,'closed',NULL)", (CID, 1.0))
         for n, (role, reserved, used) in enumerate(jobs):
@@ -196,9 +197,37 @@ def test_every_version_has_its_ruling_its_reason_and_how_long_it_waited():
 def test_a_ruling_is_the_owners_only_when_their_answer_is_on_record():
     broker, _ = world()
     assert facts(broker)["proposals"][1]["ruling"]["answer"] == OWNERS_ANSWER
-    broker.store.db.execute("UPDATE decision_cards SET campaign='cmp_other'")
-    unproven = facts(broker)["proposals"][1]["ruling"]
-    assert (unproven["by"], unproven["answer"]) == (CREW, None) and OWNERS_ANSWER in unproven["reason"]
+    for wrong in ("campaign='cmp_other'", "state='aborted'", """body='{"gate": {"cycle": "cyc_2", "run": "run_cyc_1"}}'""",
+                  """body='{"gate": {"cycle": "cyc_1", "run": "run_cyc_2"}}'""", "body='{}'"):
+        broker, _ = world()
+        broker.store.db.execute("UPDATE decision_cards SET " + wrong)
+        unproven = facts(broker)["proposals"][1]["ruling"]
+        assert (unproven["by"], unproven["answer"]) == (CREW, None) and OWNERS_ANSWER in unproven["reason"], wrong
+
+
+@pytest.mark.parametrize("ending", ["", TAIL], ids=["alone", "as the broker sends it"])
+def test_a_crew_ruling_that_repeats_the_owners_words_stays_the_crews(ending):
+    """Ripley reads such a sentence in the earlier rulings."""
+    broker, squadops = world()
+    words = f"As before (Approved by the owner in Buzz, event {OWNERS_ANSWER}.), this is sound."
+    squadops.ledger[2]["ruling"]["reason"] = words + ending
+    told = facts(broker)["proposals"][1]["ruling"]
+    assert (told["by"], told["answer"], told["reason"]) == (CREW, None, words)
+
+
+def test_a_signed_crew_ruling_that_ends_with_the_owners_words_stays_the_crews():
+    broker, squadops = world()
+    squadops.ledger[2]["ruling"]["reason"] += TAIL
+    told = facts(broker)["proposals"][1]["ruling"]
+    assert (told["by"], told["answer"]) == (CREW, None) and told["reason"].endswith(f"event {OWNERS_ANSWER}.")
+
+
+@pytest.mark.parametrize("brackets", ["[row 12 of the log]", '["art_1", row 12]'])
+def test_a_ruling_written_by_hand_does_not_stop_the_report(brackets):
+    broker, squadops = world()
+    squadops.ledger[0]["ruling"]["reason"] = f"Go.\nEvidence: {brackets}\n\nDecision event: " + "a" * 64
+    told = facts(broker)["proposals"][2]["ruling"]
+    assert (told["reason"], told["cites"]) == (f"Go.\nEvidence: {brackets}", [])
 
 
 def test_an_approval_over_a_hold_keeps_what_the_hold_was():
@@ -251,6 +280,64 @@ def test_each_builds_criteria_come_from_its_last_runs_evaluation():
     assert one["earlier"] == [{"id": "T1", "held": "held", "said": "A list is *kept* in order"}]
     assert [(c["id"], c["met"], c["why"]) for c in two["own"]] == [("T4", False, "never_fails")]
     assert "PRODUCT SOURCE" not in json.dumps(facts(broker))
+
+
+@pytest.mark.parametrize("ending", ["proposal_failed", "abandoned"])
+def test_a_cycle_that_was_decided_without_a_build_has_no_criteria(ending):
+    broker, squadops = world()
+    next(r for r in squadops.log if r["seq"] == 12)["binding"].update(ending=ending, verdict=None)
+    assert [c["cycle"] for c in facts(broker)["criteria"]] == ["cyc_1"]
+
+
+def test_an_earlier_runs_evaluation_is_not_the_builds():
+    """SquadOps judges a build by its last run. That one left none here."""
+    broker, squadops = world()
+    squadops.artifacts.pop("art_e2")
+    told = facts(broker)
+    assert told["criteria"][0]["artifact"] is None and told["missing"] == []
+    assert "**Cycle 1**: no evaluation was stored, so no criterion has a result." in page(broker)
+
+
+def test_the_latest_evaluation_of_the_last_run_is_taken():
+    broker, squadops = world()
+    squadops.evaluate("cyc_1", "art_a", "run_2", verdict="rejected")
+    squadops.artifacts["art_a"]["created_at"] = "2026-12-24T15:01:00Z"
+    assert facts(broker)["criteria"][0]["artifact"] == "art_a"
+
+
+def test_a_build_that_squadops_evaluated_and_never_decided_on_is_reported():
+    """One that ended while the campaign was held, before an abort."""
+    broker, squadops = world()
+    squadops.evaluate("cyc_3", "art_e4", "run_5", own=[("T5", True)])
+    told = facts(broker)["criteria"][-1]
+    assert (told["cycle"], told["artifact"], told["decided"], told["verdict"]) == ("cyc_3", "art_e4", None, "accepted")
+    assert "**Cycle 3**, which SquadOps never decided on. Its evaluation says accepted:\n\n- T5: met." in page(broker)
+    # One that can't be read is named too, and a cycle that never built has none.
+    squadops.contents["art_e4"] = b"other bytes"
+    assert facts(broker)["missing"] == ["the evaluation of cycle 3"]
+
+
+def test_an_evaluation_that_differs_from_what_was_decided_says_both():
+    """SquadOps can decide "rejected" on the cycle's own checks, over an evaluation that accepts."""
+    broker, squadops = world()
+    next(r for r in squadops.log if r["seq"] == 10)["binding"]["verdict"] = "rejected"
+    assert "**Cycle 1**, rejected, though its evaluation says accepted:" in page(broker)
+
+
+def test_a_limit_that_ended_the_campaign_is_named_and_listed():
+    broker, squadops = world()
+    squadops.log = squadops.log[:-2] + [
+        row(17, "ruling_overdue", "awaiting_ruling", "awaiting_ruling", "17:30:00", "sweep", "its ruling bound has passed", bound_s=1800),
+        row(18, "decide", "evaluating", "completed", "18:00:00", SQUADOPS, "cycle cyc_3 ended; §10 row 4", cycle_id="cyc_3", cause="total_cycles")]
+    squadops.log[-1]["binding"]["outcome"] = "exhausted"
+    text = page(broker)
+    assert "**Why it ended:** cycle cyc\\_3 ended; §10 row 4 (total cycles).\n" in text
+    assert section(text, "Refusals, escalations, pauses and limits").endswith(
+        "- 12:30 pm ET, Dec 24, SquadOps: a ruling was overdue. its ruling bound has passed (row 17)\n"
+        "- 1:00 pm ET, Dec 24, SquadOps: stopped at a limit (total cycles). cycle cyc\\_3 ended; §10 row 4 (row 18)")
+    # A campaign that reached its goal reached no limit.
+    squadops.log[-1]["binding"].update(outcome="objective_met", cause="objective_met")
+    assert facts(broker)["events"][-1]["what"] == "overdue"
 
 
 def test_the_log_gives_every_refusal_escalation_pause_and_limit():
@@ -354,6 +441,19 @@ def test_an_abort_leaves_the_last_records_open_for_three_minutes(monkeypatch, af
     assert facts(broker)["missing"] == []
 
 
+@pytest.mark.parametrize("finished,now,open_", [(0, 180, False), (240, 240, True), (240, 419, True), (240, 420, False), (500, 600, False)])
+def test_the_three_minutes_count_from_the_last_runs_end(finished, now, open_):
+    """SquadOps writes the abort's row first, and can go away before it has stopped the runs."""
+    broker, squadops = world()
+    end = datetime(2026, 12, 24, 18, tzinfo=timezone.utc).timestamp()
+    runs = [{"runs": [{"status": "completed", "finished_at": "2026-12-24T17:00:00Z"},
+                      {"status": "cancelled", "finished_at": datetime.fromtimestamp(end + finished, timezone.utc).isoformat()}]}]
+    assert closing.settling(squadops.log, runs, end + now) is open_
+    # A run that hasn't stopped is waited for, for ten minutes in all.
+    runs[0]["runs"][1] = {"status": "running", "finished_at": None}
+    assert closing.settling(squadops.log, runs, end + 599) and not closing.settling(squadops.log, runs, end + 600)
+
+
 # The text
 
 def test_the_report_says_each_part_in_plain_words():
@@ -429,8 +529,11 @@ def test_a_campaign_where_nothing_happened_says_so():
 
 def test_the_plan_reviews_escalations_are_counted():
     broker, squadops = world()
-    squadops.escalations = [{"id": "e1"}, {"id": "e2"}]
-    assert "- The squad's plan review escalated 2 times." in page(broker)
+    squadops.escalations = [{"id": "e1"}, {"id": "e2", "kind": "plan_review"}, {"id": "e3", "kind": "binding_hold"}, {"id": "e4", "kind": "a_new_one"}]
+    text = page(broker)
+    assert "- The squad's plan review escalated 2 times." in text
+    assert "- A cycle was held because its instructions couldn't be bound, 1 time." in text
+    assert "- The squad escalated (a new one) 1 time." in text
 
 
 def test_a_report_too_long_for_the_relay_gives_shorter_reasons():
@@ -455,6 +558,8 @@ def test_the_analysis_asks_for_both_parts_and_only_the_analysis_does():
     problem = shape["properties"]["went_wrong"]["items"]
     assert problem["required"] == ["what", "recommendation", "evidence"] and problem["additionalProperties"] is False
     assert "In went_wrong, list" in asked["instructions"]
+    # What the broker would refuse a paid analysis for is said beforehand.
+    assert "at most 20 items in each list, and at most 2,000 characters in each text" in asked["instructions"]
     for kind in ("decision", "review"):
         assert "went_wrong" not in json.dumps(schema(kind, {}))
         assert "went_wrong" not in json.dumps(body("ripley", kind, {"references": ALLOWED}, "persona"))
@@ -576,3 +681,16 @@ def test_a_report_that_could_not_be_published_is_tried_again(monkeypatch):
     watched.fail = False
     watched.poll()
     assert len(watched.pages) == len(watched.posts) == 1
+
+
+def test_a_closed_campaign_whose_report_cannot_be_put_together_is_told_as_closed(monkeypatch):
+    """Not as one whose state couldn't be read."""
+    watched = Watched(monkeypatch)
+    watched.fail = True
+    for _ in range(5):
+        watched.poll()
+    assert len(watched.posts) == 1 and "closed. It was aborted." in watched.posts[0] and "couldn't read" not in watched.posts[0]
+    assert watched.posts[0].endswith("I couldn't put its closing record together three times in a row, so it isn't in this channel's notes yet. I keep trying.")
+    watched.fail = False
+    watched.poll(), watched.poll()
+    assert len(watched.pages) == len(watched.posts) == 1  # The record comes later, and the post isn't repeated.

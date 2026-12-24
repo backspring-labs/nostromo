@@ -22,12 +22,17 @@ RELEASE = Path(__file__).resolve().parents[2].name
 # last calls and what became of the build: for up to 79 seconds after the 33 aborts it looked at
 # (squad-ops #3747). Nothing in the records says when that is over, so they are given this long.
 SETTLE_S = 180
+# The abort's row is written before the runs are stopped, and stopping them can take longer when SquadOps
+# goes away in between. A run that still hasn't stopped after this long isn't waited for any more.
+UNSETTLED_S = 600
 HOLDS = {"pause", "resume", "launch_blocked", "launch_unblocked", "abort"}
 
 
 # What the broker adds under a ruling's own words: the records it cites, and the signed messages behind it.
 TAIL = re.compile(r'(?:\s*Evidence: (\[[^\]\n]*\]))?\s*Decision event: \S+(?:\s*Review event: \S+)?\s*$')
-OWNERS = re.compile(r"Approved by the owner in Buzz, event ([0-9a-f]{64})")
+# What the broker writes when the owner answered a decision card: always the last thing in the ruling. A
+# review of the crew's has the signed messages behind it there.
+OWNERS = re.compile(r"Approved by the owner in Buzz, event ([0-9a-f]{64})(?:\.|, [^\n]*)$")
 
 
 def moment(iso):
@@ -43,10 +48,32 @@ def ended(log):
     return next((r for r in log if r.get("next_state") == "completed" and r.get("prior_state") != "completed"), None)
 
 
-def settling(log, now):
-    """Whether an abort is so recent that the cycle it stopped may still be recording."""
+def aborted(log):
+    """When the campaign was aborted, or None when something else ended it."""
     row = ended(log)
-    return bool(row) and row["operation"] == "abort" and now - moment(row["committed_at"]).timestamp() < SETTLE_S
+    return moment(row["committed_at"]).timestamp() if row and row["operation"] == "abort" else None
+
+
+def settling(log, cycles, now):
+    """Whether an abort is so recent that the cycle it stopped may still be recording. The time counts
+    from the abort, or from the end of the last run when that is later."""
+    since = aborted(log)
+    if since is None or now - since >= UNSETTLED_S:
+        return False
+    runs = [r for c in cycles for r in c.get("runs") or []]
+    last = max([since, *(moment(r["finished_at"]).timestamp() for r in runs if r.get("finished_at"))])
+    return any(r.get("status") not in STOPPED for r in runs) or now - last < SETTLE_S
+
+
+def said(reason):
+    """A ruling's own words, and the ids of the records that the broker added under them."""
+    tail = TAIL.search(reason)
+    if not tail:
+        return reason, []
+    try:
+        return reason[:tail.start()], [str(c) for c in json.loads(tail[1])] if tail[1] else []
+    except ValueError:  # Words in brackets, from a ruling written by hand.
+        return reason[:reason.rindex("Decision event: ")].rstrip(), []
 
 
 def decided(log):
@@ -73,10 +100,10 @@ class Closing:
         facts = {"campaign": cid, "definition": self.definition(item, log), "revisions": self.revisions(cycles),
                  "ended": self.ended(log), "proposals": self.proposals(cid, packet["ledger"], log),
                  "cycles": self.cycles(cycles, packet["ledger"], log), "events": events(log),
-                 "escalations": len(packet["escalations"]), "crew": crew(packet.get("automation")), "missing": []}
+                 "escalations": escalations(packet["escalations"]), "crew": crew(packet.get("automation")), "missing": []}
         facts["criteria"] = self.criteria(campaign, facts["cycles"], log, facts["missing"])
         facts["squad"] = self.squad(cid, facts["missing"])
-        if settling(log, time.time()) or any(not c["stopped"] for c in facts["cycles"]):
+        if settling(log, cycles, time.time()) or any(not c["stopped"] for c in facts["cycles"]):
             facts["missing"].append("the last records of a cycle that was stopped")
         return facts
 
@@ -98,12 +125,16 @@ class Closing:
 
     def ended(self, log):
         row = ended(log)
-        return row and {k: row.get(k) for k in ("seq", "operation", "actor_role", "reason", "committed_at")}
+        return row and {**{k: row.get(k) for k in ("seq", "operation", "actor_role", "reason", "committed_at")},
+                        "cause": (row.get("binding") or {}).get("cause")}
 
-    def answered(self, cid, event):
-        """Whether this message is the owner's answer to one of the campaign's cards. The words alone
-        don't show it: a reviewer could have written them."""
-        return self.b.store.db.execute("SELECT 1 FROM decision_cards WHERE campaign=? AND answer_event=?", (cid, event)).fetchone() is not None
+    def answered(self, cid, entry, event):
+        """Whether this message is the owner's answer to the card of this very proposal. The words alone
+        don't show it: a reviewer could have written them, or repeated those of an earlier ruling."""
+        card = self.b.store.db.execute("SELECT body FROM decision_cards WHERE campaign=? AND answer_event=? AND state IN ('answered','approved')",
+                                       (cid, event)).fetchone()
+        gate = (json.loads(card["body"]).get("gate") or {}) if card else {}
+        return (gate.get("cycle"), gate.get("run")) == (entry["cycle_id"], entry["run_id"])
 
     def proposals(self, cid, ledger, log):
         """Every version in the order of its submission, with its ruling and how long it waited."""
@@ -118,15 +149,16 @@ class Closing:
                 order.append(entry["proposal_id"])
             ruling = entry.get("ruling")
             reason = str((ruling or {}).get("reason") or "")
-            tail, said = TAIL.search(reason), OWNERS.findall(reason)
-            answer = said[-1] if said and self.answered(cid, said[-1]) else None
+            own, cites = said(reason)
+            answer = OWNERS.search(reason)
+            answer = answer[1] if answer and self.answered(cid, entry, answer[1]) else None
             if answer:
-                reason = reason.removesuffix(f"Approved by the owner in Buzz, event {answer}.").rstrip()
+                own = own.removesuffix(f"Approved by the owner in Buzz, event {answer}.").rstrip()
             found.append({"number": order.index(entry["proposal_id"]) + 1, "proposal": entry["proposal_id"],
                           "version": entry["version"], "cycle": entry["cycle_id"], "submitted_at": entry["submitted_at"],
-                          "ruling": ruling and {"decision": ruling.get("decision"), "reason": reason[:tail.start()] if tail else reason,
+                          "ruling": ruling and {"decision": ruling.get("decision"), "reason": own,
                                                 "by": "owner" if answer else ruling.get("actor_role"), "answer": answer,
-                                                "cites": json.loads(tail[1]) if tail and tail[1] else [], "at": ruling.get("at"),
+                                                "cites": cites, "at": ruling.get("at"),
                                                 "waited_s": waited(entry["submitted_at"], ruling["at"])},
                           "accepted_gaps": accepted.get((entry["proposal_id"], entry["version"]), [])})
         return found
@@ -144,27 +176,31 @@ class Closing:
 
     def criteria(self, campaign, cycles, log, missing):
         """For each cycle whose build was assessed: the change's own criteria and the earlier ones run
-        again, from the evaluation of its last run. Only ids and results are copied: the artifact also
-        holds the product's source."""
-        said = {c["criterion_id"]: c.get("statement") for row in log if row["operation"] == "promote"
-                for c in (row.get("binding") or {}).get("frozen_criteria") or []}
+        again, from the evaluation of its last run, as SquadOps takes it. A build that ended while the
+        campaign was held may have one that SquadOps never decided on. Only ids and results are copied:
+        the artifact also holds the product's source."""
+        words_of = {c["criterion_id"]: c.get("statement") for row in log if row["operation"] == "promote"
+                    for c in (row.get("binding") or {}).get("frozen_criteria") or []}
         found = []
         for cycle in cycles:
-            if cycle["kind"] not in {"increment", "repair", "retry"} or cycle["ending"] != "assessed":
+            if cycle["kind"] not in {"increment", "repair", "retry"} or cycle["ending"] not in {"assessed", None} or not cycle["runs"]:
                 continue
-            entry = {"cycle": cycle["cycle"], "artifact": None}
-            found.append(entry)
+            entry = {"cycle": cycle["cycle"], "artifact": None, "decided": cycle["verdict"] if cycle["ending"] else None}
+            if cycle["ending"]:
+                found.append(entry)
             try:
                 kept = [m for m in self.evidence.listing(f"/api/v1/projects/{identifier(campaign['project_id'])}/cycles/{cycle['cycle']}/artifacts")
-                        if m.get("artifact_type") == "increment_evaluation"]
+                        if m.get("artifact_type") == "increment_evaluation" and m.get("run_id") == cycle["runs"][-1]]
                 if not kept:
                     continue
-                last = max(kept, key=lambda m: (cycle["runs"].index(m["run_id"]) if m.get("run_id") in cycle["runs"] else -1, str(m.get("created_at"))))
+                if entry not in found:
+                    found.append(entry)
+                last = max(kept, key=lambda m: str(m.get("created_at")))
                 held = json.loads(self.evidence.content(campaign, last["artifact_id"])["content"])
                 entry.update(artifact=last["artifact_id"], verdict=held["verdict"],
-                             own=[{"id": c["criterion_id"], "met": c["met"], "why": c.get("reason"), "said": said.get(c["criterion_id"])}
+                             own=[{"id": c["criterion_id"], "met": c["met"], "why": c.get("reason"), "said": words_of.get(c["criterion_id"])}
                                   for c in held["discriminations"]],
-                             earlier=[{"id": c["criterion_id"], "held": c["held"], "said": said.get(c["criterion_id"])} for c in held["frozen"]])
+                             earlier=[{"id": c["criterion_id"], "held": c["held"], "said": words_of.get(c["criterion_id"])} for c in held["frozen"]])
             except (Refused, ValueError, KeyError, TypeError):
                 entry["unreadable"] = True
                 missing.append(f"the evaluation of cycle {cycle['number']}")
@@ -181,23 +217,42 @@ class Closing:
             return None
 
 
+def event(row):
+    """What a control-log row is, when it is more than the campaign going on: a refusal, an escalation,
+    a pause or a limit, whether the limit paused the campaign or ended it. Otherwise None."""
+    if row["outcome"] == "refused":
+        return "refused"
+    if row.get("next_state") == "escalated" and row.get("prior_state") != "escalated":
+        return "escalated"
+    if limit(row):
+        return "limit"
+    if row["operation"] == "ruling_overdue":
+        return "overdue"
+    return row["operation"] if row["operation"] in HOLDS else None
+
+
+def limit(row):
+    """The limit that this row says was reached, or None."""
+    bound = row.get("binding") or {}
+    return bound.get("paused_by") or (bound.get("cause") if bound.get("outcome") == "exhausted" else None)
+
+
+def escalations(rows):
+    """How many times the squad's own process stopped to ask, by what it was about. A row from before
+    SquadOps named that is a plan review's."""
+    kinds = [str(e.get("kind") or "plan_review") for e in rows]
+    return {kind: kinds.count(kind) for kind in sorted(set(kinds))}
+
+
 def events(log):
     """Every refusal, escalation, pause and limit in the control log, each as its row."""
     found = []
     for row in log:
-        bound = row.get("binding") or {}
-        if row["outcome"] == "refused":
-            what = "refused"
-        elif row["next_state"] == "escalated" and row["prior_state"] != "escalated":
-            what = "escalated"
-        elif bound.get("paused_by"):
-            what = "limit"
-        elif row["operation"] in HOLDS:
-            what = row["operation"]
-        else:
+        what = event(row)
+        if not what:
             continue
         found.append({"what": what, **{k: row.get(k) for k in ("seq", "operation", "actor_role", "reason", "refusal", "committed_at")},
-                      **({"limit": bound["paused_by"]} if bound.get("paused_by") else {})})
+                      **({"limit": limit(row)} if limit(row) else {})})
     return found
 
 
@@ -224,8 +279,9 @@ def crew(automation):
 # The report's text
 
 WHO = {"campaign-supervisor": "the crew", "campaign-triage": "the crew", "completion": "SquadOps", "launcher": "SquadOps",
-       "executor": "SquadOps", "admin": "an administrator", "owner": "the owner"}
-WHAT = {"refused": "refused", "escalated": "escalated", "limit": "stopped at a limit", "pause": "paused", "resume": "resumed",
+       "executor": "SquadOps", "sweep": "SquadOps", "admin": "an administrator", "owner": "the owner"}
+ESCALATED = {"plan_review": "The squad's plan review escalated", "binding_hold": "A cycle was held because its instructions couldn't be bound,"}
+WHAT = {"refused": "refused", "escalated": "escalated", "limit": "stopped at a limit", "overdue": "a ruling was overdue", "pause": "paused", "resume": "resumed",
         "launch_blocked": "a launch was held back", "launch_unblocked": "the launch went ahead", "abort": "aborted"}
 REASON = 2000  # characters: the longest of the thirteen rulings read on 2026-12-24 had 1,557
 
@@ -295,7 +351,12 @@ def criteria_lines(facts):
         elif not entry["artifact"]:
             lines.append(f"{where}: no evaluation was stored, so no criterion has a result.")
         else:
-            lines += [f"{where}, {words(entry['verdict'])}:", ""]
+            decided, evaluated = words(entry["decided"]), words(entry["verdict"])
+            if not decided:
+                evaluated = f"which SquadOps never decided on. Its evaluation says {evaluated}"
+            elif decided != evaluated:
+                evaluated = f"{decided}, though its evaluation says {evaluated}"
+            lines += [f"{where}, {evaluated}:", ""]
             lines += [f"- {text(c['id'])}: {'met' if c['met'] else 'NOT met (' + text(words(c['why'])) + ')'}.{said(c)}" for c in entry["own"]]
             lines += [f"- {text(c['id'])}, from before: {text(words(c['held']))}.{said(c)}" for c in entry["earlier"]]
         lines.append("")
@@ -310,8 +371,8 @@ def event_lines(facts, most=REASON):
         if e["what"] == "refused":
             what = f"{words(e['operation'])} refused ({text(words(e['refusal']))})"
         lines.append(f"- {when(e['committed_at'])}, {WHO.get(e['actor_role'], words(e['actor_role']))}: {what}. {text(e['reason'], most)} (row {e['seq']})")
-    if facts["escalations"]:
-        lines.append(f"- The squad's plan review escalated {facts['escalations']} time{'s' * (facts['escalations'] != 1)}.")
+    lines += [f"- {ESCALATED.get(kind) or 'The squad escalated (' + text(words(kind)) + ')'} {count} time{'s' * (count != 1)}."
+              for kind, count in facts["escalations"].items()]
     return lines or ["None."]
 
 
