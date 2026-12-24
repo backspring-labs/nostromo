@@ -10,13 +10,13 @@ from types import SimpleNamespace
 import pytest
 
 from runtime.campaigns.automation import OWN_PAUSE_LEFT, OWN_PAUSE_S, OWN_PAUSE_SLACK_S, Automation
+from runtime.campaigns.watch import fingerprint, notice, progress
 from runtime.campaigns.core import Broker, Refused, Store, canonical
 from runtime.campaigns.decisions import helpers, verifier
 from runtime.campaigns.evidence import Evidence, waiting_gates
 from runtime.campaigns.review import RESERVATION_MICROUSD, body, decode, render, reservation_microusd, timestamp
 from runtime.campaigns.worker import WorkerFailure, provider, run
 from runtime.campaigns.usage import observed
-from runtime.campaigns.watch import fingerprint, notice, progress
 
 NOW = timestamp("2026-10-25T00:00:00Z")
 KEYS = {"ripley": "0" * 63 + "1", "dallas": "0" * 63 + "2"}
