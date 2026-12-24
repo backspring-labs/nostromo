@@ -28,7 +28,7 @@ publishable() {  # a key pressed meanwhile stands before the next line, so only 
     [[ $line == "EVIDENCE  "* ]] || continue
     line=${line#EVIDENCE  } sum=${line%%  *} line=${line#*  } n=${line%%  *}
     # the number is read only once the line is known to be that program's
-    if [[ $(printf %s "$key  $line" | shasum -a 256) != "$sum  -" ]] || (( n <= last )); then whole=no; continue; fi
+    if ! [[ $sum =~ ^[0-9a-f]{16}$ && $(printf %s "$key  $line" | shasum -a 256) == "$sum"* ]] || (( n <= last )); then whole=no; continue; fi
     (( n == last + 1 )) || whole=no
     last=$n
     { [ -s "$evidence" ] || echo "Nostromo at $commit"; printf '%s\n' "${line#*  }"; } >> "$evidence" || whole=no

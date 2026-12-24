@@ -178,9 +178,9 @@ FORGED = "1  alice@private.example"
 
 @pytest.mark.parametrize("says", [
     "EVIDENCE  alice@private.example",  # the outside review's case
-    "EVIDENCE  ", "EVIDENCE    ", "EVIDENCE  " + FORGED, f"EVIDENCE  {'0' * 64}  {FORGED}", f"EVIDENCE    {FORGED}",
-    f"EVIDENCE  {hashlib.sha256(FORGED.encode()).hexdigest()}  {FORGED}",
-    f"EVIDENCE  {hashlib.sha256(('  ' + FORGED).encode()).hexdigest()}  {FORGED}",  # signed with no key
+    "EVIDENCE  ", "EVIDENCE    ", "EVIDENCE  " + FORGED, f"EVIDENCE  {'0' * 16}  {FORGED}", f"EVIDENCE  0  {FORGED}", f"EVIDENCE    {FORGED}",
+    f"EVIDENCE  {hashlib.sha256(FORGED.encode()).hexdigest()[:16]}  {FORGED}",
+    f"EVIDENCE  {hashlib.sha256(('  ' + FORGED).encode()).hexdigest()[:16]}  {FORGED}",  # signed with no key
     "EVIDENCE  alice@private.example\r\nEVIDENCE  Jo Private",
     "EVIDENCE  x  last[$(touch \"$DID.ran\")]  alice@private.example",  # bash would run that, if it took it for the number
 ])
@@ -222,7 +222,7 @@ open(os.environ["DID"], "a").write("key " + real.KEY + chr(10))""")
 @pytest.mark.parametrize("program", ["openssl", "shasum"])
 def test_without_a_key_or_the_means_to_check_it_nothing_is_published(remove, instead, program):
     instead(program, "exit 1")
-    done = remove(REMOVED)
+    done = remove(REMOVED, SAYS="EVIDENCE    " + FORGED)
     assert done.returncode == 1 and done.evidence == []
     assert (done.did == []) == (program == "openssl")  # no key: nothing is begun
 

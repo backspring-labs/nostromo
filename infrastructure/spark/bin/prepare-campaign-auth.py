@@ -87,7 +87,7 @@ def evidence(text, names=()):
             + (f"{len(others)} not named here" if others else ""))
     if KEY:  # numbered, so that a line that is lost on the way is missed
         line = f"{next(NUMBERS)}  {line}"
-        line = hashlib.sha256(f"{KEY}  {line}".encode()).hexdigest() + "  " + line
+        line = hashlib.sha256(f"{KEY}  {line}".encode()).hexdigest()[:16] + "  " + line  # no longer, because the owner reads it too
     print("\r" + MARK + line, flush=True)
     if others:
         log(text, names)
