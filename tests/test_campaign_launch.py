@@ -3,6 +3,7 @@ import copy
 import base64
 import hashlib
 import json
+from pathlib import Path
 
 import pytest
 
@@ -25,10 +26,18 @@ class Crash(BaseException):
     pass
 
 
+# Every optional field of SquadOps's answer, as it renders one the request left out: its
+# CampaignObjectiveDTO and CampaignPolicyDTO at 2.10.0 (5e7b0a4ae) and at aa331c29, read on 2026-12-24.
+# A creation's answer and a later reading both hold all of them, named in the request or not.
+LEFT_OUT = {"objective": {"work_class": None, "requirements": None, "goals": None, "stop_when": None},
+            "policy": {"stack": None, "unattended_resume": [], "llm_scripts": [], "development_profile": None}}
+
+
 class Runtime:
     def __init__(self):
         self.campaigns, self.logs, self.writes = {}, {}, []
         self.fault = None
+        self.rendering = None  # a test's change to the campaign as this runtime holds and renders it
 
     def __call__(self, principal, method, path, body):
         if method == "POST":
@@ -40,8 +49,10 @@ class Runtime:
                 cid = body["campaign_id"]
                 assert cid not in self.campaigns, "duplicate create reached runtime"
                 self.campaigns[cid] = {k: copy.deepcopy(body[k]) for k in ("campaign_id", "project_id", "objective", "policy")}
-                self.campaigns[cid]["objective"].setdefault("work_class", None)
-                self.campaigns[cid]["policy"].setdefault("stack", None)
+                for part, fields in LEFT_OUT.items():
+                    self.campaigns[cid][part] = {**copy.deepcopy(fields), **self.campaigns[cid][part]}
+                if self.rendering:
+                    self.rendering(self.campaigns[cid])
                 self.campaigns[cid]["state"] = "draft"
                 self.logs[cid] = []
             elif command == "start":
@@ -335,6 +346,8 @@ def test_pending_start_requires_exact_control_log_and_approved_policy(world):
     clock[0] += LAUNCH_SECONDS + 1
     tick(resumed)
     assert status(resumed)["state"] == "blocked" and len(api.writes) == 2
+    # SquadOps started it before the answer was lost. Blocking the launch doesn't stop the campaign.
+    assert api.campaigns[queued["campaign"]]["state"] == "calibrating"
 
 
 def test_launch_keeps_paid_allowance_and_original_automation_cutoff(world):
@@ -445,3 +458,205 @@ def test_an_announcement_can_serve_only_its_own_launch(world):
     broker.store.save()
     with pytest.raises(Refused, match="already belongs to another launch"):
         rpc(broker, "mother", "launch-notice-result", {"launch": job["id"], "phase": job["phase"]}, decision_event=event)
+
+
+# The launch's own check of the campaign SquadOps created: is it the one the owner approved? (#101, row 1)
+
+def change(part, field, value):
+    def rendering(campaign):
+        campaign[part][field] = value
+    return rendering
+
+
+def drop(part, field):
+    def rendering(campaign):
+        del campaign[part][field]
+    return rendering
+
+
+def within(part, field, change):
+    """A change inside an object that the campaign holds, such as its work class."""
+    def rendering(campaign):
+        campaign[part][field] = change(dict(campaign[part][field]))
+    return rendering
+
+
+THE_APPROVED_ONE = {
+    "as SquadOps renders it today": None,
+    "with a field SquadOps adds later, left out": change("policy", "added_later", None),
+    "with a list SquadOps adds later, empty": change("objective", "added_later", []),
+    "with none of the optional fields, as an older SquadOps renders it":
+        lambda campaign: [campaign[part].pop(field) for part, fields in LEFT_OUT.items() for field in fields],
+}
+
+
+@pytest.mark.parametrize("rendering", THE_APPROVED_ONE.values(), ids=THE_APPROVED_ONE.keys())
+def test_the_approved_campaign_starts_however_squadops_renders_what_was_left_out(world, rendering):
+    broker, api, _, _ = world
+    api.rendering = rendering
+    queue(broker)
+    tick(broker)
+    tick(broker)
+    assert status(broker)["state"] == "started"
+    assert [path.rsplit("/", 1)[-1] for _, path, _ in api.writes] == ["campaigns", "start"]
+
+
+NOT_THE_APPROVED_ONE = {
+    "an approved bound is higher": change("policy", "budget_tokens", DEFINITION["policy"]["budget_tokens"] + 1),
+    "an approved bound is gone": drop("policy", "max_elapsed_s"),
+    "an approved text is another": change("objective", "statement", "another objective"),
+    "the scope is wider": change("objective", "allowed_scope", ["backend/**", "frontend/**"]),
+    "a delegation nobody approved": change("policy", "unattended_resume", ["plan_gate"]),
+    "a goal set nobody approved": change("objective", "goals", {"goal_set": "group_run", "revision": "current"}),
+    "a stop rule nobody approved": change("objective", "stop_when", "backlog_done"),
+    "a requirements source nobody approved": change("objective", "requirements", "repo:file:docs/goals.md@current"),
+    "a work class nobody approved": change("objective", "work_class", {"prd_tier": "core", "attendance": "attended"}),
+    "a stack nobody approved": change("policy", "stack", "python-fastapi"),
+    "scripts nobody approved": change("policy", "llm_scripts", ["answers@1"]),
+    "a development profile nobody approved": change("policy", "development_profile", "web"),
+    # What a field of a new kind means when it isn't null or an empty list is for a person to read first.
+    "a new field that is false": change("policy", "added_later", False),
+    "a new field that is nought": change("policy", "added_later", 0),
+    "a new field that is empty text": change("objective", "added_later", ""),
+    "a new field that is an empty object": change("objective", "added_later", {}),
+    "no policy": lambda campaign: campaign.pop("policy"),
+    "an objective that is no object": lambda campaign: campaign.update(objective=None),
+    "another project": lambda campaign: campaign.update(project_id="another"),
+}
+
+
+@pytest.mark.parametrize("rendering", NOT_THE_APPROVED_ONE.values(), ids=NOT_THE_APPROVED_ONE.keys())
+def test_a_campaign_that_is_not_the_approved_one_is_never_started(world, rendering):
+    broker, api, clock, restart = world
+    api.rendering = rendering
+    queued = queue(broker)
+    tick(broker)
+    held = status(broker)
+    assert held["state"] == "creating"
+    assert held["diagnostic"]["reason"] == "runtime campaign does not match the approved launch"
+    tick(restart())  # It reads its own receipt again. SquadOps is never asked for a second campaign.
+    assert status(broker)["state"] == "creating"
+    with pytest.raises(Refused, match="durable launch"):
+        rpc(broker, "mother", "start", {"campaign": queued["campaign"], "reason": "owner-approved pilot"}, request_id="by-hand")
+    clock[0] += LAUNCH_SECONDS + 1
+    notices = []
+    tick(restart(), lambda job: notices.append(job) or proof(job))
+    assert status(broker)["state"] == "blocked"
+    assert notices[0]["phase"] == "failure" and notices[0]["mention_owner"] is True
+    # The approval and its thread are spent: another try needs a new name in a new thread.
+    with pytest.raises(Refused, match="already reserved for a campaign"):
+        rpc(broker, "mother", "launch", {"definition": "pilot", "reason": "once more"}, request_id="once-more")
+    broker.approve({"name": "renamed", "definition": copy.deepcopy(DEFINITION), "channel": CHANNEL, "thread": THREAD})
+    with pytest.raises(Refused, match="thread already belongs to another launch"):
+        rpc(broker, "mother", "launch", {"definition": "renamed", "reason": "same thread"}, request_id="renamed-launch")
+    assert [path for _, path, _ in api.writes] == ["/api/v1/campaigns"]
+    assert api.campaigns[queued["campaign"]]["state"] == "draft"
+
+
+def test_a_campaign_under_another_id_is_never_started(world):
+    """The launch's own check, should a reading ever answer with another campaign's body. SquadOps
+    itself files a campaign under the ID it reports, so there the reading finds nothing (HTTP 404)."""
+    broker, api, clock, restart = world
+    api.rendering = lambda campaign: campaign.update(campaign_id="cmp_" + "0" * 24)
+    queued = queue(broker)
+    tick(broker)  # The creation's own check refuses the answer, so the write stays unresolved.
+    assert status(broker)["diagnostic"]["reason"] == "API returned an unexpected campaign identity"
+    tick(restart())  # Read back from SquadOps, it still isn't the approved campaign.
+    assert status(broker)["state"] == "creating"
+    assert status(broker)["diagnostic"]["reason"] == "runtime campaign does not match the approved launch"
+    clock[0] += LAUNCH_SECONDS + 1
+    tick(restart())
+    assert status(broker)["state"] == "blocked"
+    assert [path for _, path, _ in api.writes] == ["/api/v1/campaigns"]
+    assert api.campaigns[queued["campaign"]]["state"] == "draft"
+
+
+def every_field(broker):
+    """A definition that names each optional field, and its launch."""
+    spec = copy.deepcopy(DEFINITION)
+    spec["objective"].update(work_class={"attendance": "unattended", "prd_tier": "tier-1"},
+                             goals={"goal_set": "group_run", "revision": 3}, stop_when="backlog_done")
+    spec["policy"].update(stack=None, unattended_resume=["plan_gate", "launch_blocked"], llm_scripts=[],
+                          development_profile="fullstack_fastapi_react", ruling_bound_s=1800.0)
+    broker.approve({"name": "full", "definition": spec, "channel": CHANNEL, "thread": THREAD})
+    rpc(broker, "mother", "launch", {"definition": "full", "reason": "every optional field"}, request_id="full-launch")
+    return lambda: rpc(broker, "owner", "launch-status", {"launch": "full-launch"})
+
+
+NAMED_AND_AS_APPROVED = {
+    "as it was sent": None,
+    # SquadOps renders an object with its fields in its own order.
+    "a work class in another order": within("objective", "work_class", lambda held: dict(reversed(held.items()))),
+    "a field SquadOps adds later inside the work class, left out": within(
+        "objective", "work_class", lambda held: {**held, "added_later": None}),
+    "a list SquadOps adds later inside the goals, empty": within("objective", "goals", lambda held: {**held, "added_later": []}),
+    # The approval says null, and a SquadOps that doesn't know the field says nothing: neither sets it.
+    "an approved null that isn't rendered at all": drop("policy", "stack"),
+    # SquadOps reads 1800.0 as the whole number and renders 1800. It is the bound the owner approved.
+    "a whole number approved with a decimal point": change("policy", "ruling_bound_s", 1800),
+}
+
+
+@pytest.mark.parametrize("rendering", NAMED_AND_AS_APPROVED.values(), ids=NAMED_AND_AS_APPROVED.keys())
+def test_optional_fields_the_owner_approved_come_back_as_approved(world, rendering):
+    broker, api, _, _ = world
+    api.rendering = rendering
+    full = every_field(broker)
+    tick(broker)
+    tick(broker)
+    assert full()["state"] == "started"
+    sent = api.writes[0][2]
+    assert sent["policy"]["unattended_resume"] == ["plan_gate", "launch_blocked"] and sent["objective"]["stop_when"] == "backlog_done"
+
+
+NAMED_AND_NOT_AS_APPROVED = {
+    "no delegation": change("policy", "unattended_resume", []),
+    "one of the two delegations": change("policy", "unattended_resume", ["plan_gate"]),
+    "the delegations in another order": change("policy", "unattended_resume", ["launch_blocked", "plan_gate"]),
+    "one delegation more": change("policy", "unattended_resume", ["plan_gate", "launch_blocked", "in_cycle_failure"]),
+    "null for the delegations": change("policy", "unattended_resume", None),
+    "another work class": within("objective", "work_class", lambda held: {**held, "prd_tier": "core"}),
+    "a work class short of a field": within("objective", "work_class", lambda held: {"attendance": held["attendance"]}),
+    "a setting nobody approved inside the work class": within(
+        "objective", "work_class", lambda held: {**held, "added_later": "unattended"}),
+    "the goals at another revision": within("objective", "goals", lambda held: {**held, "revision": 4}),
+    "no goals": change("objective", "goals", None),
+    "the goals as a list": change("objective", "goals", [{"goal_set": "group_run", "revision": 3}]),
+    "a stack where null was approved": change("policy", "stack", "python-fastapi"),
+    "another bound": change("policy", "ruling_bound_s", 1801),
+}
+
+
+@pytest.mark.parametrize("rendering", NAMED_AND_NOT_AS_APPROVED.values(), ids=NAMED_AND_NOT_AS_APPROVED.keys())
+def test_an_approved_optional_field_that_comes_back_changed_starts_nothing(world, rendering):
+    broker, api, clock, restart = world
+    api.rendering = rendering
+    full = every_field(broker)
+    tick(broker)
+    assert full()["state"] == "creating"
+    assert full()["diagnostic"]["reason"] == "runtime campaign does not match the approved launch"
+    clock[0] += LAUNCH_SECONDS + 1
+    tick(restart())
+    blocked = full()
+    assert blocked["state"] == "blocked"
+    # At the deadline the reason is the deadline's, and the mismatch is kept under it.
+    assert blocked["diagnostic"]["reason"] == "launch deadline reached; no further create/start is authorized"
+    assert blocked["diagnostic"]["previous"]["reason"] == "runtime campaign does not match the approved launch"
+    assert [path for _, path, _ in api.writes] == ["/api/v1/campaigns"]
+
+
+def test_squadopss_own_answer_to_a_creation_is_the_approved_campaign(world):
+    """What SquadOps's code answered to the creation its own tests send, kept as a fixture (its source
+    is in the file). The stand-in above is written by hand, and this is what it stands in for."""
+    broker, api, _, _ = world
+    kept = json.loads((Path(__file__).parent / "fixtures" / "squadops-campaign-creation.json").read_text())
+    for part in ("objective", "policy"):
+        assert {**LEFT_OUT[part], **kept["request"][part]} == kept["campaign"][part]  # the stand-in renders it so too
+    api.rendering = lambda campaign: campaign.update({part: copy.deepcopy(kept["campaign"][part]) for part in ("objective", "policy")})
+    broker.approve({"name": "kept", "definition": {**copy.deepcopy(kept["request"]), "crew": DEFINITION["crew"]},
+                    "channel": CHANNEL, "thread": THREAD})
+    rpc(broker, "mother", "launch", {"definition": "kept", "reason": "SquadOps's own creation"}, request_id="kept-launch")
+    tick(broker)
+    tick(broker)
+    assert rpc(broker, "owner", "launch-status", {"launch": "kept-launch"})["state"] == "started"
+    assert {part: api.writes[0][2][part] for part in ("project_id", "objective", "policy")} == kept["request"]

@@ -14,6 +14,26 @@ NOTICE_LEASE_SECONDS = 180
 NOTICE_ATTEMPTS = 3
 
 
+def as_approved(approved, rendered):
+    """Whether SquadOps's rendering of an objective or a policy is the one the owner approved.
+
+    Every field the approval names comes back with the approved value. A field it doesn't name comes
+    back only as SquadOps renders one the request left out: null, or an empty list. Anything else
+    there is a setting nobody approved, such as a delegation in ``unattended_resume``. The same holds
+    inside an object the approval names, such as ``work_class``.
+
+    SquadOps's answer holds every optional field it knows, and it gains one now and then. This check
+    used to allow by name for the two it had on 2026-10-25, so the six added since stopped every
+    launch (#101, row 1).
+    """
+    if not isinstance(approved, dict):
+        return rendered == approved
+    if not isinstance(rendered, dict):
+        return False
+    return (all(as_approved(value, rendered.get(key)) for key, value in approved.items()) and
+            all(rendered[key] is None or rendered[key] == [] for key in rendered.keys() - approved.keys()))
+
+
 class Launches:
     def __init__(self, broker, now=None):
         self.b, self.db = broker, broker.store.db
@@ -111,13 +131,10 @@ class Launches:
     def bind_campaign(self, row, campaign):
         approved, _ = self.b.store.definition(row["definition"])
         expected = approved["definition"]
-        # The API renders omitted optional fields as null; no other approval changes are allowed.
-        objective = {"work_class": None, **expected["objective"]}
-        policy = {"stack": None, **expected["policy"]}
         if (campaign.get("campaign_id") != row["campaign"] or
                 campaign.get("project_id") != expected["project_id"] or
-                {"work_class": None, **campaign.get("objective", {})} != objective or
-                {"stack": None, **campaign.get("policy", {})} != policy):
+                not as_approved(expected["objective"], campaign.get("objective")) or
+                not as_approved(expected["policy"], campaign.get("policy"))):
             raise Refused("runtime campaign does not match the approved launch")
         existing = self.db.execute("SELECT * FROM campaigns WHERE id=?", (row["campaign"],)).fetchone()
         binding = (row["campaign"], row["definition"], row["channel"], row["thread"], "mother")
