@@ -1,7 +1,7 @@
 """The campaign controller's posts: plain English, whose move it is, the owner mentioned only on theirs."""
 import sqlite3
 
-from runtime.campaigns.watch import Watcher, fingerprint, labels, notice, report
+from runtime.campaigns.watch import Watcher, fingerprint, labels, notice, report, running_out
 
 BASE = {"campaign_id": "cmp_a", "project_id": "prj-shelfnote", "created_at": "2026-11-01T15:45:32Z",
         "updated_at": "2026-11-01T16:52:51Z", "objective": {"target_accepted_increments": 3,
@@ -32,6 +32,40 @@ def test_a_pause_for_the_owner_is_marked_as_the_owners_move():
                          "ShelfNote campaign 1")
     assert text.startswith("ShelfNote campaign 1: paused for you. Ripley requires an owner decision.")
     assert text.endswith("Next: you.") and yours is True
+
+
+def test_a_pause_mother_made_herself_is_her_move_and_does_not_call_the_owner():
+    own = {**packet("paused"), "own_pause": True}
+    text, yours = notice(own, "ShelfNote campaign 1")
+    assert text == ("ShelfNote campaign 1: Mother has paused it, and resumes it herself. "
+                    "0 of 3 increments accepted; 0 of 16 reviews used. Next: Mother.")
+    assert yours is False
+    # Any other pause is the owner's, and so is hers once the broker stops calling it hers.
+    other = {**packet("paused"), "own_pause": False}
+    text, yours = notice(other, "ShelfNote campaign 1")
+    assert text.startswith("ShelfNote campaign 1: it is paused.") and text.endswith("Next: you.") and yours is True
+    assert notice(packet("paused"), "ShelfNote campaign 1") == (text, True)
+    # When it changes hands, that is news.
+    assert fingerprint(own) != fingerprint(other)
+    # A campaign the crew set aside is the owner's, whatever is said of the pause.
+    parked = {**packet("paused", control={"state": "parked", "reason": "Ripley requires an owner decision"}), "own_pause": True}
+    text, yours = notice(parked, "ShelfNote campaign 1")
+    assert text.startswith("ShelfNote campaign 1: paused for you.") and text.endswith("Next: you.") and yours is True
+
+
+def test_the_cutoff_warning_is_for_a_campaign_that_waits_for_the_owner():
+    soon = {"state": "active", "deadline": 1000 + 600}
+    assert running_out({**packet("paused", control=soon), "own_pause": False}, now=1000) is True
+    assert running_out({**packet("paused", control=soon), "own_pause": True}, now=1000) is False
+
+
+def test_naming_mothers_pause_changes_no_other_campaigns_fingerprint():
+    # What the watcher computed before it knew of Mother's pause. A change here makes it post about
+    # every tracked campaign again, unless FINGERPRINT_FORMAT is raised with it.
+    assert fingerprint(packet("at_proposal")) == "1166a40ba0365dd2ca4f5ccfbeb2bf73996f746cc37bf14cc9510cf39cd0e07e"
+    assert fingerprint(packet("paused")) == "e67b7b10d4b2af2eaab0c8307d41309d68767bb1f6b8abaee049564d5c488595"
+    for state in ("at_proposal", "awaiting_ruling", "paused", "escalated", "completed"):
+        assert fingerprint({**packet(state), "own_pause": False}) == fingerprint(packet(state))
 
 
 def test_a_closed_campaign_waits_for_ripleys_analysis_then_for_nobody():

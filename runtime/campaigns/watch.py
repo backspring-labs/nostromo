@@ -44,6 +44,15 @@ OUTCOMES = {"aborted": "it was aborted", "exhausted": "it reached one of its lim
             "succeeded": "it reached its target", "success": "it reached its target", "failure": "it failed"}
 # launch_blocked is not the owner's move: SquadOps retries it, and escalates if it never launches.
 YOURS = {"escalated", "paused"}
+
+
+def waits_for_owner(packet):
+    """Whether the campaign waits for the owner. A pause Mother made herself waits for her, until the
+    broker stops calling it hers (automation.OWN_PAUSE_S)."""
+    control = (packet.get("automation") or {}).get("control") or {}
+    return control.get("state") == "parked" or packet["campaign"]["state"] in YOURS and not packet.get("own_pause")
+
+
 FINISHED_JOBS = {"done", "submitted", "cancelled", "failed", "uncertain"}
 # Bump whenever fingerprint() changes. On the first poll under a new format the watcher adopts the new
 # fingerprints silently instead of announcing every campaign: on 2026-11-01, changing the format
@@ -155,8 +164,10 @@ def next_actor(packet):
         pending = [job for job in automation.get("jobs") or []
                    if job.get("kind") == "analysis" and job.get("state") not in FINISHED_JOBS]
         return "Ripley, for the closing analysis" if pending else "nobody; it has closed, with no closing analysis to come"
-    if control.get("state") == "parked" or campaign["state"] in YOURS:
+    if waits_for_owner(packet):
         return "you"
+    if campaign["state"] == "paused":
+        return "Mother"
     if campaign["state"] == "awaiting_ruling":
         pending = [job for job in automation.get("jobs") or [] if job.get("state") not in FINISHED_JOBS]
         return pending[-1]["role"].title() if pending else "Ripley"
@@ -174,6 +185,8 @@ def notice(packet, label):
         reason = control.get("reason")
         what = "paused for you. " + (plain_hold(reason)[:1].upper() + plain_hold(reason)[1:] if reason
                                      else "It needs a decision").rstrip(".")
+    elif campaign["state"] == "paused" and not waits_for_owner(packet):
+        what = "Mother has paused it, and resumes it herself"
     else:
         what = (doing(packet) if campaign["state"] not in {"awaiting_ruling", "escalated", "paused", "launch_blocked"}
                 else None) or DOING.get(campaign["state"], str(campaign["state"]).replace("_", " "))
@@ -194,9 +207,8 @@ def running_out(packet, now=None):
     import time
     control = (packet.get("automation") or {}).get("control") or {}
     deadline = control.get("deadline")
-    held = control.get("state") == "parked" or packet["campaign"]["state"] in YOURS
     now = time.time() if now is None else now
-    return bool(held and isinstance(deadline, (int, float)) and 0 < deadline - now <= WARN_BEFORE_CUTOFF_S)
+    return bool(waits_for_owner(packet) and isinstance(deadline, (int, float)) and 0 < deadline - now <= WARN_BEFORE_CUTOFF_S)
 
 
 def fingerprint(packet):
@@ -207,7 +219,9 @@ def fingerprint(packet):
                    "control": [control.get("state"), control.get("reason")], "accepted": accepted(packet),
                    "rulings": sum(1 for row in rows(packet) if row.get("ruling")),
                    "escalations": len(packet.get("escalations") or []), "analysis": bool(packet.get("analysis")),
-                   "step": step(packet), "running_out": running_out(packet)})
+                   "step": step(packet), "running_out": running_out(packet),
+                   # Named only when it holds, so no other campaign's fingerprint changes.
+                   **({"own_pause": True} if packet.get("own_pause") else {})})
 
 
 def report(packet, package, label):

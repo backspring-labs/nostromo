@@ -106,6 +106,38 @@ def in_closing_grace(control):
     return bool(control) and control["state"] == "expired" and control["reason"] == "deadline reached"
 
 
+# How long a pause Mother made herself may hold a campaign before the owner is told: as long as one
+# review call may take.
+OWN_PAUSE_S = 900
+OWN_PAUSE_LEFT = "Mother paused it and did not resume it within fifteen minutes"
+# Where the reviews run, advance() sets the campaign aside at that bound, and the owner reads its
+# reason. The watcher waits this much longer before it calls the owner on its own, so that it doesn't
+# call a moment before the reason is there. It does call if the timer behind advance() is down.
+OWN_PAUSE_SLACK_S = 120
+
+
+def mothers_pause(broker, log):
+    """When Mother's own pause began, if that is what holds the campaign; otherwise None.
+
+    Read as SquadOps reads it, from the row that moved the campaign into ``paused``. It is Mother's
+    when it is a pause that her own ``pause`` request made: the row carries that request's ID, and
+    the broker holds its completed receipt. The owner's pause, a limit's, a pause the reviews made
+    themselves (``auto-``), and one whose answer was lost are not hers, and stay the owner's to lift.
+    """
+    row = next((e for e in reversed(log) if isinstance(e, dict) and e.get("outcome") == "applied"
+                and e.get("next_state") == "paused" and e.get("prior_state") != "paused"), None)
+    key = row.get("idempotency_key") if row and row.get("operation") == "pause" else None
+    if not isinstance(key, str) or key.startswith("auto-"):
+        return None
+    receipt = broker.store.db.execute("SELECT caller,state FROM receipts WHERE id=?", (key,)).fetchone()
+    if not receipt or receipt["caller"] != "mother" or receipt["state"] != "done":
+        return None
+    try:
+        return timestamp(row.get("committed_at"))
+    except Refused:
+        return None
+
+
 # The park reason a decision card answers; only this hold is lifted by the owner's approve.
 CARD_HOLD = "Ripley needs your decision; answer her decision card in this thread"
 # Holds that get no card: SquadOps' own pause or escalation (the owner's defaults keep cards to the
@@ -394,7 +426,12 @@ class Automation:
                 # 2026-11-01 parking here paused a campaign that had already unblocked.
                 pass
             elif state in {"paused", "escalated"}:
-                self.park(cid, "runtime requires an owner decision")
+                since = mothers_pause(self.b, p["log"]) if state == "paused" else None
+                if since is None:
+                    self.park(cid, "runtime requires an owner decision")
+                elif self.now - since >= OWN_PAUSE_S:
+                    self.park(cid, OWN_PAUSE_LEFT)
+                # Otherwise Mother's own pause holds it, and the reviews wait for her resume.
             else:
                 gates = Evidence(self.b).handle("progress", {"campaign": cid})["gates"]
                 if len(gates) > 1:
@@ -429,6 +466,8 @@ class Automation:
         current = self.b.read("status", {"campaign": cid})
         if current["state"] == "launch_blocked":
             return None  # transient; the job waits for the launch
+        if current["state"] == "paused" and mothers_pause(self.b, self.b.read("log", {"campaign": cid})) is not None:
+            return None  # Mother's own pause; the job waits for her resume
         if current["state"] in {"paused", "escalated", "draft"}:
             self.park(cid, "runtime is held; no new review authorized")
             return None
@@ -658,6 +697,8 @@ class Automation:
             current = self.b.read("status", {"campaign": cid})
             if current["state"] == "launch_blocked":
                 continue  # transient; submit once the launch goes through
+            if current["state"] == "paused" and mothers_pause(self.b, self.b.read("log", {"campaign": cid})) is not None:
+                continue  # Mother's own pause; the ruling waits for her resume
             if current["state"] in {"paused", "escalated", "completed", "draft"}:
                 self.park(cid, "runtime moved out of the gate's active authorization")
                 continue

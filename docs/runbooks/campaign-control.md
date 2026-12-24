@@ -388,6 +388,22 @@ the runtime/control log and reconcile as owner before further action. Never gues
 mint a fresh ID to repeat an unresolved write. `resume` accepts no owner action and SquadOps
 rejects attempts to resume somebody else's pause.
 
+A pause that Mother makes with `pause` is hers to lift with `resume`, for fifteen minutes:
+- **While it holds, the reviews wait.** No review call is started, a call already running is kept,
+  and no ruling is sent. The watcher's post says that Mother paused the campaign and names her as
+  next, without mentioning the owner. After her `resume` the reviews go on from where they were.
+- **After fifteen minutes the owner is called.** The campaign is set aside like any other hold of
+  the crew's, with the reason `Mother paused it and did not resume it within fifteen minutes`, and
+  with a decision card if a proposal waits at the gate. Once it is set aside, `resume` is refused.
+- **Any other pause is the owner's from the first look, as before:** the owner's own, one that a
+  limit of SquadOps's made, one that the reviews made, and one whose answer was lost.
+- **The campaign's cutoff still applies** while it is paused.
+- **A campaign without the crew's reviews** has nothing to set it aside. The watcher names the
+  owner as next after the fifteen minutes, and `resume` still works, as it did before.
+
+Whose pause it is, the broker reads from SquadOps's control log: the row that moved the campaign
+into `paused` must be a `pause` carrying the ID of a request of Mother's that the broker completed.
+
 Starting an exclusive campaign stops Mother's own local harness. Announce the accepted request and its
 ID before submitting `start`, and make start the last action of that turn. The independent
 broker completes the action and stores its receipt even if the role-side client disappears.
