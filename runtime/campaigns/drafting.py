@@ -177,7 +177,7 @@ def campaign_number(store, project_id):
 
 def draft(broker, args, now=None):
     from .automation import MAX_ALLOWANCE_MICROUSD
-    from .review import reservation_microusd
+    from .review import price_basis, reservation_microusd
     now = time.time() if now is None else now
     exact(args, {"project", "goal", "thread", "goals_commit"}, {"size", "hours"})
     identifier(args["thread"])
@@ -242,13 +242,16 @@ def draft(broker, args, now=None):
     Automation(broker, now=now).validate_allowance(allowance)
     broker.check_definition(approval, allowance=allowance)
     card = render_card(registered, approval, allowance, campaign_number(broker.store, registered["project_id"]),
-                       goal["title"].strip(), hours, items[increments:], source)
+                       goal["title"].strip(), hours, items[increments:], source,
+                       covered=cap // reservation_microusd(now), doubled=bool(price_basis(now)))
     return {"card": card, "approval": approval, "allowance": allowance}
 
 
-def render_card(registered, approval, allowance, number, title, hours, left_out, source):
+def render_card(registered, approval, allowance, number, title, hours, left_out, source, covered, doubled):
     """The proposal the owner reads and approves. A pure function of what it describes, so that
-    approval-by-reply can re-render it and check the signed card says exactly this."""
+    approval-by-reply can re-render it and check the signed card says exactly this. `covered` is how many
+    reviews the allowance pays for if each has the largest size, and `doubled` whether each reserves
+    twice its price."""
     objective = approval["definition"]["objective"]
     cutoff = datetime.strptime(approval["definition"]["crew"]["automation"]["not_after"],
                                "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc).timestamp()
@@ -257,7 +260,10 @@ def render_card(registered, approval, allowance, number, title, hours, left_out,
     lines = [f"**{registered.get('display_name', registered['project_id'])} campaign {number}: {shown(title.rstrip('.'))}**",
              "",
              f"- **Reviews:** at most {allowance['max_dispatches']} reviews, from a "
-             f"${allowance['cap_microusd'] / 1e6:.2f} allowance. Ripley rules each gate and Dallas checks each ruling.",
+             f"${allowance['cap_microusd'] / 1e6:.2f} allowance. Ripley rules each gate and Dallas checks each ruling."
+             + (f" That is the most an allowance may be, and it's sure to cover only {covered} of them. If it runs out, "
+                "no more reviews are made and the campaign stops for you." if covered < allowance["max_dispatches"] else "")
+             + (" Each review is held at twice its price, because a model's price is due for a new check." if doubled else ""),
              f"- **Scope:** {shown(', '.join(objective['allowed_scope']))}.",
              f"- **Goals:** from {shown(source['path'])} at {source['commit'][:7]}.",
              f"- **Time:** runs for up to {hours:g} hours once started. Approve it by {et(cutoff - hours * 3600)}.",
