@@ -145,7 +145,8 @@ HOST = {"host": {"load_one_minute": 0.4, "gpu_utilization_percent": 0.0, "gpu_po
 def ready(broker, agents=("online", "online"), **host):
     from types import SimpleNamespace
     broker.api = SimpleNamespace(host=lambda: {**HOST, **host}, agents=lambda: [
-        {"agent_id": f"agent-{n}", "runtime_status": status, "revision": "1068c094"} for n, status in enumerate(agents)])
+        {"agent_id": f"agent-{n}", "runtime_status": status, "lifecycle_state": seen, "revision": "1068c094"}
+        for n, (status, seen) in enumerate(a if isinstance(a, tuple) else (a, "READY") for a in agents)])
     return broker.handle("mother", {"command": "squadops-ready", "args": {}})
 
 
@@ -153,13 +154,16 @@ def test_a_ready_squadops_reads_so_in_one_short_answer(broker):
     result = ready(broker)
     del result["covers"]
     assert result == {"agents": 2, "agents_not_online": [], "every_agent_online": True, "box_quiet": True, "box_held_by": "squad",
-                      "models_loaded": ["qwen3.8-27b-tf-nvfp4"], "engine_loaded": True, "load_one_minute": 0.4, "gpu_utilization_percent": 0.0}
+                      "box_held_until": None, "models_loaded": [{"engine": "tensorfold", "model": "qwen3.8-27b-tf-nvfp4"}], "engine_loaded": True, "load_one_minute": 0.4, "gpu_utilization_percent": 0.0}
 
 
-@pytest.mark.parametrize("status", ["degraded", "recovering", "offline", None])
-def test_an_agent_that_takes_no_tasks_is_named(broker, status):
-    result = ready(broker, agents=("online", status))
-    assert result["every_agent_online"] is False and result["agents_not_online"] == [{"agent_id": "agent-1", "runtime_status": status}]
+@pytest.mark.parametrize("status,seen", [("degraded", "READY"), ("recovering", "READY"), ("offline", "UNKNOWN"), (None, "READY"),
+                                         ("online", "UNKNOWN"), ("online", None)])
+def test_an_agent_that_takes_no_tasks_is_named(broker, status, seen):
+    """After a restart SquadOps's stored "online" outlives a dead agent; its last heartbeat's age does not."""
+    result = ready(broker, agents=("online", (status, seen)))
+    assert result["every_agent_online"] is False
+    assert result["agents_not_online"] == [{"agent_id": "agent-1", "runtime_status": status, "lifecycle_state": seen}]
 
 
 def test_no_agent_at_all_is_not_ready(broker):
@@ -167,13 +171,21 @@ def test_no_agent_at_all_is_not_ready(broker):
 
 
 @pytest.mark.parametrize("engines,loaded", [
-    (None, None), ([], []), ([{"engine": "tensorfold", "loaded": []}], []), ([{"engine": "tensorfold", "loaded": None}], None),
-    ([{"engine": "tensorfold", "loaded": ["another-model"]}], ["another-model"]),
-    ([{"engine": "tensorfold", "loaded": ["qwen3.8-27b-tf-nvfp4"]}, {"engine": "ollama", "loaded": ["another-model"]}],
-     ["qwen3.8-27b-tf-nvfp4", "another-model"])])
+    (None, None), ([], []), ([("tensorfold", [])], []), ([("tensorfold", None)], None),
+    ([("tensorfold", ["another-model"])], [("tensorfold", "another-model")]),
+    ([("ollama", ["qwen3.8-27b-tf-nvfp4"])], [("ollama", "qwen3.8-27b-tf-nvfp4")]),
+    ([("tensorfold", ["qwen3.8-27b-tf-nvfp4"]), ("ollama", ["another-model"])],
+     [("tensorfold", "qwen3.8-27b-tf-nvfp4"), ("ollama", "another-model")])])
 def test_the_engine_is_ready_only_with_the_crews_model_and_no_other(broker, engines, loaded):
-    result = ready(broker, engines=engines)
-    assert result["engine_loaded"] is False and result["models_loaded"] == loaded
+    result = ready(broker, engines=engines and [{"engine": e, "loaded": models} for e, models in engines])
+    assert result["engine_loaded"] is False
+    assert result["models_loaded"] == (loaded and [{"engine": e, "model": m} for e, m in loaded])
+
+
+def test_a_lease_is_given_with_its_end(broker):
+    """SquadOps still lists a lease that has ended."""
+    result = ready(broker, box={"quiet": True, "lease": {"holder": "supervisor", "expires_at": "2026-12-24T01:00:00Z"}})
+    assert (result["box_held_by"], result["box_held_until"]) == ("supervisor", "2026-12-24T01:00:00Z")
 
 
 def test_what_squadops_does_not_know_is_null_and_never_quiet(broker):

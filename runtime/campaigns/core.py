@@ -212,20 +212,25 @@ class Broker:
             # reads as null here and never as ready.
             exact(args, set())
             agents = [a for a in (self.api.agents() or []) if isinstance(a, dict)]
-            away = [{k: a.get(k) for k in ("agent_id", "runtime_status")} for a in agents if a.get("runtime_status") != "online"]
+            # Both of its words on an agent. The stored status is only put right by a sweep, which runs after a
+            # restart's first wait; the lifecycle state is read from the age of the last heartbeat.
+            away = [{k: a.get(k) for k in ("agent_id", "runtime_status", "lifecycle_state")} for a in agents
+                    if a.get("runtime_status") != "online" or a.get("lifecycle_state") in {None, "UNKNOWN"}]
             told = self.api.host()
             told = told if isinstance(told, dict) else {}
             host, box, engines = told.get("host") or {}, told.get("box") or {}, told.get("engines")
             unread = engines is None or any(e.get("loaded") is None for e in engines)
-            loaded = None if unread else [model for e in engines for model in e["loaded"]]
+            loaded = None if unread else [{"engine": e.get("engine"), "model": m} for e in engines for m in e["loaded"]]
             model = self.policy.get("shared_model", "qwen3.8-27b-tf-nvfp4")
+            lease = box.get("lease") or {}
             return {"agents": len(agents), "agents_not_online": away, "every_agent_online": bool(agents) and not away,
-                    "models_loaded": loaded, "engine_loaded": loaded == [model],
-                    "box_quiet": box.get("quiet"), "box_held_by": (box.get("lease") or {}).get("holder"),
+                    "models_loaded": loaded, "engine_loaded": loaded == [{"engine": "tensorfold", "model": model}],
+                    "box_quiet": box.get("quiet"), "box_held_by": lease.get("holder"), "box_held_until": lease.get("expires_at"),
                     "load_one_minute": host.get("load_one_minute"),
                     "gpu_utilization_percent": host.get("gpu_utilization_percent"),
-                    "covers": "this moment only. box_quiet says which models are loaded, not whether the box is idle: "
-                              "read the load and the GPU for that"}
+                    "covers": "this moment only. An agent that never reported to SquadOps isn't listed, so check the count. "
+                              "A lease stays listed after its end. box_quiet says which models are loaded, not whether "
+                              "the box is idle: read the load and the GPU for that"}
         if command == "goals":
             # Read-only: the product's current goals from SquadOps, with the commit they were read at.
             if caller not in {"mother", "ripley", "dallas", "owner"}:
