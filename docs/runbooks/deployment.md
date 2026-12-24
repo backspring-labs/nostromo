@@ -44,9 +44,9 @@ for code, prompts, personas, the manifest, runbooks, and the campaign runtime al
   `rollout.sh` (canary first) when the crew is quiet.
 - **It doesn't change infrastructure.** Unit files, polkit rules, sudoers, accounts, keys and the
   broker's config still need an authenticated, password-prompted install
-  (`install-campaign-control.sh`, `install-units.sh`, `install-budget-watch.sh`). A pull request
-  that changes a unit file is merged and deployed as usual, and also needs that install to take
-  effect. Say so in the pull request.
+  (`install-campaign-control.sh`, `install-units.sh`, `install-budget-watch.sh`,
+  `install-spend-record.sh`). A pull request that changes a unit file is merged and deployed as
+  usual, and also needs that install to take effect. Say so in the pull request.
 
 ## Commands
 
@@ -89,6 +89,9 @@ sudo rm -rf "$C"
 - **Examples:**
   - `sudo bash "$C/infrastructure/spark/bin/install-units.sh" mother brett`
   - `sudo bash "$C/infrastructure/spark/bin/install-budget-watch.sh"`
+  - `sudo bash "$C/infrastructure/spark/bin/install-spend-record.sh"`, after a deploy that has
+    `spend-record`. It ends by printing what each metered role has spent this month, as
+    `crewctl spend` does from then on
   - `sudo bash "$C/infrastructure/spark/bin/install-comms-watch.sh"`, then its Jetson half, which needs no
     clone there (`infrastructure/jetson/README.md`, "The Spark's read path")
   - campaign control: see `campaign-control.md`
