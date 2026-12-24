@@ -181,20 +181,24 @@ class Closing:
             return None
 
 
+def event(row):
+    """What a control-log row is, when it is more than the campaign going on: a refusal, an escalation,
+    a pause or a limit. Otherwise None."""
+    if row["outcome"] == "refused":
+        return "refused"
+    if row.get("next_state") == "escalated" and row.get("prior_state") != "escalated":
+        return "escalated"
+    if (row.get("binding") or {}).get("paused_by"):
+        return "limit"
+    return row["operation"] if row["operation"] in HOLDS else None
+
+
 def events(log):
     """Every refusal, escalation, pause and limit in the control log, each as its row."""
     found = []
     for row in log:
-        bound = row.get("binding") or {}
-        if row["outcome"] == "refused":
-            what = "refused"
-        elif row["next_state"] == "escalated" and row["prior_state"] != "escalated":
-            what = "escalated"
-        elif bound.get("paused_by"):
-            what = "limit"
-        elif row["operation"] in HOLDS:
-            what = row["operation"]
-        else:
+        bound, what = row.get("binding") or {}, event(row)
+        if not what:
             continue
         found.append({"what": what, **{k: row.get(k) for k in ("seq", "operation", "actor_role", "reason", "refusal", "committed_at")},
                       **({"limit": bound["paused_by"]} if bound.get("paused_by") else {})})

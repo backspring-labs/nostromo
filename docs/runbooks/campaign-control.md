@@ -231,6 +231,15 @@ seconds and requests campaign abort (including active-cycle cancellation) throug
 API. API unavailability can delay abort; it is reported as unreadable, never safe completion.
 SquadOps' own token bound remains additional protection. The shared TensorFold engine stays up.
 
+**A long Campaign still fits in one review request** (65,536 bytes; measured up to 22 rulings). A
+review gets the cycle at the gate whole, and the last two before it without what stands twice. Each
+older cycle is one entry: its rulings, what SquadOps decided about it, what failed, and the ids that
+a review may cite for it. A refusal, an escalation, a pause and a limit stay a row of their own,
+however old. If it still doesn't fit, one earlier cycle is told in full, or none. What is ruled on
+is never cut: if that alone is too big, the Campaign is paused for the owner before any paid call.
+Ripley's request leaves 8,192 bytes free, because Dallas's holds the same records and the ruling.
+The closing analysis gets the latest cycles' reports first, up to 24 KB, and the number left out.
+
 Ripley and Dallas have separate timer-driven workers under their actual Unix UIDs. Each claims
 one durable job, which reserves **563,200 microdollars ($0.5632)** before accessing its private
 provider key. Accounting uses at most 65,536 serialized request bytes plus 4,096 framing tokens,
