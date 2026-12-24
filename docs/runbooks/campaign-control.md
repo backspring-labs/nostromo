@@ -309,7 +309,10 @@ review unit permits 16 tasks; the default CLI thread pool exhausts that allowanc
 DNS work from running. A larger subprocess timeout does not correct this resource mismatch.
 
 The review packet includes selected authoritative planning, proposal and verification records
-in full, with hashes, and discloses its selection. It does not include all source files. A
+in full, with hashes, and discloses its selection. It does not include all source files. At an
+increment gate it also holds the two pages that SquadOps writes for whoever rules:
+`increment_review.md` (the main outcome and each coverage gap) and `scenario_review.md` (what each
+scenario observes beside what it claims). A proposal with nothing to say in one has no such page. A
 proposal ruling authorizes implementation; it does not certify the resulting source or UI.
 Source requiring closer inspection is available via `artifact`. A reviewer must hold when the
 selected evidence is insufficient. No test result may be invented to fill that gap.
@@ -356,7 +359,8 @@ the campaign and Mother's controller posts a decision card in its thread, mentio
 owner replies **approve** or **abort** to the card itself (a thread-only reply decides nothing). On
 approve the broker resumes the supervisor's pause, rules the proposal approved as the owner's
 decision (`decided_by_kind: human`, Ripley's notes first as build guidance, the Buzz event as their
-last line), and re-activates the automation, in that order. On abort it aborts. A card without a gate
+last line, and each coverage gap that the card lists accepted), and re-activates the automation, in
+that order. On abort it aborts. A card without a gate
 binding offers only abort. If the ruling bound has passed when the owner answers, SquadOps escalates;
 that's a new decision, not a failure.
 
@@ -444,6 +448,22 @@ Approval must still be earned; a revision request is never silently changed into
 rejection. SquadOps itself counts an exhausted revision request as rejection. Nostromo's
 bounded interface instead requires an explicit owner hold when revision is needed but
 unavailable. This does not expand the existing approval or change the campaign's limits.
+
+**Coverage gaps.** A proposal can declare requirements that its checks can't prove, each with an id.
+SquadOps takes an approval of it only with every one of them accepted by id. **Accepting a gap is the
+owner's:**
+- **Ripley can't approve such a proposal.** `approved` is left out of her response schema, and the
+  broker refuses it on the manual path too, before anything is sent. She rejects it, returns it
+  where a revision is left, or chooses `needs_owner` and says what each gap leaves unproven.
+- **The decision card lists each gap** with what stays unproven and why, as the change request puts
+  it. The owner's **approve** accepts exactly the gaps on the card, and SquadOps's control log
+  records them. A card for any other hold at the gate lists them too.
+- **An answer that doesn't name the gaps of the proposal at the gate is held,** never read as "none",
+  and the card then offers only abort.
+
+The broker reads the gaps from the campaign's `proposal`, which SquadOps answers since its pull
+request 3805. An older SquadOps doesn't name them: there a proposal with a gap still ends in a
+refused approval, whoever gives it.
 
 The worker and broker both enforce the contract. Remaining revision authority is checked
 again before dispatching Dallas and at gate submission. A forbidden or unverifiable revision

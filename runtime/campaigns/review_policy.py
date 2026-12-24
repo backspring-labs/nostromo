@@ -3,6 +3,31 @@ from .core import Refused
 
 DECISIONS = ["approved", "rejected", "returned_for_revision", "needs_owner"]
 POLICY_REFUSAL = "proposal revision is unavailable under the approved campaign policy"
+GAPS_REFUSAL = "the proposal declares a coverage gap, and accepting one is the owner's, on a decision card"
+GAPS_UNREADABLE = "SquadOps's answer doesn't say which coverage gaps the proposal at the gate declares"
+MAX_GAPS = 20
+BINDING = ("proposal_id", "version", "content_hash", "baseline_tree")
+
+
+def declared_gaps(campaign, cycle, run, binding):
+    """The coverage gaps that the proposal at an increment gate declares, by id, in its own order:
+    what it says its checks can't prove. SquadOps takes an approval only with each of them accepted.
+
+    ``campaign`` is SquadOps's answer for the campaign, whose ``proposal`` names them since its pull
+    request 3805. An older SquadOps leaves the key out, and nothing is said: None. An answer for any
+    other proposal than the one at the gate is refused, never read as "no gaps"."""
+    if "proposal" not in campaign:
+        return None
+    proposal = campaign["proposal"] if isinstance(campaign["proposal"], dict) else {}
+    shown = proposal.get("binding") if isinstance(proposal.get("binding"), dict) else {}
+    at_gate = (proposal.get("cycle_id"), proposal.get("run_id"), {k: shown.get(k) for k in BINDING}) == (cycle, run, binding)
+    gaps = proposal.get("gaps")
+    readable = (isinstance(gaps, list) and len(gaps) <= MAX_GAPS
+                and all(isinstance(g, str) and g.isprintable() and 0 < len(g.strip()) and len(g) <= 80 for g in gaps)
+                and len(set(gaps)) == len(gaps))
+    if not at_gate or not readable:
+        raise Refused(GAPS_UNREADABLE)
+    return gaps
 
 
 def proposal_revisions(campaign, cycle, approved_policy):
@@ -51,9 +76,12 @@ def decision_contract(packet):
         contract["proposal_revisions"] = revision
         if not revision["available"]:
             allowed.remove("returned_for_revision")
+        if packet.get("coverage_gaps"):
+            allowed.remove("approved")
+            contract["coverage_gaps"] = {"declared": packet["coverage_gaps"], "accepted_by": "the owner, on a decision card"}
     return contract
 
 
 def validate_decision(packet, result):
     if result.get("decision") not in decision_contract(packet)["allowed_decisions"]:
-        raise Refused(POLICY_REFUSAL)
+        raise Refused(GAPS_REFUSAL if result.get("decision") == "approved" else POLICY_REFUSAL)
