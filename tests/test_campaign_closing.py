@@ -7,6 +7,8 @@ import copy
 import hashlib
 import json
 import sqlite3
+import time
+from datetime import datetime, timezone
 
 import pytest
 
@@ -332,8 +334,18 @@ def test_usage_that_cannot_be_read_is_named(use):
 def test_a_cycle_that_is_still_stopping_leaves_the_numbers_open(status):
     broker, squadops = world()
     squadops.cycles["cyc_3"]["runs"].append({"run_id": "run_6", "status": status, "run_number": 2, "gate_decisions": []})
-    assert facts(broker)["missing"] == ["the final numbers of a cycle that is still stopping"]
+    assert facts(broker)["missing"] == ["the last records of a cycle that was stopped"]
     assert "3. Increment, for proposal 3: still stopping; no verdict." in page(broker)
+
+
+@pytest.mark.parametrize("after,open_", [(0, True), (179, True), (180, False)])
+def test_an_abort_leaves_the_last_records_open_for_three_minutes(monkeypatch, after, open_):
+    # Its runs read "cancelled" at once, while SquadOps still records what the squad used.
+    broker, squadops = world()
+    monkeypatch.setattr(time, "time", lambda: datetime(2026, 12, 24, 18, tzinfo=timezone.utc).timestamp() + after)
+    assert facts(broker)["missing"] == (["the last records of a cycle that was stopped"] if open_ else [])
+    next(r for r in squadops.log if r["operation"] == "abort")["operation"] = "complete"
+    assert facts(broker)["missing"] == []
 
 
 # The text

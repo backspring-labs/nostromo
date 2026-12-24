@@ -555,9 +555,10 @@ Ripley's analysis. Then every number, each copied or counted from a record:
 
 - `campaignctl closing` gives the same facts for any closed campaign, to any role:
   `{"campaign":"cmp_..."}`. It only reads.
-- **A part that can't be read is named at the end** ("Not in this report yet"), and so is a cycle
-  that is still stopping after an abort. The watcher looks again at every poll for a day, and
-  publishes again only when the report says something new.
+- **A part that can't be read is named at the end** ("Not in this report yet"). The watcher looks
+  again at every poll for a day, and publishes again only when the report says something new.
+- **After an abort, SquadOps goes on recording for a while.** For three minutes the report names that
+  as missing, and Ripley isn't asked for her analysis before they are over.
 - A report over 60 KB gives the first 200 characters of each reason instead of up to 2,000.
 - The definition file's own sha256 isn't in it: the broker never sees that file.
 

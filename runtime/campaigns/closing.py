@@ -7,6 +7,7 @@ named as missing, never left out.
 """
 import json
 import re
+import time
 from datetime import datetime
 from pathlib import Path
 
@@ -17,6 +18,10 @@ COMMANDS = {"closing"}
 STOPPED = {"completed", "failed", "cancelled"}  # A run that has ended.
 # The release this process runs: read when it starts, because a deploy moves the link under it.
 RELEASE = Path(__file__).resolve().parents[2].name
+# An abort marks the running cycle's runs as cancelled at once, while SquadOps still records the squad's
+# last calls and what became of the build: for up to 79 seconds after the 33 aborts it looked at
+# (squad-ops #3747). Nothing in the records says when that is over, so they are given this long.
+SETTLE_S = 180
 HOLDS = {"pause", "resume", "launch_blocked", "launch_unblocked", "abort"}
 
 
@@ -31,6 +36,25 @@ def moment(iso):
 
 def waited(start, end):
     return round((moment(end) - moment(start)).total_seconds())
+
+
+def ended(log):
+    """The control log's row that completed the campaign, or None."""
+    return next((r for r in log if r.get("next_state") == "completed" and r.get("prior_state") != "completed"), None)
+
+
+def settling(log, now):
+    """Whether an abort is so recent that the cycle it stopped may still be recording."""
+    row = ended(log)
+    return bool(row) and row["operation"] == "abort" and now - moment(row["committed_at"]).timestamp() < SETTLE_S
+
+
+def decided(log):
+    """What SquadOps decided about each cycle: its ending and its verdict. A cycle's own record isn't
+    used for it: a cancelled one still reads "accepted" there, for the checks of its proposal."""
+    return {r["binding"]["cycle_id"]: {k: r["binding"].get(k) for k in ("ending", "verdict")} for r in log
+            if r["operation"] == "decide" and r["outcome"] == "applied" and (r.get("binding") or {}).get("cycle_id")
+            and r["binding"].get("ending")}
 
 
 class Closing:
@@ -52,8 +76,8 @@ class Closing:
                  "escalations": len(packet["escalations"]), "crew": crew(packet.get("automation")), "missing": []}
         facts["criteria"] = self.criteria(campaign, facts["cycles"], log, facts["missing"])
         facts["squad"] = self.squad(cid, facts["missing"])
-        if any(not c["stopped"] for c in facts["cycles"]):
-            facts["missing"].append("the final numbers of a cycle that is still stopping")
+        if settling(log, time.time()) or any(not c["stopped"] for c in facts["cycles"]):
+            facts["missing"].append("the last records of a cycle that was stopped")
         return facts
 
     def definition(self, item, log):
@@ -73,7 +97,7 @@ class Closing:
                 "operator": RELEASE}
 
     def ended(self, log):
-        row = next((r for r in log if r["next_state"] == "completed" and r["prior_state"] != "completed"), None)
+        row = ended(log)
         return row and {k: row.get(k) for k in ("seq", "operation", "actor_role", "reason", "committed_at")}
 
     def answered(self, cid, event):
@@ -108,16 +132,11 @@ class Closing:
         return found
 
     def cycles(self, cycles, ledger, log):
-        """Every cycle, with the verdict that SquadOps decided on. A cycle's own record isn't used for
-        it: a cancelled one still reads "accepted" there, for the checks of its proposal."""
-        decided = {}
-        for row in log:
-            bound = row.get("binding") or {}
-            if row["operation"] == "decide" and row["outcome"] == "applied" and bound.get("cycle_id") and bound.get("ending"):
-                decided[bound["cycle_id"]] = bound
+        """Every cycle, with the verdict that SquadOps decided on."""
+        given = decided(log)
         carried = {c["cycle_id"]: e["proposal_id"] for e in ledger for c in e.get("cycles") or [] if c.get("cycle_id")}
         return [{"number": number, "cycle": c["cycle_id"], "kind": c.get("kind"), "status": c.get("status"),
-                 "ending": decided.get(c["cycle_id"], {}).get("ending"), "verdict": decided.get(c["cycle_id"], {}).get("verdict"),
+                 "ending": given.get(c["cycle_id"], {}).get("ending"), "verdict": given.get(c["cycle_id"], {}).get("verdict"),
                  "proposal": carried.get(c["cycle_id"]),
                  "runs": [r["run_id"] for r in sorted(c.get("runs") or [], key=lambda r: (str(r.get("started_at") or ""), r.get("run_number") or 0))],
                  "stopped": all(r.get("status") in STOPPED for r in c.get("runs") or [])}

@@ -6,6 +6,7 @@ import re
 import time
 from pathlib import Path
 
+from .closing import decided, settling
 from .core import Refused, canonical, digest, exact, identifier
 from .evidence import Evidence
 from .review import body, price_basis, render, reservation_microusd, timestamp, validate, decision_request
@@ -364,6 +365,13 @@ class Automation:
             else:
                 packet["cycles"].append({k: cycle.get(k) for k in
                                          ("cycle_id", "kind", "status", "runs", "cycle_outcome")})
+        if gate is None:
+            given = decided(p["log"])
+            for cycle in packet["cycles"]:
+                cycle["squadops_decision"] = given.get(cycle["cycle_id"], "none: the cycle ended before its build was judged")
+                if cycle["cycle_id"] not in given:
+                    # What is left there is its proposal's outcome, and it reads like the build's.
+                    del cycle["cycle_outcome"]
         packet["artifacts"] = []
         if gate is None:
             selected = CLOSING_EVIDENCE_TYPES
@@ -409,6 +417,12 @@ class Automation:
         packet["references"] = [r["entry_id"] for r in p["log"]] + [a["artifact_id"] for a in packet["artifacts"]]
         return packet
 
+    def analysis(self, cid, log):
+        """Ask Ripley for the closing analysis, once, when the records have settled after an abort."""
+        asked = self.db.execute("SELECT 1 FROM review_jobs WHERE campaign=? AND kind='analysis'", (cid,)).fetchone()
+        if not asked and not settling(log, self.now):
+            self.queue(cid, "ripley", "analysis", self.packet(cid))
+
     def current_decision_packet(self, cid, gate):
         campaign = self.b.read("status", {"campaign": cid})
         cycle, _ = Evidence(self.b).cycle(campaign, gate["cycle"])
@@ -444,7 +458,7 @@ class Automation:
                 try:
                     p = self.b.read("packet", {"campaign": cid})
                     if p["campaign"]["state"] == "completed" and not p.get("analysis"):
-                        self.queue(cid, "ripley", "analysis", self.packet(cid))
+                        self.analysis(cid, p["log"])
                 except Exception as error:
                     print(f"campaign automation: no closing analysis for {cid}: {type(error).__name__}", file=sys.stderr)
             return self.status(cid)
@@ -468,7 +482,7 @@ class Automation:
                     self.db.execute("UPDATE automation SET state='closed' WHERE campaign=?", (cid,))
                     self.b.store.save()
                 else:
-                    self.queue(cid, "ripley", "analysis", self.packet(cid))
+                    self.analysis(cid, p["log"])
             elif state == "launch_blocked":
                 # Transient: SquadOps retries a refused launch on its own (launch_blocked_interval_s,
                 # up to launch_blocked_attempts) and escalates if it never launches. Wait; on
