@@ -249,6 +249,20 @@ def test_a_cancelled_earlier_cycle_doesnt_read_as_accepted(automation):
     assert old["decision_entry_id"] is None and None not in packet["references"]
 
 
+def test_a_retrys_gate_keeps_the_row_of_the_proposal_it_builds(automation):
+    # Its proposal was ruled on in a cycle that is by now one of the older ones.
+    squadops = Long(6)
+    row = next(e for e in squadops.ledger if e["proposal_id"] == "prop_01")
+    row["cycles"] = [{"cycle_id": row["cycle_id"], "kind": "increment"}, {"cycle_id": squadops.gate_cycle, "kind": "retry"}]
+    packet = automation(squadops).packet(CID, squadops.gate)
+    assert row["cycle_id"] in {c["cycle_id"] for c in packet["older_cycles"]}
+    assert [e["proposal_id"] for e in packet["ledger"]] == ["prop_01", "prop_05", "prop_06", "prop_07"]
+    # The closing analysis has no gate, so nothing is kept for one.
+    done = Long(6, waiting=False)
+    done.ledger[0]["cycles"] = [{"cycle_id": None}]
+    assert "prop_01" not in {e["proposal_id"] for e in automation(done).packet(CID)["ledger"]}
+
+
 def test_a_short_campaign_has_no_older_cycles(automation):
     for done in range(3):
         squadops = Long(done)
@@ -299,9 +313,23 @@ def test_the_latest_cycles_files_come_first_and_the_rest_are_counted(automation)
     packet = automation(squadops).packet(CID)
     assert [a["artifact_id"] for a in packet["artifacts"]] == ["art_060", "art_061", "art_050", "art_051"]
     assert sum(len(a["content"]) for a in packet["artifacts"]) <= CLOSING_EVIDENCE_BYTES
-    assert packet["evidence_selection"]["older_files_left_out"] == 8 and "art_040" not in packet["references"]
+    assert packet["evidence_selection"]["files_left_out"] == 8 and "art_040" not in packet["references"]
     few = automation(Long(2, waiting=False, closing=(5000, 5000))).packet(CID)
-    assert len(few["artifacts"]) == 4 and "older_files_left_out" not in few["evidence_selection"]
+    assert len(few["artifacts"]) == 4 and "files_left_out" not in few["evidence_selection"]
+
+
+def test_one_large_closing_file_doesnt_push_out_the_others(automation):
+    squadops = Long(3, waiting=False, closing=(5000,))
+    squadops.file("art_039", "cyc_96", "test_report", CLOSING_EVIDENCE_BYTES + 1)  # The latest cycle's.
+    squadops.files = {k: squadops.files[k] for k in ("art_039", "art_030", "art_020", "art_010")}
+    packet = automation(squadops).packet(CID)
+    assert [a["artifact_id"] for a in packet["artifacts"]] == ["art_030", "art_020", "art_010"]
+    assert packet["evidence_selection"]["files_left_out"] == 1
+
+
+def test_a_closing_file_that_just_fits_is_taken(automation):
+    for size_, taken in ((CLOSING_EVIDENCE_BYTES, 1), (CLOSING_EVIDENCE_BYTES + 1, 0)):
+        assert len(automation(Long(1, waiting=False, closing=(size_,))).packet(CID)["artifacts"]) == taken
 
 
 def test_a_closing_file_without_a_size_is_refused_as_before(automation):

@@ -154,6 +154,21 @@ def progress(packet):
     return text + "."
 
 
+def analysis_to_come(packet, now=None):
+    """Whether a closed campaign's closing analysis is still to come. Ripley is asked three minutes
+    after an abort, or at the cutoff when the crew's reviews were on hold as it closed."""
+    import time
+    from .automation import CLOSING_GRACE_S, in_closing_grace
+    automation = packet.get("automation") or {}
+    control, jobs = automation.get("control") or {}, [j for j in automation.get("jobs") or [] if j.get("kind") == "analysis"]
+    if jobs:
+        return any(job.get("state") not in FINISHED_JOBS for job in jobs)
+    if control.get("state") == "active":
+        return True
+    now = time.time() if now is None else now
+    return (control.get("state") == "parked" or in_closing_grace(control)) and now + 900 <= control["deadline"] + CLOSING_GRACE_S
+
+
 def next_actor(packet):
     """Whose move it is: the squad, Ripley, Dallas, the owner, or nobody."""
     campaign, automation = packet["campaign"], packet.get("automation") or {}
@@ -161,9 +176,7 @@ def next_actor(packet):
     if campaign["state"] == "completed":
         if packet.get("analysis"):
             return "nobody; it has closed"
-        pending = [job for job in automation.get("jobs") or []
-                   if job.get("kind") == "analysis" and job.get("state") not in FINISHED_JOBS]
-        return "Ripley, for the closing analysis" if pending else "nobody; it has closed, with no closing analysis to come"
+        return "Ripley, for the closing analysis" if analysis_to_come(packet) else "nobody; it has closed, with no closing analysis to come"
     if waits_for_owner(packet):
         return "you"
     if campaign["state"] == "paused":
@@ -229,7 +242,7 @@ MOST_BYTES = 60000  # A report over this gives shorter reasons. The relay takes 
 
 def report(packet, facts, label):
     """The closing record: what happened in plain words, then every ruling, cycle and number."""
-    from .closing import sections, text
+    from .closing import sections, text, words
     campaign = packet["campaign"]
     objective = campaign.get("objective") or {}
     started, closed = when(campaign.get("created_at")), when(campaign.get("updated_at"))
@@ -239,15 +252,26 @@ def report(packet, facts, label):
     if started and closed:
         lines.append(f"**Ran:** {started} to {closed}.")
     if facts["ended"] and facts["ended"]["reason"]:
-        lines.append(f"**Why it ended:** {text(facts['ended']['reason']).rstrip('.')}.")
+        cause = facts["ended"].get("cause")
+        lines.append(f"**Why it ended:** {text(facts['ended']['reason']).rstrip('.')}" + (f" ({text(words(cause))})." if cause else "."))
     lines.append(f"**Progress:** {progress(packet)}")
     analysis = packet.get("analysis")
-    lines += ["", "## Ripley's closing analysis", "",
-              analysis["analysis"] if analysis else "Pending. Ripley's analysis will be added here when it is done."]
+    lines += ["", "## Ripley's closing analysis", "", analysis["analysis"] if analysis else no_analysis(packet)]
     if analysis:
         lines += judged(analysis, packet)
     full = "\n".join(lines + sections(facts)) + "\n"
     return full if len(full.encode()) <= MOST_BYTES else "\n".join(lines + sections(facts, 200)) + "\n"
+
+
+def no_analysis(packet):
+    if not analysis_to_come(packet):
+        return "There is none, and none is to come."
+    control = (packet.get("automation") or {}).get("control") or {}
+    if control.get("state") == "parked":
+        from .drafting import et
+        return (f"Pending. The crew's reviews were on hold when it closed, so Ripley is asked at its cutoff, {et(control['deadline'])}. "
+                "Her analysis will be added here.")
+    return "Pending. Ripley's analysis will be added here when it is done."
 
 
 def judged(analysis, packet):
@@ -346,6 +370,7 @@ class Watcher:
             cid = item["id"]
             old = self.db.execute("SELECT fingerprint,failures,report FROM watched WHERE id=?", (cid,)).fetchone()
             previous, failures, posted = old if old else (None, 0, None)
+            recording = False
             try:
                 if cid in unread:
                     raise unread[cid]
@@ -359,12 +384,14 @@ class Watcher:
                     self.db.commit()
                     continue
                 if campaign["state"] == "completed" and (not posted or current != previous or self.unfinished(cid)):
+                    recording = True
                     facts = self.rpc({"command": "closing", "args": {"campaign": cid}})
                     page = report(packet, facts, names[cid])
                     if self.unfinished(cid) != digest(page):
                         # Stable NIP-23 name makes a retry update the same post after a crash.
                         posted = self.publish_report(cid, page, names[cid])
                     self.keep_open(cid, campaign, facts, page)
+                    recording = False
                 if current != previous:
                     text, yours = notice(packet, names[cid])
                     if yours:
@@ -375,7 +402,12 @@ class Watcher:
                 self.db.execute("INSERT OR REPLACE INTO watched VALUES(?,?,?,?)", (cid, current, 0, posted))
             except Exception:
                 failures += 1
-                if failures == 3:
+                if failures == 3 and recording:
+                    # It was read, and it has closed. That is told, once, whatever stops its record.
+                    self.publish(item, "@jladd " + notice(packet, names[cid])[0] + " I couldn't put its closing record together three "
+                                       "times in a row, so it isn't in this channel's notes yet. I keep trying.", True)
+                    previous = current
+                elif failures == 3:
                     self.publish(item, "@jladd I couldn't read this campaign's state three times in a row, so nothing is "
                                        "assumed about whether it is still working. Next: you.", True)
                 self.db.execute("INSERT OR REPLACE INTO watched VALUES(?,?,?,?)", (cid, previous, failures, posted))

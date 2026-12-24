@@ -1,7 +1,9 @@
 """The campaign controller's posts: plain English, whose move it is, the owner mentioned only on theirs."""
 import sqlite3
 
-from runtime.campaigns.watch import Watcher, fingerprint, labels, notice, report, running_out
+import pytest
+
+from runtime.campaigns.watch import Watcher, analysis_to_come, fingerprint, labels, next_actor, notice, report, running_out
 from test_campaign_closing import NOTHING
 
 BASE = {"campaign_id": "cmp_a", "project_id": "prj-shelfnote", "created_at": "2026-11-01T15:45:32Z",
@@ -94,11 +96,57 @@ def test_naming_mothers_pause_changes_no_other_campaigns_fingerprint():
         assert fingerprint({**packet(state), "own_pause": False}) == fingerprint(packet(state))
 
 
+ASKED = [{"role": "ripley", "kind": "analysis", "state": "queued"}]
+CUTOFF = {"deadline": 10000.0, "reason": "deadline reached"}
+
+
+@pytest.mark.parametrize("control,jobs,now,comes", [
+    # She is asked three minutes after an abort. Until then no job says so.
+    ({"state": "active", "deadline": 10000.0}, [], 5000, True),
+    ({"state": "active", "deadline": 10000.0}, ASKED, 5000, True),
+    # On hold as it closed: she is asked at the cutoff, and at most half an hour later.
+    ({"state": "parked", "deadline": 10000.0}, [], 5000, True),
+    ({"state": "parked", "deadline": 10000.0}, [], 10000 + 1800 - 900 + 1, False),
+    ({"state": "expired", **CUTOFF}, [], 10000 + 1800 - 900, True),
+    ({"state": "expired", **CUTOFF}, [], 10000 + 1800 - 900 + 1, False),
+    ({"state": "expired", **CUTOFF}, ASKED, 99999, True),
+    ({"state": "expired", "deadline": 10000.0, "reason": "something else"}, [], 5000, False),
+    # Asked once. An analysis that failed is never asked for again.
+    *[({"state": "active", "deadline": 10000.0}, [{**ASKED[0], "state": state}], 5000, False)
+      for state in ("failed", "uncertain", "cancelled")],
+    # Another review says nothing of it.
+    ({"state": "active", "deadline": 10000.0}, [{**ASKED[0], "kind": "decision", "state": "done"}], 5000, True),
+    ({"state": "closed", "deadline": 10000.0}, [], 5000, False),
+])
+def test_the_status_and_the_report_agree_on_whether_an_analysis_is_to_come(monkeypatch, control, jobs, now, comes):
+    import time
+    from runtime.campaigns.watch import no_analysis
+    monkeypatch.setattr(time, "time", lambda: now)
+    closed = packet("completed", "aborted", control=control, jobs=jobs)
+    assert analysis_to_come(closed) is comes
+    assert next_actor(closed) == ("Ripley, for the closing analysis" if comes else "nobody; it has closed, with no closing analysis to come")
+    assert no_analysis(closed).startswith("Pending." if comes else "There is none, and none is to come.")
+
+
+def test_the_report_says_when_an_analysis_waits_for_the_cutoff(monkeypatch):
+    import time
+    from runtime.campaigns.watch import no_analysis
+    monkeypatch.setattr(time, "time", lambda: 1798150000.0)
+    assert no_analysis(packet("completed", "aborted", control={"state": "parked", "deadline": 1798152232.0})) == (
+        "Pending. The crew's reviews were on hold when it closed, so Ripley is asked at its cutoff, 5:43 pm ET, Thu Dec 24. "
+        "Her analysis will be added here.")
+
+
+def test_a_campaign_without_the_crews_reviews_gets_no_analysis():
+    assert analysis_to_come({**packet("completed", "aborted"), "automation": None}) is False
+
+
 def test_a_closed_campaign_waits_for_ripleys_analysis_then_for_nobody():
     analysing = packet("completed", "aborted", jobs=[{"role": "ripley", "kind": "analysis", "state": "queued"}])
     text, _ = notice(analysing, "ShelfNote campaign 1")
     assert "closed. It was aborted." in text and text.endswith("Next: Ripley, for the closing analysis.")
-    text, _ = notice(packet("completed", "aborted"), "ShelfNote campaign 1")
+    without = [{"role": "ripley", "kind": "analysis", "state": "failed"}]
+    text, _ = notice(packet("completed", "aborted", jobs=without), "ShelfNote campaign 1")
     assert text.endswith("Next: nobody; it has closed, with no closing analysis to come.")
     text, _ = notice(packet("completed", "aborted", analysis={"analysis": "Done."}), "ShelfNote campaign 1")
     assert text.endswith("Next: nobody; it has closed.")

@@ -6,11 +6,11 @@ import re
 import time
 from pathlib import Path
 
-from .closing import settling
+from .closing import UNSETTLED_S, aborted, settling
 from .core import Refused, canonical, digest, exact, identifier
 from .evidence import Evidence
 from .history import NEAR, in_order, reviews, split
-from .review import body, price_basis, render, reservation_microusd, timestamp, validate, decision_request
+from .review import REFUSAL_CODES, body, price_basis, render, reservation_microusd, timestamp, validate, decision_request
 from .review_policy import BINDING, POLICY_REFUSAL, decision_contract, declared_gaps, validate_decision
 
 COMMANDS = {"approve-budget", "automation", "advance", "review-claim", "review-result", "review-failed",
@@ -37,7 +37,7 @@ GATE_EVIDENCE = {
 }
 CLOSING_EVIDENCE_TYPES = {"definition_of_done", "test_report", "accepted_tree"}
 # Those files of every cycle go to the closing analysis, the latest cycle's first, as long as they fit
-# in this much. Three cycles of the crew's real campaigns came to 13 KB at most.
+# in this much. One that doesn't is left out, and those after it aren't. Three cycles of the crew's real campaigns came to 13 KB at most.
 CLOSING_EVIDENCE_BYTES = 24576
 # What Ripley's request leaves free. Dallas's holds the same records and the ruling, twice, so without
 # it a paid ruling could end at a request too big to be reviewed (#16). It takes notes of up to about
@@ -383,10 +383,11 @@ class Automation:
                 if key in selected:
                     if gate is None:
                         # A size that isn't a number is content()'s to refuse.
-                        room -= meta["size_bytes"] if type(meta.get("size_bytes")) is int else 0
-                        if room < 0:
+                        needs = meta["size_bytes"] if type(meta.get("size_bytes")) is int else 0
+                        if needs > room:
                             left_out += 1
                             continue
+                        room -= needs
                     try:
                         full = evidence.content(p["campaign"], meta["artifact_id"])
                     except Refused as error:
@@ -400,7 +401,7 @@ class Automation:
         packet["evidence_selection"] = {"included_types": sorted(selected), "required_types": sorted(required),
             "source_files_included": False, "note": "A proposal ruling authorizes work, not acceptance of implemented code. Full source is available through campaignctl artifact. Hold if needed evidence is absent."}
         if left_out:
-            packet["evidence_selection"]["older_files_left_out"] = left_out
+            packet["evidence_selection"]["files_left_out"] = left_out
         if gate:
             packet["gate"] = gate
             if gate["gate"] == "progress_increment_ruling":
@@ -436,8 +437,11 @@ class Automation:
 
     def analysis(self, cid, log):
         """Ask Ripley for the closing analysis, once, when the records have settled after an abort."""
-        asked = self.db.execute("SELECT 1 FROM review_jobs WHERE campaign=? AND kind='analysis'", (cid,)).fetchone()
-        if not asked and not settling(log, self.now):
+        if self.db.execute("SELECT 1 FROM review_jobs WHERE campaign=? AND kind='analysis'", (cid,)).fetchone():
+            return
+        since = aborted(log)
+        if since is None or self.now - since >= UNSETTLED_S or not settling(
+                log, Evidence(self.b).handle("progress", {"campaign": cid})["cycles"], self.now):
             self.queue(cid, "ripley", "analysis", self.packet(cid))
 
     def current_decision_packet(self, cid, gate):
@@ -468,6 +472,10 @@ class Automation:
             self.db.execute("UPDATE automation SET state='expired',reason='deadline reached' WHERE campaign=?", (cid,))
             self.b.store.save()
             self.stop(cid, "abort", "deadline reached")
+            # A review that never came back is over here too, as in an active campaign below.
+            self.db.execute("UPDATE review_jobs SET state='uncertain' WHERE campaign=? AND state='claimed' AND claimed<?",
+                            (cid, self.now - 900))
+            self.b.store.save()
             # A campaign stopped by its cutoff still gets Ripley's closing analysis: one call, within
             # the closing grace, inside the approved allowance (which runs an hour past the cutoff).
             # Owner's call by delegation, 2026-11-02 (#40); campaign 4 closed with none.
@@ -546,6 +554,8 @@ class Automation:
                 self.db.execute("UPDATE review_jobs SET state='cancelled' WHERE id=?", (row["id"],))
                 self.b.store.save()
                 return None
+        elif row["kind"] == "analysis" and control and control["state"] == "active" and self.now + 900 > control["deadline"]:
+            return WAITS  # Too close to the cutoff for a whole review. She is asked after it, in the closing grace.
         elif not control or control["state"] != "active" or self.now + 900 > control["deadline"]:
             self.park(cid, "insufficient time for a bounded review")
             return None
@@ -878,11 +888,8 @@ class Automation:
             if "http_status" in diagnostic and (diagnostic["stage"] != "provider_http"
                     or type(diagnostic["http_status"]) is not int or not 100 <= diagnostic["http_status"] <= 599):
                 raise Refused("review diagnostic HTTP status is invalid")
-            reason_codes = {"result_shape_invalid", "notes_invalid", "evidence_refs_invalid", "decision_invalid",
-                            "classification_rationale_missing", "blocking_flag_invalid", "provider_model_mismatch",
-                            "provider_incomplete_response", "provider_json_invalid", "provider_response_oversized",
-                            "request_bound_violation", "provider_http_error", "review_refused", "decision_policy_forbidden"}
-            if "reason_code" in diagnostic and diagnostic["reason_code"] not in reason_codes:
+            # Every code a worker can give, so that no failure report is turned away and leaves its job claimed.
+            if "reason_code" in diagnostic and diagnostic["reason_code"] not in {*REFUSAL_CODES.values(), "provider_http_error", "review_refused"}:
                 raise Refused("review diagnostic reason code is invalid")
         serialized = canonical(diagnostic) if diagnostic is not None else None
         self.db.execute("UPDATE review_jobs SET state='uncertain',failure_diagnostic=? WHERE id=?",

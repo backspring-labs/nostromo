@@ -10,7 +10,7 @@ from .closing import crew, decided, event
 
 NEAR = (2, 1, 0)  # How many earlier cycles are told in full: the first of these that fits.
 EXCERPT = 200
-NO_DECISION = "none: the cycle ended before its build was judged"
+NO_DECISION = "none: SquadOps recorded no decision on this cycle"
 
 
 def excerpt(text, most=EXCERPT):
@@ -70,7 +70,9 @@ def split(cycles, ledger, log, gate, near):
     rows = [r for r in log if cycle_of(r, versions) not in ids or event(r)]
     cited = [r["entry_id"] for r in rows] + [i for c in older for i in (*(r["entry_id"] for r in c["rulings"]), c["decision_entry_id"]) if i]
     return {"cycles": [c if c["cycle_id"] == here else outline(c, given) for c in cycles if c["cycle_id"] not in ids],
-            "ledger": [e for e in ledger if e.get("cycle_id") not in ids], "log": rows, "references": list(dict.fromkeys(cited)),
+            # A retry builds an earlier cycle's proposal, whose row lists it. That row is the gate's too.
+            "ledger": [e for e in ledger if e.get("cycle_id") not in ids or here and here in {c.get("cycle_id") for c in e.get("cycles") or []}],
+            "log": rows, "references": list(dict.fromkeys(cited)),
             # Named only when there are any, so a short campaign's packet has no more parts than before.
             **({"older_cycles": older} if older else {})}
 

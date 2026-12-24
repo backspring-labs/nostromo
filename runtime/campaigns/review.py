@@ -112,6 +112,7 @@ CLOSING_INSTRUCTIONS = (
     "In went_wrong, list each thing that went wrong, in the squad's work or in the crew's, with what you recommend and the one or "
     "more IDs from packet.references that you read it in. In not_shown, list what this run doesn't show: what nobody should "
     "conclude from it. Say each in plain words, and leave a list empty only if you looked and found nothing. "
+    "Give at most 20 items in each list, and at most 2,000 characters in each text. "
     "Notes stay the summary, and needn't repeat either list.\n")
 PARTS = {"went_wrong", "not_shown"}
 # Added to a decision's instructions only when the proposal declares a coverage gap.

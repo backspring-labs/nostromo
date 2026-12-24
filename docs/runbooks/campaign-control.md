@@ -557,8 +557,8 @@ Ripley's analysis. Then every number, each copied or counted from a record:
 |---|---|
 | Every proposal version: its ruling, by whom, the reason, how long it waited, and each coverage gap accepted | SquadOps's ledger; the ruling's row for the gaps; the owner's own answer from the broker's cards |
 | Every cycle: its kind, ending and verdict | The control log's decisions. A cancelled cycle has no verdict, though its own record can still read `accepted` for the checks of its proposal |
-| Each assessed build: its own criteria, and the earlier ones run again | The `increment_evaluation` of the cycle's last run |
-| Every refusal, escalation, pause and limit | The control log, each with its row number |
+| Each assessed build: its own criteria, and the earlier ones run again | The `increment_evaluation` of the cycle's last run. One that SquadOps never decided on, because the Campaign was held when the build ended, is given as that |
+| Every refusal, escalation, pause, overdue ruling and limit | The control log, each with its row number. A limit that ended the Campaign is also named under why it ended |
 | What the squad used, and what the crew's reviews used | SquadOps's `model-use`; the broker's review jobs. What Mother and Brett use on the local model isn't recorded for each campaign |
 | The ids, the definition's digest, both repositories' revisions | The creation row; each cycle's own record of SquadOps's revision; the release that the broker runs |
 
@@ -567,7 +567,15 @@ Ripley's analysis. Then every number, each copied or counted from a record:
 - **A part that can't be read is named at the end** ("Not in this report yet"). The watcher looks
   again at every poll for a day, and publishes again only when the report says something new.
 - **After an abort, SquadOps goes on recording for a while.** For three minutes the report names that
-  as missing, and Ripley isn't asked for her analysis before they are over.
+  as missing, and Ripley isn't asked for her analysis before they are over. They count from the abort,
+  or from the end of the last run if that is later. A run that never stops isn't waited for after ten
+  minutes.
+- **A ruling counts as the owner's** only when the broker holds a card for that very proposal, answered
+  by the message that the ruling names.
+- **If the crew's reviews were on hold when it closed,** or it closed less than 15 minutes before its
+  cutoff, Ripley is asked at the cutoff. The report says so, and says when no analysis is to come.
+- **If the record can't be put together three times in a row,** the thread is told that the Campaign
+  closed and that the record is still to come. The watcher keeps trying.
 - A report over 60 KB gives the first 200 characters of each reason instead of up to 2,000.
 - The definition file's own sha256 isn't in it: the broker never sees that file.
 
