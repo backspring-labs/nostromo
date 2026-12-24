@@ -8,7 +8,7 @@ from pathlib import Path
 
 from .core import Refused, canonical, digest, exact, identifier
 from .evidence import Evidence
-from .review import body, price_basis, render, reservation_microusd, timestamp, validate, decision_request
+from .review import REFUSAL_CODES, body, price_basis, render, reservation_microusd, timestamp, validate, decision_request
 from .review_policy import BINDING, POLICY_REFUSAL, decision_contract, declared_gaps, validate_decision
 
 COMMANDS = {"approve-budget", "automation", "advance", "review-claim", "review-result", "review-failed",
@@ -846,11 +846,8 @@ class Automation:
             if "http_status" in diagnostic and (diagnostic["stage"] != "provider_http"
                     or type(diagnostic["http_status"]) is not int or not 100 <= diagnostic["http_status"] <= 599):
                 raise Refused("review diagnostic HTTP status is invalid")
-            reason_codes = {"result_shape_invalid", "notes_invalid", "evidence_refs_invalid", "decision_invalid",
-                            "classification_rationale_missing", "blocking_flag_invalid", "provider_model_mismatch",
-                            "provider_incomplete_response", "provider_json_invalid", "provider_response_oversized",
-                            "request_bound_violation", "provider_http_error", "review_refused", "decision_policy_forbidden"}
-            if "reason_code" in diagnostic and diagnostic["reason_code"] not in reason_codes:
+            # Every code a worker can give, so that no failure report is turned away and leaves its job claimed.
+            if "reason_code" in diagnostic and diagnostic["reason_code"] not in {*REFUSAL_CODES.values(), "provider_http_error", "review_refused"}:
                 raise Refused("review diagnostic reason code is invalid")
         serialized = canonical(diagnostic) if diagnostic is not None else None
         self.db.execute("UPDATE review_jobs SET state='uncertain',failure_diagnostic=? WHERE id=?",

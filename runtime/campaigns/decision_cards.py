@@ -58,9 +58,10 @@ def plain_hold(reason):
     return " ".join(str(reason).split())[:300]
 
 
-def described_gaps(broker, campaign, gate, gaps):
-    """What each declared gap leaves unproven and why, from the change request that declares it, for
-    the card: pairs of an id and its text. Best effort: a gap whose text can't be read keeps its id."""
+def described_gaps(broker, campaign, gate, gaps, content_hash):
+    """What each declared gap leaves unproven and why, for the card: pairs of an id and its text. It is
+    read only from the change request that the approval binds, by its content hash, never from another
+    one of the same run. Best effort: a gap whose text can't be read keeps its id."""
     said = {}
     try:
         import yaml  # as in drafting.entry; safe_load builds plain values only
@@ -69,7 +70,8 @@ def described_gaps(broker, campaign, gate, gaps):
         listing = evidence.listing(f"/api/v1/projects/{identifier(campaign['project_id'])}/cycles/{identifier(gate['cycle'])}/artifacts")
         for meta in listing:
             if meta.get("run_id") == gate["run"] and meta.get("artifact_type") == "change_request":
-                for gap in yaml.safe_load(evidence.content(campaign, meta["artifact_id"])["content"]).get("gaps") or []:
+                document = yaml.safe_load(evidence.content(campaign, meta["artifact_id"])["content"])
+                for gap in document.get("gaps") or [] if document.get("content_hash") == content_hash else []:
                     text = " ".join(f"{gap['effect']} Why: {gap['why']}".split())
                     said[str(gap["id"])] = text if len(text) <= 400 else text[:397].rstrip() + "..."
     except Exception:
@@ -199,7 +201,7 @@ class DecisionCards:
         from .watch import product
         if request and gaps:
             request["args"]["accepted_gaps"] = gaps
-            gaps = described_gaps(self.b, campaign, gate, gaps)
+            gaps = described_gaps(self.b, campaign, gate, gaps, request["args"]["binding"]["content_hash"])
         item = self.b.store.campaign(cid)
         cid_row = identifier(cid)
         card = "card_" + digest({"campaign": cid_row, "gate": gate})[:32]
