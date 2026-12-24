@@ -389,20 +389,42 @@ mint a fresh ID to repeat an unresolved write. `resume` accepts no owner action 
 rejects attempts to resume somebody else's pause.
 
 A pause that Mother makes with `pause` is hers to lift with `resume`, for fifteen minutes:
-- **While it holds, the reviews wait.** No review call is started, a call already running is kept,
-  and no ruling is sent. The watcher's post says that Mother paused the campaign and names her as
-  next, without mentioning the owner. After her `resume` the reviews go on from where they were.
-- **After fifteen minutes the owner is called.** The campaign is set aside like any other hold of
-  the crew's, with the reason `Mother paused it and did not resume it within fifteen minutes`, and
-  with a decision card if a proposal waits at the gate. Once it is set aside, `resume` is refused.
-- **Any other pause is the owner's from the first look, as before:** the owner's own, one that a
-  limit of SquadOps's made, one that the reviews made, and one whose answer was lost.
-- **The campaign's cutoff still applies** while it is paused.
-- **A campaign without the crew's reviews** has nothing to set it aside. The watcher names the
-  owner as next after the fifteen minutes, and `resume` still works, as it did before.
+- **While it holds, that campaign's reviews wait.** No review call is started, a call already
+  running is kept, and no ruling is sent. Other campaigns' reviews go on. The watcher's post says
+  that Mother paused the campaign and names her as next, without mentioning the owner. After her
+  `resume` the reviews go on from where they were.
+- **After fifteen minutes the owner is called.** The timer's next look sets the campaign aside like
+  any other hold of the crew's, with the reason `Mother paused it and did not resume it within
+  fifteen minutes`, and `resume` is refused from then on. If the timer is down, the watcher calls
+  the owner, and the broker refuses `resume`, two minutes later on their own.
+- **The fifteen minutes are for each pause.** A second `pause` while the campaign is paused gives no
+  more time. A new pause after a `resume` starts its own fifteen minutes, and nothing adds them up.
+- **The campaign's cutoff still applies** while it is paused, and the watcher gives no warning of it
+  during her own pause.
+- **A campaign without the crew's reviews** has nothing to set it aside. After the fifteen minutes
+  the watcher names the owner as next and the broker refuses `resume`. The owner resumes it in
+  SquadOps.
+
+**A pause that Mother forgets can cost the campaign.** Once it is set aside, the owner's ways on are
+the same as for any other hold, and resuming it in SquadOps isn't one of them: the timer's next look
+pauses it again.
+- A proposal waits at the gate, and Ripley hasn't ruled on it: the card offers approve, without a
+  crew review, or abort.
+- Ripley had approved the proposal, and her ruling wasn't sent yet: the card offers approve or abort.
+- Ripley had returned or rejected the proposal: the card offers only abort.
+- The squad is building: there is no card, and what is left is to abort in SquadOps.
+
+**Any other pause is the owner's from the first look, and the broker refuses `resume` for it:** the
+owner's own, one that a limit of SquadOps's made, one that the reviews made, and one whose answer was
+lost. Two more belong to the owner although Mother paused:
+- **Anyone else's pause on top of hers.** SquadOps records it from `paused` to `paused` and would
+  still take her `resume` (measured on 2026-12-24), so the broker checks this itself.
+- **Her pause of a campaign that had escalated,** which was waiting for the owner already.
 
 Whose pause it is, the broker reads from SquadOps's control log: the row that moved the campaign
-into `paused` must be a `pause` carrying the ID of a request of Mother's that the broker completed.
+into `paused`, and every pause since, must be the row that SquadOps named in its answer to a request
+of Mother's. The broker reads the log before it sends her `resume`. A pause that the owner makes
+between that read and the `resume` itself is still lifted by it.
 
 Starting an exclusive campaign stops Mother's own local harness. Announce the accepted request and its
 ID before submitting `start`, and make start the last action of that turn. The independent

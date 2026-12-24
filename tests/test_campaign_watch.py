@@ -53,6 +53,31 @@ def test_a_pause_mother_made_herself_is_her_move_and_does_not_call_the_owner():
     assert text.startswith("ShelfNote campaign 1: paused for you.") and text.endswith("Next: you.") and yours is True
 
 
+def test_the_watcher_posts_mothers_pause_without_calling_the_owner_and_calls_when_it_changes_hands():
+    db = sqlite3.connect(":memory:")
+    posts, pages = [], []
+    hers = {**packet("paused", control={"state": "active", "deadline": 1793596763.0}), "own_pause": True}
+    states = iter([hers, hers, {**hers, "own_pause": False}])
+    current = {}
+
+    def rpc(request):
+        if request["command"] == "tracked":
+            current["p"] = next(states)
+            return [{"id": "cmp_a", "channel": "c", "thread": "t"}]
+        return current["p"]
+    watcher = Watcher(db, rpc, lambda item, text, yours: posts.append((text, yours)), lambda *_: None,
+                      lambda channel, page: pages.append(page))
+    watcher.poll(); watcher.poll(); watcher.poll()
+    assert posts == [
+        ("ShelfNote campaign 1: Mother has paused it, and resumes it herself. 0 of 3 increments accepted; "
+         "0 of 16 reviews used. Next: Mother.", False),
+        ("@jladd ShelfNote campaign 1: it is paused. 0 of 3 increments accepted; 0 of 16 reviews used. Next: you.", True)]
+    # The canvas says the same, and asks the owner for nothing while the pause is hers.
+    assert len(pages) == 2
+    assert "Mother has paused it, and resumes it herself" in pages[0] and "Waiting for you" not in pages[0]
+    assert "it is paused" in pages[1] and "Waiting for you" in pages[1]
+
+
 def test_the_cutoff_warning_is_for_a_campaign_that_waits_for_the_owner():
     soon = {"state": "active", "deadline": 1000 + 600}
     assert running_out({**packet("paused", control=soon), "own_pause": False}, now=1000) is True
@@ -238,6 +263,15 @@ def test_a_held_campaign_warns_half_an_hour_before_its_cutoff(monkeypatch):
     assert fingerprint(held) != early, "crossing into the last half hour is news"
     text, yours = notice(held, "ShelfNote campaign 4")
     assert "It stops at its cutoff, 12:19 am ET, Mon Nov 2, in under half an hour" in text and yours
+    # The warning asks the owner for an answer. A pause that is Mother's to lift asks them for none,
+    # so its post stays as it is, and crossing into the last half hour isn't news.
+    hers = {**packet("paused", control={"state": "active", "deadline": 1793596763.0}), "own_pause": True}
+    assert notice(hers, "ShelfNote campaign 4") == (
+        "ShelfNote campaign 4: Mother has paused it, and resumes it herself. 0 of 3 increments accepted; "
+        "0 of 16 reviews used. Next: Mother.", False)
+    late = fingerprint(hers)
+    monkeypatch.setattr(time, "time", lambda: 1793596763.0 - 3600)
+    assert fingerprint(hers) == late
 
 
 def test_a_hold_reads_in_plain_words_in_the_thread():
