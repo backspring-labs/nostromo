@@ -2,8 +2,10 @@
 published apart from the rest. The removal itself is tested in test_campaign_auth_provisioning.py."""
 import contextlib
 import fcntl
+import hashlib
 import os
 import pty
+import re
 import shutil
 import signal
 import subprocess
@@ -22,6 +24,8 @@ STANDS_IN = {
     "ssh": '[ "$1 $2, awake: ${AWAKE:-}" = "-t jladd@spark, awake: yes" ] || exit 99\nexec bash -c "$3"',
     "sudo": '[ "$1" != rm ] || [ -z "${SUDO_ENDED:-}" ] || exit 1\nexec "$@"',
     "hostname": "echo jos-private-spark",
+    # A run that is killed outright leaves its own folder, so that goes where the test's files are.
+    "mktemp": '[ "$*" != -d ] || exec /usr/bin/mktemp -d "$OWN/own.XXXXXX"\nexec /usr/bin/mktemp "$@"',
     "git": 'case "$3" in fetch) echo "fetched $7 $8 to $2" >> "$DID" ;; checkout) mkdir -p "$2/infrastructure/spark/bin"; '
            'cp "$REMOVAL" "$2/infrastructure/spark/bin/prepare-campaign-auth.py" ;; esac',
     "docker": 'echo "$SQUADOPS"',
@@ -33,10 +37,29 @@ if [ "$1" = login ]; then echo "$SQUADOPS_PASSWORD" > "$XDG_CONFIG_HOME/signed-i
 cp "$XDG_CONFIG_HOME/signed-in" "$DID.password"
 [ "$3" != acquire ] || [ -z "${BUSY:-}" ] || { echo "a Campaign is live" >&2; exit 1; }
 echo "holds: the operator holds the box: alice@private.example"
+echo "key in SquadOps's program: ${EVIDENCE_KEY:-none}"
+[ -z "${SAYS:-}" ] || printf '%s\n' "$SAYS"
 '''
 TAKES = "squadops box lease acquire --for 1h --reason maintenance: no Campaign may begin. Let this run out by itself"
 LOST = "os.kill(os.getppid(), 9); os.kill(os.getpid(), 9)"
-REMOVED = f"print({provisioning.MARK + 'Removed operator from its service account'!r}, flush=True)"
+# It stands in for the removal, but what it prints as evidence comes from the real program.
+REMOVAL = f"""import contextlib, importlib.util, io, os, sys
+sys.dont_write_bytecode = True
+spec = importlib.util.spec_from_file_location("real", {provisioning.__file__!r})
+real = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(real)
+evidence, MARK = real.evidence, real.MARK
+def shown(text):  # one line of evidence, as a terminal shows it: a return ends it as well
+    with contextlib.redirect_stdout(io.StringIO()) as out:
+        evidence(text)
+    return out.getvalue().replace(chr(10), chr(13) + chr(10))
+def write(*parts):
+    sys.stdout.write("".join(parts))
+    sys.stdout.flush()
+open(os.environ["DID"], "a").write("removal " + sys.argv[1] + chr(10))
+"""
+REMOVED = "evidence('Removed operator from its service account')"
+ONLY_THAT = f"Nostromo at {COMMIT}\nRemoved operator from its service account\n"
 
 
 @pytest.fixture(scope="module")
@@ -91,10 +114,10 @@ def remove(tmp_path, stands_in):
     script.write_text(SCRIPT.read_text())
 
     def run(removal, commit=COMMIT, ends=None, **env):
-        (tmp_path / "removal.py").write_text(f"import os, sys\nopen(os.environ['DID'], 'a').write('removal ' + sys.argv[1] + '\\n')\n{removal}\n")
+        (tmp_path / "removal.py").write_text(f"{REMOVAL}{removal}\n")
         command = {"args": ["bash", str(script), *([commit] if commit else [])], "cwd": tmp_path, "start_new_session": True, "env": {
             **os.environ, "HOME": str(home), "PATH": f"{tmp_path / 'instead'}:{bin}:{os.environ['PATH']}", "DID": str(did), "SQUADOPS": str(squadops), "REMOVAL": str(tmp_path / "removal.py"),
-            "SCRIPT": str(script), **env}}
+            "SCRIPT": str(script), "OWN": str(tmp_path), **env}}
         done = cut_off(command, tmp_path, **ends) if ends else subprocess.run(**command, capture_output=True, text=True)
         done.did = did.read_text().splitlines() if did.exists() else []
         done.password = Path(f"{did}.password")
@@ -136,18 +159,72 @@ def test_the_password_is_the_last_one_in_the_file_and_is_never_an_argument_or_pr
     *(("import time; time.sleep(30)", {"saved": "  nothing\n", "close": close}) for close in (True, False))],
     ids=["done", "stopped", "killed", "its connection lost", "its window closed", "all of it killed outright"])
 def test_only_the_marked_lines_are_evidence_and_all_the_rest_stays_in_a_private_log(remove, then, ends):
-    # A terminal ends each line with a return as well. "x" is a key pressed meanwhile, which stands before the next line.
-    lines = ["  Jo Private", "\r" + provisioning.MARK + "Before:", "Stopped: alice@private.example", "  " + provisioning.MARK + "Jo Private",
-             "x" + provisioning.MARK + "Jo Private", "\r" + provisioning.MARK, "x\r" + provisioning.MARK + "  nothing", ""]
-    if ends or then == LOST:  # and then it ends in the middle of a line
-        lines[-1] = "\r" + provisioning.MARK + "Remov"
-    done = remove(f"sys.stdout.write({(chr(13) + chr(10)).join(lines)!r}); sys.stdout.flush()\n{then}", ends=ends)
+    # "x" is a key pressed meanwhile, which stands before the next line. Cut off, it ends in the middle of a line.
+    done = remove(f"""write("  Jo Private\\r\\n", shown("Before:"), "Stopped: alice@private.example\\r\\n", "  " + MARK + "Jo Private\\r\\n",
+      "x" + MARK + "Jo Private\\r\\n", shown(""), "x" + shown("  nothing"), shown("Removed")[:-9] if {bool(ends or then == LOST)} else "")
+{then}""", ends=ends)
     if ends:
         assert not done.left
+    else:
+        assert "may not be whole" not in done.stdout
     assert done.evidence == [f"Nostromo at {COMMIT}\nBefore:\n\n  nothing\n"]
     log, = done.log
     for private in ("jos-private-spark", "jos private squad ops", "alice@private.example", "Jo Private"):
         assert private in log
+
+
+FORGED = "1  alice@private.example"
+
+
+@pytest.mark.parametrize("says", [
+    "EVIDENCE  alice@private.example",  # the outside review's case
+    "EVIDENCE  ", "EVIDENCE    ", "EVIDENCE  " + FORGED, f"EVIDENCE  {'0' * 64}  {FORGED}", f"EVIDENCE    {FORGED}",
+    f"EVIDENCE  {hashlib.sha256(FORGED.encode()).hexdigest()}  {FORGED}",
+    f"EVIDENCE  {hashlib.sha256(('  ' + FORGED).encode()).hexdigest()}  {FORGED}",  # signed with no key
+    "EVIDENCE  alice@private.example\r\nEVIDENCE  Jo Private",
+    "EVIDENCE  x  last[$(touch \"$DID.ran\")]  alice@private.example",  # bash would run that, if it took it for the number
+])
+def test_nothing_that_another_program_prints_is_evidence_however_it_is_marked(remove, tmp_path, says):
+    done = remove(REMOVED, SAYS=says)
+    assert done.evidence == [ONLY_THAT] and says.split("\r")[0] in done.log[0]
+    assert done.returncode == 1 and "The evidence may not be whole" in done.stdout
+    assert not (tmp_path / "did.ran").exists()
+
+
+@pytest.mark.parametrize("second, saved", [
+    ('shown("Two")[:-2] + "k\\r\\n"', "One\nThree\n"),  # a key pressed at that instant, which Linux does put there
+    ('shown("Two").replace("Two", "Tkwo")', "One\nThree\n"),
+    ('shown("Two").replace("2  Two", "9  Two")', "One\nThree\n"),
+    ('shown("Two")[:-2] + "Stopped: alice@private.example\\r\\n"', "One\nThree\n"),
+    ('shown("Two") and ""', "One\nThree\n"),  # lost on the way
+    ('one + shown("Two")', "One\nTwo\nThree\n"),  # the first line again
+])
+def test_a_damaged_missing_or_repeated_line_is_never_saved_and_costs_no_other(remove, second, saved):
+    done = remove(f'one = shown("One"); write(one, {second}, shown("Three"))')
+    assert done.evidence == [f"Nostromo at {COMMIT}\n{saved}"]
+    assert done.returncode == 1 and "The evidence may not be whole" in done.stdout
+
+
+def test_the_key_is_new_each_time_and_only_the_removal_has_it(remove):
+    keys = set()
+    for _ in range(2):
+        done = remove(f"""{REMOVED}
+import subprocess
+print("key in a program it starts:", subprocess.run(["sh", "-c", "echo ${{EVIDENCE_KEY:-none}}"], capture_output=True, text=True).stdout)
+open(os.environ["DID"], "a").write("key " + real.KEY + chr(10))""")
+        key = done.did[-1].removeprefix("key ")
+        assert re.fullmatch("[0-9a-f]{64}", key) and key not in "".join([done.stdout, done.stderr, *done.evidence, *done.log])
+        assert "key in SquadOps's program: none\n" in done.stdout and "key in a program it starts: none\n" in done.stdout
+        keys.add(key)
+    assert len(keys) == 2
+
+
+@pytest.mark.parametrize("program", ["openssl", "shasum"])
+def test_without_a_key_or_the_means_to_check_it_nothing_is_published(remove, instead, program):
+    instead(program, "exit 1")
+    done = remove(REMOVED)
+    assert done.returncode == 1 and done.evidence == []
+    assert (done.did == []) == (program == "openssl")  # no key: nothing is begun
 
 
 def test_the_private_log_is_the_owners_alone_and_outside_the_current_folder(remove, tmp_path):
@@ -193,7 +270,7 @@ def test_nothing_is_begun_when_its_text_for_the_spark_cannot_be_read(remove, ins
 def test_a_log_that_was_not_saved_whole_makes_it_a_failure(remove, instead):
     instead("tee", f'"{shutil.which("tee")}" "$@"\nexit 1')  # as when the disk fills up
     done = remove(REMOVED)
-    assert done.returncode == 1 and done.evidence == [f"Nostromo at {COMMIT}\nRemoved operator from its service account\n"]
+    assert done.returncode == 1 and done.evidence == [ONLY_THAT]
 
 
 def test_evidence_that_was_not_saved_whole_makes_it_a_failure_and_all_is_still_shown(remove, tmp_path):
@@ -206,9 +283,9 @@ while not kept and time.time() < until:
     kept = [f for f in glob.glob({str(tmp_path / "operator-removal-*.txt")!r}) if os.path.getsize(f)]
 os.remove(kept[0]); os.mkdir(kept[0])
 for i in range(3):
-    print({provisioning.MARK + "WRONG"!r}, i, flush=True)
+    evidence(f"WRONG {{i}}")
     time.sleep(0.1)""")
-    assert done.returncode == 1 and "The evidence isn't whole" in done.stdout
+    assert done.returncode == 1 and "The evidence may not be whole" in done.stdout
     assert all(f"WRONG {i}" in shown for shown in (done.stdout, *done.log) for i in range(3))
 
 

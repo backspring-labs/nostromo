@@ -143,9 +143,13 @@ What to expect, and what to do:
 - **It saves two files, and says where.** Closing the window stops it, and still leaves both:
   - **The evidence,** in the current folder. It holds the commit, times, counts, the two grants, and the names of
     clients, roles and permissions that the tool lists. Any other name is only counted, as "1 not named here". squad-ops
-    #2760 stays open until it is recorded in `infrastructure/spark/evidence/`.
+    #2760 stays open until it is recorded in `infrastructure/spark/evidence/`. The tool signs each line of it with a key
+    made for that run, and nothing else that the Spark shows is saved there.
   - **A private log** in `~/.config/nostromo/` on the Mac, with everything that the Spark showed. It can name people,
     machines and folders. **Never publish it, or anything copied from it.** Delete it once #2760 is closed.
+- **If it says that the evidence may not be whole,** some line that was marked as evidence arrived damaged, never
+  arrived, came from another program or couldn't be saved. A key pressed at the wrong moment can do that. It ends as a
+  failure, but that alone says nothing against the removal: the private log has what arrived. Run it again, and keep both.
 - **If it stops part-way,** run it again at once, and keep the evidence of both runs. A token needs the role in both
   places, so one removal is already enough to stop it, but an older token may still work. So every run waits, even with
   nothing left to remove. A second run can't compare the realm with how it was before the first.

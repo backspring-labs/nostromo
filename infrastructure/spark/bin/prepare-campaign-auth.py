@@ -20,6 +20,8 @@ import argparse
 import base64
 import collections
 import datetime
+import hashlib
+import itertools
 import json
 import os
 import pwd
@@ -53,9 +55,12 @@ LIFE, WAIT = 600, 720
 # For how much longer SquadOps's box has to be held at the last look before the change. Nothing here gives it back, so this
 # covers a run that is cut off too.
 HOLD = 2700
-# Of what it prints, only the lines that begin with MARK are published. They hold this code's own words, numbers, times, and
-# of the names that Keycloak and SquadOps give, only these: the roles above and operator, and what SquadOps permits those.
+# Of what it prints, only evidence() is published: remove-review-operator.sh gives a key for it, new each time, and saves only
+# the lines that are signed with that. They hold this code's own words, numbers, times, and of the names that Keycloak and
+# SquadOps give, only these: the roles above and operator, and what SquadOps permits those.
 MARK = "EVIDENCE  "
+KEY = os.environ.pop("EVIDENCE_KEY", "")  # so no program that this starts has it
+NUMBERS = itertools.count(1)
 PUBLIC = {"campaign-supervisor", "campaign-triage", "operator", "agents:read", "campaigns:control", "campaigns:manage",
           "campaigns:read", "campaigns:supervise", "cycles:read", "cycles:write", "memory:read", "memory:replay",
           "scenarios:draft", "scenarios:read", "tasks:read", "tasks:write", "workers:read"}
@@ -78,8 +83,12 @@ def evidence(text, names=()):
     in `names`: what isn't in PUBLIC is counted here, and named only in the line after it, which isn't published. It starts
     with a return, because the terminal shows a key that is pressed meanwhile, and the mark has to come first."""
     others = set(names) - PUBLIC
-    print("\r" + MARK + whole(text, set(names) & PUBLIC) + (" and " if others and set(names) & PUBLIC else "")
-          + (f"{len(others)} not named here" if others else ""), flush=True)
+    line = (whole(text, set(names) & PUBLIC) + (" and " if others and set(names) & PUBLIC else "")
+            + (f"{len(others)} not named here" if others else ""))
+    if KEY:  # numbered, so that a line that is lost on the way is missed
+        line = f"{next(NUMBERS)}  {line}"
+        line = hashlib.sha256(f"{KEY}  {line}".encode()).hexdigest() + "  " + line
+    print("\r" + MARK + line, flush=True)
     if others:
         log(text, names)
 
