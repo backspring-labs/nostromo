@@ -1,4 +1,5 @@
 """Durable bounded review queue. Mother routes; Ripley judges; Dallas challenges."""
+import http.client
 import json
 import sys
 import sqlite3
@@ -96,6 +97,14 @@ def bounded_ledger(ledger, gate):
                                       "reason": reason if len(reason) <= LOG_REASON_CHARS
                                       else reason[:LOG_REASON_CHARS - 3] + "...", "abridged": True}})
     return out
+
+
+def squadops_away(error):
+    """SquadOps couldn't be reached, or said that it wasn't ready, as while it or its sign-in server
+    restarts. Nothing was learned about the campaign, so a read is asked again and holds nothing up.
+    Any other answer it gives, a 500 too, is one for the owner. A write is never sent again for this."""
+    return (isinstance(error, http.client.HTTPException) or isinstance(error, Refused)
+            and re.search(r"SquadOps response unreadable|\(HTTP 50[234]\)", str(error)) is not None)
 
 
 CLOSING_GRACE_S = 1800
@@ -257,9 +266,15 @@ class Automation:
         self.b.store.save()
         return result
 
+    def job_id(self, cid, kind, gate=None, parent=None):
+        return "job_" + digest({"campaign": cid, "kind": kind, "gate": gate, "parent": parent})[:32]
+
+    def asked(self, jid):
+        return self.db.execute("SELECT 1 FROM review_jobs WHERE id=?", (jid,)).fetchone() is not None
+
     def queue(self, cid, role, kind, packet, gate=None, parent=None):
-        jid = "job_" + digest({"campaign": cid, "kind": kind, "gate": gate, "parent": parent})[:32]
-        if self.db.execute("SELECT 1 FROM review_jobs WHERE id=?", (jid,)).fetchone():
+        jid = self.job_id(cid, kind, gate, parent)
+        if self.asked(jid):
             return jid
         persona = Path(self.b.policy["review_personas"][role]).read_text()
         payload = {"packet": packet, "gate": gate, "parent": parent,
@@ -405,8 +420,13 @@ class Automation:
                     # Give SquadOps its no-open-questions automatic approval interval first.
                     if self.now - timestamp(gate["opened_at"]) < 30:
                         continue
-                    self.queue(cid, "ripley", "decision", self.packet(cid, gate), gate)
+                    # Its records are read once. Read again while a paid review is out, one that
+                    # couldn't be read would hold the campaign and waste the call (#16).
+                    if not self.asked(self.job_id(cid, "decision", gate)):
+                        self.queue(cid, "ripley", "decision", self.packet(cid, gate), gate)
         except Refused as e:
+            if squadops_away(e):
+                raise  # As when the first read above fails: the next poll reads it all again.
             self.park(cid, str(e))
         return self.status(cid)
 
@@ -461,7 +481,9 @@ class Automation:
             if row["kind"] == "review" and payload["packet"]["proposed_decision"]["decision"] == "returned_for_revision":
                 try:
                     validate_decision(self.current_decision_packet(cid, gate), payload["packet"]["proposed_decision"])
-                except Exception:
+                except Exception as error:
+                    if squadops_away(error):
+                        raise  # The job stays queued, unpaid.
                     self.db.execute("UPDATE review_jobs SET state='cancelled' WHERE id=?", (row["id"],))
                     self.b.store.save()
                     self.policy_hold(cid, row["id"], "proposed revision authority could not be verified; no Dallas call made")
@@ -509,9 +531,12 @@ class Automation:
                 if result["decision"] == "returned_for_revision":
                     try:
                         validate_decision(self.current_decision_packet(cid, payload["gate"]), result)
-                    except Exception:
-                        self.policy_hold(cid, job["id"], "proposal revision authority could not be verified; owner inspection required")
-                        return {"stored": True, "parked": True}
+                    except Exception as error:
+                        # With SquadOps away the ruling goes on: the same check stands before
+                        # Dallas's call (claim) and before the ruling is sent (gate).
+                        if not squadops_away(error):
+                            self.policy_hold(cid, job["id"], "proposal revision authority could not be verified; owner inspection required")
+                            return {"stored": True, "parked": True}
                 packet = {**payload["packet"], "proposed_decision": result,
                           "decision_job": job["id"], "decision_sha256": digest(result),
                           "decision_request": decision_request(cid, payload, result)}
@@ -683,6 +708,8 @@ class Automation:
             except Exception as error:
                 if isinstance(error, Refused) and str(error) == POLICY_REFUSAL:
                     self.policy_hold(cid, decision["id"], "proposal revision authority changed before gate submission; owner inspection required")
+                elif squadops_away(error) and not self.db.execute("SELECT 1 FROM receipts WHERE id=?", (req["request_id"],)).fetchone():
+                    pass  # No receipt, so nothing was sent: it failed on a read. The next run sends it.
                 else:
                     self.park(cid, "gate submission failed; owner inspection required")
                 raise

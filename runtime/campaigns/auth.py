@@ -121,6 +121,9 @@ class API:
         try:
             with self.opener.open(request, timeout=30) as response:
                 raw = response.read(limit + 1)
+                # A bounded read of an answer cut off on its way gives what came, without an error.
+                if len(raw) <= limit and getattr(response, "length", None):
+                    raise ValueError()
             if len(raw) > limit:
                 raise Refused("API response exceeds the evidence packet limit")
             return raw

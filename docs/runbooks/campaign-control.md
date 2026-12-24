@@ -229,6 +229,11 @@ The earlier absolute `not_after` or start-intent time plus `policy.max_elapsed_s
 before start. It cannot reset on restart. The no-model Mother timer checks it every thirty
 seconds and requests campaign abort (including active-cycle cancellation) through the existing
 API. API unavailability can delay abort; it is reported as unreadable, never safe completion.
+While SquadOps can't be reached, or answers 502, 503 or 504 (as when it or its sign-in server
+restarts), a read is asked again at the next poll. The Campaign isn't paused for it, and a paid
+review isn't lost. The timer's journal says `automation unreadable` for each poll that failed. Any
+other error, a 500 too, still pauses the Campaign for the owner, and so does a ruling whose answer
+was lost: it is never sent again.
 SquadOps' own token bound remains additional protection. The shared TensorFold engine stays up.
 
 Ripley and Dallas have separate timer-driven workers under their actual Unix UIDs. Each claims
