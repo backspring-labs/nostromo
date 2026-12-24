@@ -141,6 +141,7 @@ class Launches:
         if existing and tuple(existing) != binding:
             raise Refused("runtime campaign has a different local thread binding")
         self.db.execute("INSERT OR IGNORE INTO campaigns VALUES(?,?,?,?,?)", binding)
+        self.b.created_as_checked(row["definition"], campaign)
 
     def reconcile(self, row, command):
         """Read-only after a crash/ambiguous write. Never POST the operation again."""

@@ -11,6 +11,7 @@ from runtime.campaigns.core import Broker, Refused, Store
 from runtime.campaigns.decisions import helpers, verifier
 from runtime.campaigns.launch import LAUNCH_SECONDS, NOTICE_LEASE_SECONDS
 from runtime.campaigns.launch_worker import Publisher, run, submit_event
+from squadops_standin import CHECK, LEFT_OUT, checked, rendered
 
 CHANNEL = "60cf6624-62d1-4c37-9522-f6dbf884fd25"
 THREAD = "a" * 64
@@ -26,20 +27,16 @@ class Crash(BaseException):
     pass
 
 
-# Every optional field of SquadOps's answer, as it renders one the request left out: its
-# CampaignObjectiveDTO and CampaignPolicyDTO at 2.10.0 (5e7b0a4ae) and at aa331c29, read on 2026-12-24.
-# A creation's answer and a later reading both hold all of them, named in the request or not.
-LEFT_OUT = {"objective": {"work_class": None, "requirements": None, "goals": None, "stop_when": None},
-            "policy": {"stack": None, "unattended_resume": [], "llm_scripts": [], "development_profile": None}}
-
-
 class Runtime:
     def __init__(self):
-        self.campaigns, self.logs, self.writes = {}, {}, []
+        self.campaigns, self.logs, self.writes, self.checks = {}, {}, [], []
         self.fault = None
         self.rendering = None  # a test's change to the campaign as this runtime holds and renders it
 
     def __call__(self, principal, method, path, body):
+        if path == CHECK:
+            self.checks.append((principal, method, copy.deepcopy(body)))
+            return checked(body)
         if method == "POST":
             self.writes.append((principal, path, copy.deepcopy(body)))
             command = "create" if path == "/api/v1/campaigns" else path.rsplit("/", 1)[-1]
@@ -49,8 +46,8 @@ class Runtime:
                 cid = body["campaign_id"]
                 assert cid not in self.campaigns, "duplicate create reached runtime"
                 self.campaigns[cid] = {k: copy.deepcopy(body[k]) for k in ("campaign_id", "project_id", "objective", "policy")}
-                for part, fields in LEFT_OUT.items():
-                    self.campaigns[cid][part] = {**copy.deepcopy(fields), **self.campaigns[cid][part]}
+                for part in LEFT_OUT:
+                    self.campaigns[cid][part] = rendered(part, self.campaigns[cid][part])
                 if self.rendering:
                     self.rendering(self.campaigns[cid])
                 self.campaigns[cid]["state"] = "draft"
@@ -660,3 +657,40 @@ def test_squadopss_own_answer_to_a_creation_is_the_approved_campaign(world):
     tick(broker)
     assert rpc(broker, "owner", "launch-status", {"launch": "kept-launch"})["state"] == "started"
     assert {part: api.writes[0][2][part] for part in ("project_id", "objective", "policy")} == kept["request"]
+
+
+# Exercise A's reading 5: the creation answered what SquadOps's check had read before the approval.
+
+def checked_then_created(broker):
+    return rpc(broker, "owner", "approval", {"definition": "pilot"})
+
+
+def test_the_launch_records_that_the_creation_answered_what_the_check_read(world):
+    broker, api, _, _ = world
+    assert checked_then_created(broker)["squadops_check"]["checked"] is True and len(api.checks) == 1
+    queued = queue(broker)
+    tick(broker)
+    tick(broker)
+    assert status(broker)["state"] == "started"
+    assert checked_then_created(broker)["creation"] == {"campaign": queued["campaign"], "same_as_checked": True}
+
+
+def test_the_record_is_made_from_the_campaign_read_back_when_the_creations_answer_was_lost(world):
+    broker, api, _, restart = world
+    queued = queue(broker)
+    api.fault = "after_create"
+    tick(broker)
+    assert checked_then_created(broker)["creation"] is None
+    api.fault = None
+    tick(restart())
+    assert checked_then_created(broker)["creation"] == {"campaign": queued["campaign"], "same_as_checked": True}
+
+
+def test_a_creation_that_answers_a_field_more_than_the_check_read_starts_and_is_recorded_as_different(world):
+    broker, api, _, _ = world
+    api.rendering = change("policy", "added_since_the_check", None)
+    queued = queue(broker)
+    tick(broker)
+    tick(broker)
+    assert status(broker)["state"] == "started"
+    assert checked_then_created(broker)["creation"] == {"campaign": queued["campaign"], "same_as_checked": False}

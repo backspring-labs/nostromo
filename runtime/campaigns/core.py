@@ -14,6 +14,20 @@ class Refused(Exception):
     """An explicit policy, evidence or state refusal, safe to show the caller."""
 
 
+class RefusedBySquadOps(Refused):
+    """SquadOps answered a request with a refusal. The text gives only the status, as before.
+
+    ``said`` holds its own words when it gives them in its one shape: a code, a message and the
+    fields that are wrong (squad-ops #3703). Only the check of a definition shows them, because
+    the message can repeat a value of the request, and that request holds nothing but the
+    definition the owner is asked to approve.
+    """
+
+    def __init__(self, status, said=None):
+        super().__init__(f"SquadOps refused the operation (HTTP {status}); inspect its control log")
+        self.status, self.said = status, said
+
+
 def canonical(value):
     return json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
 
@@ -54,6 +68,12 @@ def exact(data, required, optional=()):
         raise Refused(f"missing or unexpected request fields ({said})")
 
 
+def reading(answer):
+    """The digest of a definition as SquadOps reads it: the project, the objective and the policy
+    of its answer to a check, to a creation or to a reading of the campaign."""
+    return digest({key: answer.get(key) for key in ("project_id", "objective", "policy")})
+
+
 class Store:
     def __init__(self, path):
         self.db = sqlite3.connect(path)
@@ -69,6 +89,7 @@ class Store:
                 status TEXT, failures INTEGER DEFAULT 0, report TEXT);
             CREATE TABLE IF NOT EXISTS analyses(campaign TEXT PRIMARY KEY, body TEXT);
             CREATE TABLE IF NOT EXISTS launches(definition TEXT PRIMARY KEY, request TEXT UNIQUE, campaign TEXT);
+            CREATE TABLE IF NOT EXISTS definition_checks(name TEXT PRIMARY KEY, body TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS review_budgets(name TEXT PRIMARY KEY, body TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS automation(campaign TEXT PRIMARY KEY, deadline REAL NOT NULL,
                 state TEXT NOT NULL, reason TEXT);
@@ -186,6 +207,10 @@ class Broker:
         if command == "tracked":
             exact(args, set())
             return [dict(row) for row in self.store.db.execute("SELECT * FROM campaigns ORDER BY id")]
+        if command == "approval":
+            # Read-only: an approved definition's digest, SquadOps's check of it, and its creation.
+            exact(args, {"definition"})
+            return self.definition_check(identifier(args["definition"]))
         if command == "source":
             # Read-only: one text file of a product, from SquadOps' managed clone at its integrated
             # commit, the tree the next campaign starts from. Dallas couldn't check the code a draft
@@ -373,10 +398,72 @@ class Broker:
         previous = self.store.db.execute("SELECT body FROM definitions WHERE name=?", (name,)).fetchone()
         if previous and previous["body"] != canonical(stored):
             raise Refused("approved definitions are immutable; approve a new name")
-        self.store.db.execute("INSERT OR IGNORE INTO definitions(name,body,sha,inference_mode) VALUES(?,?,?,?)",
-                             (name, canonical(stored), sha, inference_mode))
-        self.store.save()
-        return {"name": name, "sha256": sha, "approved": True}
+        if not previous:
+            # Put to SquadOps's own check before the approval is stored, and kept with it. An approval
+            # that is only repeated asks nothing again, and its record stays as it was.
+            check = self.squadops_check(name, definition)
+            self.store.db.execute("INSERT INTO definitions(name,body,sha,inference_mode) VALUES(?,?,?,?)",
+                                  (name, canonical(stored), sha, inference_mode))
+            self.store.db.execute("INSERT INTO definition_checks VALUES(?,?)", (name, canonical(check)))
+            self.store.save()
+        return {"name": name, "sha256": sha, "approved": True, "squadops_check": self.definition_check(name)["squadops_check"]}
+
+    def creation(self, name, definition, sha, cid, reason, rid):
+        """The request that creates a campaign from an approved definition."""
+        body = {k: v for k, v in definition.items() if k != "crew"}
+        body.update(campaign_id=cid, reason=reason, idempotency_key=rid,
+                    definition={"path": "buzz-approved:" + name, "sha256": sha})
+        return body
+
+    def squadops_check(self, name, definition):
+        """What SquadOps answers to the creation this definition would send, with nothing stored
+        (squad-ops #3549). Returns the record to keep with the approval.
+
+        A definition that SquadOps would refuse, or that it reads as something other than what is
+        written, is refused here, before the owner's approval is spent on it. A SquadOps that has no
+        such check yet answers 405, and the approval goes on as it did before.
+        """
+        from .launch import as_approved
+        sha = digest(definition)
+        body = self.creation(name, definition, sha, "cmp_" + hashlib.sha256(("check:" + sha).encode()).hexdigest()[:24],
+                             "A check of the definition before its approval. Nothing is stored.", "check-" + sha[:32])
+        try:
+            read = self.api("control", "POST", "/api/v1/campaigns/validate", body)
+        except RefusedBySquadOps as error:
+            if error.status in {404, 405}:
+                return {"checked": False, "why": "this SquadOps has no check of a definition", "at": time.time()}
+            if error.status == 422 and error.said:
+                raise Refused("SquadOps would refuse this definition: " + error.said["message"]) from None
+            raise Refused(f"SquadOps refused the check of this definition (HTTP {error.status})") from None
+        except Refused:
+            # No token, no answer, or one that can't be read. The check stores nothing, so it can be asked again.
+            raise Refused("SquadOps gave no usable answer to the check of this definition; "
+                          "nothing is stored, and the request can be repeated") from None
+        if (not isinstance(read, dict) or read.get("project_id") != definition["project_id"] or
+                not as_approved(definition["objective"], read.get("objective")) or
+                not as_approved(definition["policy"], read.get("policy"))):
+            raise Refused("SquadOps reads this definition as something other than what is written")
+        return {"checked": True, "reading_sha256": reading(read), "at": time.time()}
+
+    def definition_check(self, name):
+        """The record for exercise A's reading 5: whether SquadOps checked the definition before it
+        was approved, and whether the creation then answered what the check had read."""
+        _, sha = self.store.definition(name)
+        row = self.store.db.execute("SELECT body FROM definition_checks WHERE name=?", (name,)).fetchone()
+        # An approval older than the check has no record of one.
+        check = json.loads(row["body"]) if row else {"checked": False, "why": "approved before the broker asked for one"}
+        return {"name": name, "sha256": sha, "squadops_check": {k: v for k, v in check.items() if k != "creation"},
+                "creation": check.get("creation")}
+
+    def created_as_checked(self, name, campaign):
+        """Record, once, whether the campaign SquadOps created is the one its check had read."""
+        row = self.store.db.execute("SELECT body FROM definition_checks WHERE name=?", (name,)).fetchone()
+        check = json.loads(row["body"]) if row else None
+        if not check or "creation" in check:
+            return
+        check["creation"] = {"campaign": campaign.get("campaign_id"),
+                             "same_as_checked": reading(campaign) == check["reading_sha256"] if check["checked"] else None}
+        self.store.db.execute("UPDATE definition_checks SET body=? WHERE name=?", (canonical(check), name))
 
     def check_definition(self, args, allowance=None):
         """Everything approve() requires of a definition, storing nothing. The draft step runs it with
@@ -468,9 +555,7 @@ class Broker:
                 raise Refused("definition already reserved for one campaign; a new campaign needs fresh owner approval")
             spec = approved["definition"]
             cid = "cmp_" + hashlib.sha256(rid.encode()).hexdigest()[:24]
-            body = {k: v for k, v in spec.items() if k != "crew"}
-            body.update(campaign_id=cid, reason=args["reason"], idempotency_key=rid,
-                        definition={"path": "buzz-approved:" + args["definition"], "sha256": sha})
+            body = self.creation(args["definition"], spec, sha, cid, args["reason"], rid)
 
             def remember(result):
                 actual = result["campaign"]["campaign_id"]
@@ -478,6 +563,7 @@ class Broker:
                     raise Refused("API returned an unexpected campaign identity")
                 self.store.db.execute("INSERT OR IGNORE INTO campaigns VALUES(?,?,?,?,?)",
                                       (cid, args["definition"], approved["channel"], approved["thread"], "mother"))
+                self.created_as_checked(args["definition"], result["campaign"])
             return "control", "POST", "/api/v1/campaigns", body, remember
         cid = identifier(args.get("campaign"))
         record = self.store.campaign(cid)

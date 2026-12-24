@@ -238,6 +238,8 @@ def draft(broker, args, now=None):
     from .automation import Automation
     Automation(broker, now=now).validate_allowance(allowance)
     broker.check_definition(approval, allowance=allowance)
+    # SquadOps's own check too, so that the owner is never shown a card that can't be launched.
+    broker.squadops_check(name, definition)
     card = render_card(registered, approval, allowance, campaign_number(broker.store, registered["project_id"]),
                        goal["title"].strip(), hours, items[increments:], source)
     return {"card": card, "approval": approval, "allowance": allowance}

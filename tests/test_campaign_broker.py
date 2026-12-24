@@ -10,6 +10,7 @@ import pytest
 from runtime.campaigns.core import Broker, Refused, Store, canonical, digest
 from runtime.campaigns.decisions import helpers, verifier
 from runtime.campaigns.watch import Watcher, report, publication_result
+from squadops_standin import CHECK, checked
 
 
 def test_large_closing_record_keeps_runtime_references_and_bounded_buzz_content():
@@ -48,6 +49,8 @@ class World:
                          "policy": {"lease_expiry_s": 600}}
 
     def __call__(self, principal, method, path, body):
+        if path == CHECK:
+            return checked(body)
         self.calls.append((principal, method, path, copy.deepcopy(body)))
         if path == "/api/v1/campaigns" and method == "POST":
             return {"campaign": {**self.campaign, "campaign_id": body["campaign_id"]}}

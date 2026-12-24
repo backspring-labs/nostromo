@@ -2,6 +2,7 @@
 import base64
 import json
 import os
+import re
 import subprocess
 import time
 import urllib.error
@@ -10,7 +11,7 @@ import urllib.request
 import uuid
 from pathlib import Path
 
-from .core import Refused, canonical
+from .core import Refused, RefusedBySquadOps, canonical
 
 
 def b64(raw):
@@ -35,6 +36,28 @@ def assertion(client, now=None):
 
 class NoRedirect(urllib.request.HTTPRedirectHandler):
     def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+def said(error):
+    """SquadOps's own words for a refusal, or None: its code, its message and the fields it names.
+
+    Only the one shape it answers in since squad-ops #3703. An older answer lists the values that
+    were sent, field by field, and nothing is read from it. The message can still name a value
+    ("'everything' is not an escalation class"), so a caller shows it only where the request holds
+    nothing private. Everything is bounded and made one line, because it is shown to the crew.
+    """
+    def line(text, most):
+        return "".join(c if c.isprintable() else " " for c in text)[:most]
+    try:
+        told = json.loads(error.read(65537))["detail"]["error"]
+        code, message = told["code"], told["message"]
+        if not (isinstance(code, str) and re.fullmatch(r"[A-Z][A-Z0-9_]{0,63}", code) and isinstance(message, str)):
+            return None
+        fields = ((told.get("details") or {}).get("fields") or []) if isinstance(told.get("details"), dict) else []
+        return {"code": code, "message": line(message, 400),
+                "fields": [line(f["field"], 120) for f in fields[:20] if isinstance(f, dict) and isinstance(f.get("field"), str)]}
+    except Exception:
         return None
 
 
@@ -125,7 +148,8 @@ class API:
                 raise Refused("API response exceeds the evidence packet limit")
             return raw
         except urllib.error.HTTPError as e:
-            # Error bodies may echo inputs or sensitive internal context. Return status, never tokens.
-            raise Refused(f"SquadOps refused the operation (HTTP {e.code}); inspect its control log") from None
+            # Error bodies may echo inputs or sensitive internal context. The text gives the status,
+            # never the body. What SquadOps says in its one shape is kept beside it, bounded.
+            raise RefusedBySquadOps(e.code, said(e)) from None
         except (OSError, ValueError):
             raise Refused("SquadOps response unreadable; do not infer success or retry a write") from None

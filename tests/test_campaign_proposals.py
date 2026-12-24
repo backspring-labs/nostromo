@@ -7,6 +7,7 @@ from runtime.campaigns.core import Broker, Refused, Store
 from runtime.campaigns.decisions import helpers, verifier
 from runtime.campaigns.launch_worker import post_card, relay_approvals
 from runtime.campaigns.proposals import unqualified_approval
+from squadops_standin import CHECK, checked, refuses
 
 NOW = 1793548800.0
 CHANNEL = "60cf6624-62d1-4c37-9522-f6dbf884fd25"
@@ -23,6 +24,8 @@ GOALS_FILE = {"path": "docs/goals.md", "commit": GOALS_COMMIT, "content": "# Goa
 def squadops(principal, method, path, body, *, query=None):
     """SquadOps' read of the product's managed clone, at its integrated commit. Like the real client,
     it refuses a query smuggled into the path."""
+    if path == CHECK:
+        return checked(body)
     assert (principal, method, body) == ("read", "GET", None) and "?" not in path
     if path == "/api/v1/projects/prj-shelfnote/source-file" and query == {"path": "docs/goals.md"}:
         return dict(GOALS_FILE)
@@ -75,6 +78,31 @@ def test_the_owners_approve_creates_the_allowance_definition_and_launch(world):
     assert db.execute("SELECT 1 FROM review_budgets WHERE name=?", (proposal,)).fetchone()
     assert db.execute("SELECT 1 FROM definitions WHERE name=?", (proposal,)).fetchone()
     assert db.execute("SELECT state FROM launch_workflows WHERE id=?", ("launch-" + proposal,)).fetchone()[0] == "queued"
+
+
+def test_the_owners_approve_of_a_definition_squadops_now_refuses_stores_nothing(world, monkeypatch):
+    """The card was drafted against a SquadOps that took the definition. At the approval it is asked
+    again, and it refuses: the allowance, the definition and the launch are written together or not at all."""
+    broker, clock = world
+    proposal, card = posted_card(broker, clock)
+    clock[0] = NOW + 120
+    real = broker.api
+
+    def api(principal, method, path, body, **kwargs):
+        if path == CHECK:
+            raise refuses("policy.proposal_profile: no profile of that name")
+        return real(principal, method, path, body, **kwargs)
+    monkeypatch.setattr(broker, "api", api)
+    with pytest.raises(Refused, match="SquadOps would refuse this definition: policy.proposal_profile"):
+        rpc(broker, "mother", "proposal-approve", {"proposal": proposal}, decision_event=approval(reply_to=card["id"]))
+    db = broker.store.db
+    for table in ("review_budgets", "definitions", "definition_checks", "launch_workflows"):
+        assert db.execute(f"SELECT count(*) FROM {table}").fetchone()[0] == 0, table
+    # The proposal is still open. Once SquadOps takes the definition, the same reply approves it.
+    monkeypatch.setattr(broker, "api", real)
+    result = rpc(broker, "mother", "proposal-approve", {"proposal": proposal}, decision_event=approval(reply_to=card["id"]))
+    assert result == {"approved": True, "launch": "launch-" + proposal}
+    assert rpc(broker, "owner", "approval", {"definition": proposal})["squadops_check"]["checked"] is True
 
 
 @pytest.mark.parametrize("text,ok", [("approve", True), ("Approve.", True), ("  APPROVE! ", True), ("approved", True),
