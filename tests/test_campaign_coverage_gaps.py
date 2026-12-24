@@ -33,7 +33,7 @@ def declare(api, gaps=GAPS):
     """The proposal at the gate as SquadOps answers it since its pull request 3805, with the change
     request that declares the gaps and the two pages written beside it."""
     api.campaign["proposal"] = {"binding": dict(BINDING), "cycle_id": "cyc_test", "run_id": "run_test", "gaps": [g["id"] for g in gaps]}
-    api.meta, api.raw = artifact(api, "art_test", "change_request.yaml", "change_request", yaml.safe_dump({"gaps": gaps}))
+    api.meta, api.raw = artifact(api, "art_test", "change_request.yaml", "change_request", yaml.safe_dump({"content_hash": BINDING["content_hash"], "gaps": gaps}))
     for aid, name in (("art_increment", "increment_review.md"), ("art_scenario", "scenario_review.md")):
         api.extra[aid] = artifact(api, aid, name, "document", "# " + name, producing_task_type="strategy.propose_increment")
 
@@ -161,6 +161,36 @@ def test_a_gap_is_described_by_its_own_runs_change_request(gate):
     finish(broker, claimed(broker), NEEDS_OWNER)
     text = card(broker)[0]["content"]
     assert "- **G2:** The list keeps its place after a reload." in text and "An earlier version" not in text
+
+
+@pytest.mark.parametrize("other", [{"content_hash": "c" * 64}, {}], ids=["another proposal", "one without a hash"])
+def test_a_gap_is_described_only_by_the_change_request_that_the_approval_binds(gate, other):
+    """The owner must not read one document's words and approve another's gap."""
+    broker, api, store = gate
+    declare(api)
+    api.extra["art_zz"] = artifact(api, "art_zz", "change_request.yaml", "change_request",
+                                   yaml.safe_dump({**other, "gaps": [{**GAPS[0], "effect": "A harmless colour."}]}))
+    finish(broker, claimed(broker), NEEDS_OWNER)
+    text = card(broker)[0]["content"]
+    assert "- **G2:** The list keeps its place after a reload." in text and "harmless" not in text
+
+
+def test_every_failure_that_a_worker_can_report_is_taken(gate):
+    """A report that is turned away would leave the job claimed, and the campaign waiting for it."""
+    from runtime.campaigns.review import REFUSAL_CODES
+    broker, api, store = gate
+    for code in sorted({*REFUSAL_CODES.values(), "provider_http_error", "review_refused"}):
+        store.db.execute("DELETE FROM review_jobs")
+        store.db.execute("UPDATE automation SET state='active',reason=NULL")
+        api.campaign["state"] = "awaiting_ruling"
+        job = claimed(broker)
+        rpc(broker, "ripley", "review-failed", {"job": job["id"], "diagnostic": {
+            "stage": "result_validation", "error": "Refused", "reason_code": code}})
+        assert store.db.execute("SELECT state FROM review_jobs").fetchone()[0] == "uncertain", code
+    with pytest.raises(Refused, match="reason code is invalid"):
+        store.db.execute("UPDATE review_jobs SET state='claimed'")
+        rpc(broker, "ripley", "review-failed", {"job": job["id"], "diagnostic": {
+            "stage": "result_validation", "error": "Refused", "reason_code": "anything"}})
 
 
 def test_abort_accepts_nothing(gate):
