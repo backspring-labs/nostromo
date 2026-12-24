@@ -316,6 +316,18 @@ def test_closing_analysis_is_separate_signed_buzz_report_input(world):
     packet = rpc(broker, "mother", "packet", {"campaign": "cmp_test"})
     assert packet["analysis"]["decision_event"]
     assert packet["automation"]["control"]["state"] == "closed"
+    assert not {"went_wrong", "not_shown"} & set(packet["analysis"])  # Asked for before the two parts existed.
+
+
+def test_what_went_wrong_and_what_is_not_shown_are_kept_with_the_analysis(world):
+    broker, api, _ = world
+    api.campaign["state"] = "completed"
+    rpc(broker, "mother", "advance", {"campaign": "cmp_test"})
+    parts = {"went_wrong": [{"what": "One launch waited.", "recommendation": "Check the box first.", "evidence": ["ctl_launched"]}],
+             "not_shown": ["Whether two users can share it."]}
+    finish(broker, rpc(broker, "ripley", "review-claim"), {"notes": "Completed, with one late launch.", "evidence": ["ctl_launched"], **parts})
+    kept = rpc(broker, "mother", "packet", {"campaign": "cmp_test"})["analysis"]
+    assert {k: kept[k] for k in parts} == parts and kept["analysis"] == "Completed, with one late launch."
 
 
 def test_abort_row_alone_does_not_prove_cycle_cancellation(world, monkeypatch):

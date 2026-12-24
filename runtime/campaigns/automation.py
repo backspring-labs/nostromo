@@ -590,7 +590,8 @@ class Automation:
         self.b.store.save()
         if job["kind"] == "analysis":
             # A signed result is the analysis record; the watcher publishes it in Buzz.
-            analysis = {"campaign": cid, "analysis": result["notes"], "evidence": result["evidence"], "decision_event": event["id"]}
+            analysis = {"campaign": cid, "analysis": result["notes"], "evidence": result["evidence"], "decision_event": event["id"],
+                        **{part: result[part] for part in ("went_wrong", "not_shown") if part in result}}
             self.db.execute("INSERT OR REPLACE INTO analyses VALUES(?,?)", (cid, canonical(analysis)))
             self.db.execute("UPDATE automation SET state='closed' WHERE campaign=?", (cid,))
             self.b.store.save()

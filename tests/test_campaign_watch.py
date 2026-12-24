@@ -2,6 +2,7 @@
 import sqlite3
 
 from runtime.campaigns.watch import Watcher, fingerprint, labels, notice, report, running_out
+from test_campaign_closing import NOTHING
 
 BASE = {"campaign_id": "cmp_a", "project_id": "prj-shelfnote", "created_at": "2026-11-01T15:45:32Z",
         "updated_at": "2026-11-01T16:52:51Z", "objective": {"target_accepted_increments": 3,
@@ -119,11 +120,14 @@ def test_campaigns_are_numbered_per_product_in_start_order():
 
 
 def test_the_closing_record_reads_as_a_summary_not_a_dump():
-    ledger = [{"ruling": {"decision": "returned_for_revision", "reason": "Revise the acceptance source first. More."}}]
-    text = report(packet("completed", "aborted", ledger=ledger), {"identity": "pkg"}, "ShelfNote campaign 1")
+    returned = {"number": 1, "proposal": "prop_a", "version": 1, "cycle": "cyc_a", "submitted_at": "2026-11-01T16:00:00Z", "accepted_gaps": [],
+                "ruling": {"decision": "returned_for_revision", "reason": "Revise the acceptance source first. More.", "by": "campaign-supervisor",
+                           "cites": [], "answer": None, "at": "2026-11-01T16:02:05Z", "waited_s": 125}}
+    text = report(packet("completed", "aborted"), {**NOTHING, "proposals": [returned]}, "ShelfNote campaign 1")
     assert text.startswith("# ShelfNote campaign 1: closed")
     assert "**Ran:** 10:45 am ET, Nov 1 to 11:52 am ET, Nov 1." in text
-    assert "1. Returned for revision. Revise the acceptance source first." in text
+    assert ("1. **Proposal 1, version 1: returned for revision**, by the crew, 2 min 5 s after it was submitted at 11:00 am ET, Nov 1. "
+            "Revise the acceptance source first. More.") in text
     assert "```json" not in text and "{" not in text
 
 
@@ -145,8 +149,8 @@ def test_the_owner_is_mentioned_only_on_their_move():
 
 def test_the_closing_record_says_why_a_campaign_was_stopped():
     p = packet("completed", "aborted")
-    p["log"] = [{"operation": "abort", "reason": "Owner decision: the scope excluded the criterion files."}]
-    assert "**Why it was stopped:** Owner decision: the scope excluded the criterion files." in report(p, {}, "ShelfNote campaign 1")
+    ended = {"seq": 9, "operation": "abort", "reason": "Owner decision: the scope excluded the criterion files."}
+    assert "**Why it ended:** Owner decision: the scope excluded the criterion files." in report(p, {**NOTHING, "ended": ended}, "ShelfNote campaign 1")
 
 
 def test_a_registered_product_keeps_its_own_spelling():

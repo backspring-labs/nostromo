@@ -224,8 +224,12 @@ def fingerprint(packet):
                    **({"own_pause": True} if packet.get("own_pause") else {})})
 
 
-def report(packet, package, label):
-    """The closing record, for people. The full SquadOps records stay with the broker."""
+MOST_BYTES = 60000  # A report over this gives shorter reasons. The relay takes messages of up to 512 KB.
+
+
+def report(packet, facts, label):
+    """The closing record: what happened in plain words, then every ruling, cycle and number."""
+    from .closing import sections, text
     campaign = packet["campaign"]
     objective = campaign.get("objective") or {}
     started, closed = when(campaign.get("created_at")), when(campaign.get("updated_at"))
@@ -234,22 +238,32 @@ def report(packet, package, label):
              f"**Goal:** {objective.get('statement') or 'not stated'}."]
     if started and closed:
         lines.append(f"**Ran:** {started} to {closed}.")
-    aborts = [entry for entry in packet.get("log") or [] if isinstance(entry, dict) and entry.get("operation") == "abort"]
-    if aborts and aborts[-1].get("reason"):
-        lines.append(f"**Why it was stopped:** {str(aborts[-1]['reason']).rstrip('.')}.")
-    lines += [f"**Progress:** {progress(packet)}", "", "## Rulings", ""]
-    rulings = [row for row in rows(packet) if row.get("ruling")]
-    for number, row in enumerate(rulings, 1):
-        ruling = row["ruling"]
-        reason = (str(ruling.get("reason") or "").splitlines() or [""])[0].split(". ")[0].rstrip(".")
-        lines.append(f"{number}. {str(ruling.get('decision', '')).replace('_', ' ').capitalize()}. {reason}.")
-    if not rulings:
-        lines.append("No proposal was ruled on.")
+    if facts["ended"] and facts["ended"]["reason"]:
+        lines.append(f"**Why it ended:** {text(facts['ended']['reason']).rstrip('.')}.")
+    lines.append(f"**Progress:** {progress(packet)}")
     analysis = packet.get("analysis")
     lines += ["", "## Ripley's closing analysis", "",
               analysis["analysis"] if analysis else "Pending. Ripley's analysis will be added here when it is done."]
-    lines += ["", "The full SquadOps records (campaign, ledger, package) are kept by the broker."]
-    return "\n".join(lines) + "\n"
+    if analysis:
+        lines += judged(analysis, packet)
+    full = "\n".join(lines + sections(facts)) + "\n"
+    return full if len(full.encode()) <= MOST_BYTES else "\n".join(lines + sections(facts, 200)) + "\n"
+
+
+def judged(analysis, packet):
+    """What Ripley says went wrong, each with the records she read it from, and what the run doesn't show."""
+    from .closing import text
+    rows = {r["entry_id"]: f"row {r['seq']}" for r in packet.get("log") or [] if isinstance(r, dict) and r.get("entry_id")}
+    lines = []
+    if "went_wrong" in analysis:
+        lines += ["", "### What went wrong, and what she recommends", ""]
+        lines += [f"{n}. {text(w['what'])} **Recommended:** {text(w['recommendation'])} "
+                  f"(read from {', '.join(rows.get(e) or f'`{e}`' for e in w['evidence'])})"
+                  for n, w in enumerate(analysis["went_wrong"], 1)] or ["She names nothing."]
+    if "not_shown" in analysis:
+        lines += ["", "### What this run doesn't show", ""]
+        lines += [f"- {text(line)}" for line in analysis["not_shown"]] or ["She names nothing."]
+    return lines
 
 
 def labels(packets):
@@ -266,6 +280,7 @@ def labels(packets):
 
 
 RECENT_CLOSED = 5
+KEEP_OPEN_S = 86400
 
 
 def canvas(packets, names):
@@ -343,10 +358,13 @@ class Watcher:
                     self.db.execute("INSERT OR REPLACE INTO watched VALUES(?,?,?,?)", (cid, current, 0, posted))
                     self.db.commit()
                     continue
-                if campaign["state"] == "completed" and (not posted or current != previous):
-                    package = self.rpc({"command": "package", "args": {"campaign": cid}})
-                    # Stable NIP-23 name makes a retry update the same post after a crash.
-                    posted = self.publish_report(cid, report(packet, package, names[cid]), names[cid])
+                if campaign["state"] == "completed" and (not posted or current != previous or self.unfinished(cid)):
+                    facts = self.rpc({"command": "closing", "args": {"campaign": cid}})
+                    page = report(packet, facts, names[cid])
+                    if self.unfinished(cid) != digest(page):
+                        # Stable NIP-23 name makes a retry update the same post after a crash.
+                        posted = self.publish_report(cid, page, names[cid])
+                    self.keep_open(cid, campaign, facts, page)
                 if current != previous:
                     text, yours = notice(packet, names[cid])
                     if yours:
@@ -367,6 +385,25 @@ class Watcher:
             self.db.commit()
             self.adopting = False
         self.refresh_canvas(tracked, packets, names)
+
+    def unfinished(self, cid):
+        """The digest of a published report that still lacked a part, or None."""
+        row = self.db.execute("SELECT value FROM watcher_meta WHERE key=?", ("closing:" + cid,)).fetchone()
+        return row and row[0]
+
+    def keep_open(self, cid, campaign, facts, page):
+        """A report that lacks a part is read again at every poll for a day, and published again only
+        when it says something new. An aborted cycle takes a while to stop, and its numbers move."""
+        from .closing import waited
+        if facts["missing"] and waited(campaign["updated_at"], self.now()) < KEEP_OPEN_S:
+            self.db.execute("INSERT OR REPLACE INTO watcher_meta VALUES(?,?)", ("closing:" + cid, digest(page)))
+        else:
+            self.db.execute("DELETE FROM watcher_meta WHERE key=?", ("closing:" + cid,))
+
+    @staticmethod
+    def now():
+        from datetime import datetime, timezone
+        return datetime.now(timezone.utc).isoformat()
 
     def refresh_canvas(self, tracked, packets, names):
         """Republish the campaigns canvas only when what it says changed. Best effort: a canvas that
