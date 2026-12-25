@@ -103,6 +103,80 @@ def test_a_line_still_being_written_is_taken_at_the_next_reading(crew):
     assert crew.record("ripley", NOW + 300) == 1 and crew.spent("ripley", NOW + 300)["calls"] == 2
 
 
+WHOLE = {"ripley": [codex(NOW - 60, 1000, 10, 1010), codex(NOW - 30, 1000, 10, 2020)], "dallas": [claude(NOW - 60, "msg_1", 5), claude(NOW - 30, "msg_2", 5)]}
+TORN = json.dumps(WHOLE["ripley"][0])[:90]
+
+
+@pytest.mark.parametrize("damaged", [TORN, TORN + json.dumps(WHOLE["ripley"][0]), "", "\0" * 40, "null", "[]", '"text"'],
+                         ids=["torn", "torn, and the next one run into it", "empty", "nothing but NULs", "null", "a list", "a text"])
+@pytest.mark.parametrize("role", ["ripley", "dallas"])
+@pytest.mark.parametrize("last", [False, True])
+def test_a_damaged_line_fails_the_reading_and_the_last_good_one_stays(crew, capsys, role, last, damaged):
+    """The outside review's case: a damaged line between two calls was passed over, and the spend called current."""
+    one, two = WHOLE[role]
+    crew.log(role, "a", [one])
+    assert crew.record(role) == 1
+    before = crew.spent(role)
+    path = crew.log(role, "b", [two])
+    path.write_text("".join(f"{line}\n" for line in ([json.dumps(two), damaged] if last else [damaged, json.dumps(two)])))
+    os.utime(path, (NOW + 60, NOW + 60))
+    with pytest.raises(ValueError, match=rf"/(rollout-)?b\.jsonl: line {2 if last else 1} is damaged$"):
+        crew.record(role, NOW + 60)
+    after = crew.spent(role, NOW + 60)
+    assert {k: after[k] for k in ("usd", "calls", "read_at")} == {k: before[k] for k in ("usd", "calls", "read_at")}
+    assert before["current"] is True and after["current"] is False, "at once, not only when the figure has grown old"
+    assert sr.show(NOW + 60, False, crew.state) == 1
+    line = next(line for line in capsys.readouterr().out.splitlines() if line.startswith(f"  {role} "))
+    assert f"b.jsonl: line {2 if last else 1} is damaged)" in line and "TOO LOW: the reading of Dec 24, 5:01 pm ET failed (" in line
+    # Once the line is out of the way, nothing that came meanwhile is lost.
+    path.write_text(json.dumps(two) + "\n")
+    os.utime(path, (NOW + 7200, NOW + 7200))
+    assert crew.record(role, NOW + 7200) == 1
+    healed = crew.spent(role, NOW + 7200)
+    assert (healed["calls"], healed["failed"], healed["current"]) == (2, None, True)
+
+
+@pytest.mark.parametrize("quiet, damaged", [(0, False), (900, False), (901, True), (90000, True)])
+def test_a_last_line_without_its_end_is_being_written_only_if_the_log_just_changed(crew, quiet, damaged):
+    path = crew.log("ripley", "a", [WHOLE["ripley"][0]])
+    with open(path, "a") as f:
+        f.write(TORN)
+    os.utime(path, (NOW - quiet, NOW - quiet))
+    if damaged:
+        with pytest.raises(ValueError, match="line 2 is damaged"):
+            crew.record("ripley")
+        assert crew.spent("ripley")["calls"] == 0 and crew.spent("ripley")["read_at"] is None
+    else:
+        assert crew.record("ripley") == 1 and crew.spent("ripley")["current"] is True
+
+
+def test_a_whole_last_line_counts_before_its_end_is_written(crew):
+    path = crew.log("ripley", "a", [])
+    path.write_text(json.dumps(WHOLE["ripley"][0]))
+    os.utime(path, (NOW - 90000, NOW - 90000))
+    assert crew.record("ripley") == 1
+
+
+def test_what_went_wrong_names_the_log_and_repeats_nothing_from_it(crew):
+    secret = "what was said"
+    wrong = codex(NOW, 100, 10, 110)
+    wrong["payload"]["info"]["last_token_usage"]["output_tokens"] = secret
+    for name, record in {"a": {**codex(NOW, 100, 10, 110), "timestamp": secret}, "b": wrong}.items():
+        path = crew.log("ripley", name, [record])
+        with pytest.raises(ValueError):
+            crew.record("ripley")
+        why = crew.spent("ripley")["failed"]["why"]
+        assert why.startswith(f".codex/sessions/2026/12/24/rollout-{name}.jsonl: ") and secret not in why
+        path.unlink()
+    review = crew.home / "ripley/.local/state/nostromo-reviews/job_0123.json"
+    review.parent.mkdir(parents=True)
+    review.write_text("{")
+    os.utime(review, (NOW, NOW))
+    with pytest.raises(ValueError):
+        crew.record("ripley")
+    assert crew.spent("ripley")["failed"] == {"at": NOW, "why": ".local/state/nostromo-reviews/job_0123.json: JSONDecodeError"}
+
+
 def test_a_claude_response_is_one_call_however_many_blocks_and_files_repeat_it(crew):
     crew.log("dallas", "one", [claude(NOW - 60, "msg_1", 5), claude(NOW - 59, "msg_1", 400), claude(NOW - 30, "msg_2", 10)])
     assert crew.record("dallas") == 2
@@ -151,6 +225,86 @@ def test_a_price_change_leaves_earlier_calls_alone(crew, monkeypatch):
     crew.log("ripley", "b", [codex(NOW, 1000, 0, 1000)])
     crew.record("ripley", NOW + 300)
     assert crew.spent("ripley", NOW + 300)["usd"] == pytest.approx(before + 0.5)
+
+
+def priced(monkeypatch, **models):
+    """From here on, crew/prices.yaml has these entries and no others."""
+    real = sr.crew if not hasattr(sr.crew, "real") else sr.crew.real
+    def crew(name):
+        return {"models": models} if name == "prices.yaml" else real(name)
+    crew.real = real
+    monkeypatch.setattr(sr, "crew", crew)
+
+
+OLD, NEW = {**FIXED, "input": 4.0, "output": 20.0}, {**FIXED, "input": 500.0, "output": 1000.0}
+
+
+def test_a_response_that_ends_after_a_price_change_keeps_its_first_price(crew, monkeypatch):
+    """The outside review's case: $0.513 instead of $0.017."""
+    priced(monkeypatch, **{OPUS: OLD})
+    crew.log("dallas", "a", [claude(NOW - 60, "msg_1", 5)])
+    crew.record("dallas")
+    assert crew.spent("dallas")["usd"] == pytest.approx((1000 * 4 + 5 * 20) / 1e6)
+    priced(monkeypatch, **{OPUS: NEW})
+    for n, output in enumerate((300, 650), 1):  # and it holds however often there is more of it
+        crew.log("dallas", "a", [claude(NOW - 60, "msg_1", 5), claude(NOW - 50, "msg_1", output)])
+        assert crew.record("dallas", NOW + 300 * n) == 0
+    assert crew.spent("dallas", NOW + 600)["usd"] == pytest.approx((1000 * 4 + 650 * 20) / 1e6) == 0.017
+    priced(monkeypatch)  # nor does it need the entry any longer
+    crew.log("dallas", "a", [claude(NOW - 60, "msg_1", 5), claude(NOW - 50, "msg_1", 700)])
+    crew.record("dallas", NOW + 900)
+    crew.log("dallas", "b", [claude(NOW, "msg_2", 5)])
+    crew.record("dallas", NOW + 900)
+    row = crew.spent("dallas", NOW + 900)
+    assert row["usd"] == pytest.approx((1000 * 4 + 700 * 20) / 1e6) and row["unpriced"] == 1
+
+
+def test_a_call_first_read_without_a_price_keeps_the_first_that_the_table_has(crew, monkeypatch):
+    priced(monkeypatch)
+    crew.log("dallas", "a", [claude(NOW - 60, "msg_1", 5)])
+    crew.record("dallas")
+    crew.log("dallas", "a", [claude(NOW - 60, "msg_1", 5), claude(NOW - 50, "msg_1", 100)])
+    crew.record("dallas", NOW + 300)
+    assert crew.spent("dallas", NOW + 300)["unpriced"] == 1
+    priced(monkeypatch, **{OPUS: OLD})
+    crew.record("dallas", NOW + 600)
+    assert crew.spent("dallas", NOW + 600)["usd"] == pytest.approx((1000 * 4 + 100 * 20) / 1e6)
+    priced(monkeypatch, **{OPUS: NEW})
+    crew.log("dallas", "a", [claude(NOW - 60, "msg_1", 5), claude(NOW - 50, "msg_1", 650)])
+    crew.record("dallas", NOW + 900)
+    assert crew.spent("dallas", NOW + 900)["usd"] == pytest.approx(0.017)
+
+
+def test_the_whole_price_is_kept_not_only_its_usual_part(crew, monkeypatch):
+    """Fast mode, a cache write and a long request each have a figure of their own in the table."""
+    priced(monkeypatch, **{OPUS: OLD})
+    crew.log("dallas", "a", [claude(NOW - 60, "msg_1", 5)])
+    crew.record("dallas")
+    priced(monkeypatch, **{OPUS: {k: v * 7 for k, v in OLD.items()}})
+    whole = claude(NOW - 50, "msg_1", 650, speed="fast", cache_read_input_tokens=300000, cache_creation_input_tokens=5000,
+                   cache_creation={"ephemeral_1h_input_tokens": 2000})
+    crew.log("dallas", "a", [claude(NOW - 60, "msg_1", 5), whole])
+    crew.record("dallas", NOW + 300)
+    assert crew.spent("dallas", NOW + 300)["usd"] == pytest.approx(sr.cost(sr.claude_calls.__globals__["claude_call"](whole["message"]), OLD))
+
+
+@pytest.mark.parametrize("change", [{"speed": "fast"}, {"inference_geo": "us"}])
+def test_what_changes_the_price_is_corrected_too_when_no_token_count_changes(crew, change):
+    crew.log("dallas", "a", [claude(NOW - 60, "msg_1", 400)])
+    crew.record("dallas")
+    before = crew.spent("dallas")["usd"]
+    crew.log("dallas", "a", [claude(NOW - 60, "msg_1", 400), claude(NOW - 50, "msg_1", 400, **change)])
+    assert crew.record("dallas", NOW + 300) == 0
+    assert crew.spent("dallas", NOW + 300)["usd"] == pytest.approx(before * (2 if "speed" in change else 1.1))
+
+
+@pytest.mark.parametrize("whole, older", [("a", "b"), ("b", "a")])
+def test_an_older_copy_in_another_log_does_not_replace_the_whole_response(crew, whole, older):
+    crew.log("dallas", whole, [claude(NOW - 60, "msg_1", 5), claude(NOW - 50, "msg_1", 400)])
+    crew.log("dallas", older, [claude(NOW - 60, "msg_1", 5)])
+    for now in (NOW, NOW + 300):
+        crew.record("dallas", now)
+        assert crew.spent("dallas", now)["usd"] == pytest.approx((1000 * PRICES[OPUS]["input"] + 400 * PRICES[OPUS]["output"]) / 1e6)
 
 
 def test_a_model_without_a_price_is_never_counted_as_free(crew, monkeypatch, capsys):
@@ -218,7 +372,7 @@ def test_nothing_that_was_said_is_kept(crew):
     crew.record("ripley")
     assert b"private words" not in (crew.state / "ripley/calls.sqlite3").read_bytes()
     columns = [c[1] for c in sqlite3.connect(crew.state / "ripley/calls.sqlite3").execute("PRAGMA table_info(calls)")]
-    assert columns == ["key", "at", "kind", "model", "input", "cached", "write5", "write1h", "output", "reasoning", "geo", "speed", "usd"]
+    assert columns == ["key", "at", "kind", "model", "input", "cached", "write5", "write1h", "output", "reasoning", "geo", "speed", "usd", "price"]
 
 
 @pytest.mark.parametrize("call,price,want", [

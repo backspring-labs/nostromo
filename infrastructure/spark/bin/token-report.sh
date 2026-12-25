@@ -58,7 +58,7 @@ reader() {  # the Python below, as the role
   fi
 }
 reader <<'PY'
-import base64, datetime, glob, json, os, re, sys, types
+import base64, datetime, glob, json, os, re, sys, time, types
 import yaml
 
 role, since, show_turns, usd = sys.argv[1], sys.argv[2], sys.argv[3] == "1", sys.argv[4]
@@ -115,9 +115,7 @@ def size_of(o):
 
 def parse_codex(f):
     sess, turns, cur, model, before = blank(), [], None, pinned, None
-    for line in open(f, errors="replace"):
-        try: d = json.loads(line)
-        except ValueError: continue
+    for d in shared.lines(f, time.time()):
         t, p = d.get("type"), d.get("payload") or {}
         if not isinstance(p, dict): p = {}
         if t == "turn_context" and p.get("model"):
@@ -149,9 +147,7 @@ def parse_claude(f):
     # last copy of each message id, attributed to the turn in which it first appeared.
     sess, turns, cur, first_ts = blank(), [], None, None
     calls, order, turn_of = {}, [], {}
-    for line in open(f, errors="replace"):
-        try: d = json.loads(line)
-        except ValueError: continue
+    for d in shared.lines(f, time.time()):
         first_ts = first_ts or d.get("timestamp")
         m = d.get("message") or {}
         if d.get("isCompactSummary") or d.get("type") == "summary":
@@ -228,7 +224,9 @@ print(f"{'':42}{'calls':>5}  {'input':>7}  {'cach':>4}  {'output':>6}  {'reason'
 print(f"{'':42}{'':>5}  {'tokens':>7}  {'ed':>4}  {'':>6}  {'':>6}  {'ctx':>6}  {'out*':>6}")
 total = blank()
 for f, parser in entries:
-    start, sess, turns = parser(f)
+    try: start, sess, turns = parser(f)
+    except shared.UnreadableLog as error:
+        sys.exit(f"token-report: {f}: {error}. The report stops here, because its total would be too low.")
     models = ",".join(sorted(sess["models"])) or "no calls"
     label = f"session {start}, {len(turns)} turn{'s' if len(turns) != 1 else ''}"
     print(f"{label:42}{row(sess)}  [{models}]")

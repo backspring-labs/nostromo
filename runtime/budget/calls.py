@@ -10,8 +10,10 @@ Claude geo and speed, which change the price.
 """
 import datetime
 import json
+import os
 
 TOKENS = ("input", "cached", "write5", "write1h", "output", "reasoning")
+WRITTEN_WITHIN_S = 900  # a last line without its end is still being written only if the log changed this recently
 
 
 class UnreadableLog(ValueError):
@@ -65,16 +67,20 @@ def cost(call, price):
     return geo * (cost_in + call["output"] * price["output"] * out) / 1e6
 
 
-def lines(path):
-    """The log's records. The last line may still be being written; the next reading has it whole."""
-    with open(path, errors="replace") as log:
-        for line in log:
+def lines(path, now):
+    """The log's records. Each line has to be one: a damaged line could hide a call, and nobody would
+    know that the spend reads too low. Only the last line may be in pieces, while it is still being
+    written; the next reading has it whole."""
+    with open(path, errors="replace", newline="\n") as log:
+        for number, line in enumerate(log, 1):
             try:
                 record = json.loads(line)
             except ValueError:
-                continue
+                record = None
             if isinstance(record, dict):
                 yield record
+            elif line.endswith("\n") or now - os.fstat(log.fileno()).st_mtime > WRITTEN_WITHIN_S:
+                raise UnreadableLog(f"line {number} is damaged")
 
 
 def codex_reading(record):
@@ -89,14 +95,14 @@ def codex_reading(record):
     return last, total["total_tokens"]
 
 
-def codex_calls(path, session, model):
+def codex_calls(path, session, model, now):
     """(key, time, call) for each call of one Codex session.
 
     Codex now and then writes a call's record twice, with the session's total unchanged. Nine of
     Ripley's 1,123 were such copies (2026-12-24); without them the calls add up to Codex's own totals
     exactly."""
     before = None
-    for record in lines(path):
+    for record in lines(path, now):
         payload = record.get("payload")
         if record.get("type") == "turn_context" and isinstance(payload, dict) and payload.get("model"):
             model = payload["model"]  # what Codex actually ran, recorded per turn
@@ -107,14 +113,14 @@ def codex_calls(path, session, model):
         yield f"codex:{session}:{record['timestamp']}:{before}", epoch(record["timestamp"]), codex_call(reading[0], model)
 
 
-def claude_calls(path):
+def claude_calls(path, now):
     """(key, time, call) for each response in one Claude Code log.
 
     Claude Code writes a response once per content block, each copy with the response's usage: the
     first copy gives the time and the last one the usage. A resumed session can repeat an earlier
     one's responses in a new file, so the response's own id names the call."""
     first, last = {}, {}
-    for record in lines(path):
+    for record in lines(path, now):
         message = record.get("message")
         if record.get("type") != "assistant" or not isinstance(message, dict) \
                 or message.get("model") in (None, "<synthetic>") or not message.get("usage"):

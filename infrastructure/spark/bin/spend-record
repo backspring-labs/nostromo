@@ -12,15 +12,16 @@ she has worked since September. A month added up at its end would come out too l
 How. nostromo-spend@<role>.timer runs it as the role every five minutes, because a role's home is
 closed to everyone else. It writes token counts, times and dollars to
 /opt/nostromo/state/spend/<role>/calls.sqlite3, and nothing that was said. A call is kept once however
-often its log is read, at the price that held when it was first read.
+often its log is read. The price that held when it was first read is kept with it, and still holds when
+the log later has more of the call's tokens.
 
 What it isn't. It stops nothing and reserves nothing: that is the rest of the ledger (issue #115). It
 is an estimate at the prices in crew/prices.yaml, not the provider's bill, and a role could change its
 own logs. The limits in the providers' consoles stay the boundary on money.
 
-When it can't tell, it says so. A log it doesn't understand fails the run and leaves the last reading's
-time as it was, so `show` calls the figure old. A model without a price is kept without one, and `show`
-says that the total is too low.
+When it can't tell, it says so. A log it doesn't understand, or one with a damaged line, fails the whole
+reading: the last good one stays as it was, and `show` says which log is to blame until a reading succeeds.
+A model without a price is kept without one, and `show` says that the total is too low.
 """
 import argparse
 import datetime
@@ -38,7 +39,7 @@ import yaml
 
 ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT))
-from runtime.budget.calls import TOKENS, claude_calls, codex_calls, cost  # noqa: E402
+from runtime.budget.calls import TOKENS, UnreadableLog, claude_calls, codex_calls, cost  # noqa: E402
 from runtime.campaigns.usage import observed  # noqa: E402
 
 STATE = Path(os.environ.get("NOSTROMO_SPEND_STATE", "/opt/nostromo/state/spend"))
@@ -57,33 +58,68 @@ def metered(manifest):
             if METERED.get(agent.get("harness")) == agent.get("provider", "?")}
 
 
-def found(agent, home, since):
+def named(path, home, calls):
+    """The calls of one log, whose name goes with anything that is wrong with it. What the log says doesn't:
+    the name of an error that came from it is enough."""
+    try:
+        yield from calls
+    except Exception as error:
+        what = error if isinstance(error, UnreadableLog) else type(error).__name__
+        raise UnreadableLog(f"{Path(path).relative_to(home)}: {what}") from error
+
+
+def review(path):
+    record = json.loads(Path(path).read_text())
+    yield f"review:{Path(path).stem}", os.path.getmtime(path), observed(record)
+
+
+def found(agent, home, since, now):
     """Every call in the role's logs that changed after `since`: (key, time, kind, call)."""
     def changed(pattern):
         return sorted(p for p in glob.glob(str(home / pattern)) if os.path.getmtime(p) >= since)
     if agent["harness"] == "codex-acp":
         for path in changed(".codex/sessions/*/*/*/rollout-*.jsonl"):
-            for key, at, call in codex_calls(path, Path(path).stem, agent.get("model", "?")):
+            for key, at, call in named(path, home, codex_calls(path, Path(path).stem, agent.get("model", "?"), now)):
                 yield key, at, "turn", call
     else:
         for path in changed(".claude/projects/*/*.jsonl"):
-            for key, at, call in claude_calls(path):
+            for key, at, call in named(path, home, claude_calls(path, now)):
                 yield key, at, "turn", call
     # A Campaign's review is one call by its own worker, outside the harness, with its own record.
     for path in changed(".local/state/nostromo-reviews/job_*.json"):
-        yield f"review:{Path(path).stem}", os.path.getmtime(path), "review", observed(json.loads(Path(path).read_text()))
+        for key, at, call in named(path, home, review(path)):
+            yield key, at, "review", call
 
 
 def connect(path):
     db = sqlite3.connect(path)
     db.execute(f"""CREATE TABLE IF NOT EXISTS calls(key TEXT PRIMARY KEY, at REAL NOT NULL, kind TEXT NOT NULL,
-        model TEXT NOT NULL, {', '.join(f'{t} INTEGER NOT NULL' for t in TOKENS)}, geo TEXT, speed TEXT, usd REAL)""")
+        model TEXT NOT NULL, {', '.join(f'{t} INTEGER NOT NULL' for t in TOKENS)}, geo TEXT, speed TEXT, usd REAL, price TEXT)""")
     db.execute("CREATE TABLE IF NOT EXISTS reading(one INTEGER PRIMARY KEY CHECK(one=1), at REAL NOT NULL)")
+    db.execute("CREATE TABLE IF NOT EXISTS failure(one INTEGER PRIMARY KEY CHECK(one=1), at REAL NOT NULL, why TEXT NOT NULL)")
     return db
 
 
+def keep(db, prices, key, at, kind, call):
+    """Keep a call that is new, or one whose log now has more of it. Whether it is new."""
+    kept = db.execute(f"SELECT model,{','.join(TOKENS)},geo,speed,price,output FROM calls WHERE key=?", (key,)).fetchone()
+    used = (call["model"], *(call[t] for t in TOKENS), call.get("geo"), call.get("speed"))
+    if kept and (kept[:-2] == used or call["output"] < kept[-1]):
+        return False  # known, or an older copy of it from before its answer was whole
+    # A call keeps its first price: the table's today may have changed since.
+    price = json.loads(kept[-2]) if kept and kept[-2] and kept[0] == call["model"] else figures(prices.get(call["model"]))
+    db.execute(f"INSERT OR REPLACE INTO calls VALUES({','.join('?' * (len(used) + 5))})",
+               (key, at, kind, *used, cost(call, price) if price else None, json.dumps(price) if price else None))
+    return kept is None
+
+
+def figures(price):
+    """The numbers of an entry in crew/prices.yaml, without where and when they were checked."""
+    return price and {k: v for k, v in price.items() if isinstance(v, (int, float))}
+
+
 def record(role, home, now, state=None):
-    """Copy the calls that are new. All of one reading is kept, or none of it."""
+    """Copy the calls that are new. All of one reading is kept, or none of it but why it failed."""
     agent = metered(crew("manifest.yaml")).get(role)
     if agent is None:
         raise SystemExit(f"spend-record: {role} isn't a metered role; nothing to record")
@@ -94,23 +130,18 @@ def record(role, home, now, state=None):
             before = db.execute("SELECT at FROM reading").fetchone()
             # A day's overlap: a log can be written to while it is being read.
             since = before[0] - 86400 if before else 0
-            new = 0
-            for key, at, kind, call in found(agent, home, since):
-                tokens = tuple(call[t] for t in TOKENS)
-                kept = db.execute(f"SELECT {','.join(TOKENS)} FROM calls WHERE key=?", (key,)).fetchone()
-                if kept == tokens:
-                    continue
-                new += kept is None
-                price = prices.get(call["model"])
-                db.execute(f"INSERT OR REPLACE INTO calls VALUES({','.join('?' * (len(TOKENS) + 7))})",
-                           (key, at, kind, call["model"], *tokens, call.get("geo"), call.get("speed"),
-                            cost(call, price) if price else None))
-            # A call whose model had no price gets one as soon as the table has it.
+            new = sum(keep(db, prices, *one) for one in found(agent, home, since, now))
+            # A call whose model had no price gets one as soon as the table has it, and keeps that one.
             for row in db.execute(f"SELECT key,model,geo,speed,{','.join(TOKENS)} FROM calls WHERE usd IS NULL").fetchall():
-                if row[1] in prices:
+                if price := figures(prices.get(row[1])):
                     call = {"geo": row[2], "speed": row[3], **dict(zip(TOKENS, row[4:]))}
-                    db.execute("UPDATE calls SET usd=? WHERE key=?", (cost(call, prices[row[1]]), row[0]))
+                    db.execute("UPDATE calls SET usd=?, price=? WHERE key=?", (cost(call, price), json.dumps(price), row[0]))
             db.execute("INSERT OR REPLACE INTO reading VALUES(1,?)", (now,))
+            db.execute("DELETE FROM failure")
+    except UnreadableLog as error:
+        with db:
+            db.execute("INSERT OR REPLACE INTO failure VALUES(1,?,?)", (now, str(error)))
+        raise
     finally:
         db.close()
     return new
@@ -124,19 +155,21 @@ def month_start(now):
 
 def spent(role, now, state=None):
     path = (state or STATE) / role / "calls.sqlite3"
-    row = {"role": role, "usd": None, "calls": None, "unpriced": None, "read_at": None, "current": False}
+    row = {"role": role, "usd": None, "calls": None, "unpriced": None, "read_at": None, "failed": None, "current": False}
     try:
         db = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
         try:
             row["usd"], row["calls"], row["unpriced"] = db.execute(
                 "SELECT COALESCE(SUM(usd),0), COUNT(*), COUNT(*)-COUNT(usd) FROM calls WHERE at>=?", (month_start(now),)).fetchone()
             reading = db.execute("SELECT at FROM reading").fetchone()
+            failure = db.execute("SELECT at, why FROM failure").fetchone()
         finally:
             db.close()
     except sqlite3.Error as error:
         return {**row, "usd": None, "calls": None, "unpriced": None, "problem": f"no readable record ({error})"}
     row["read_at"] = reading[0] if reading else None
-    row["current"] = bool(reading) and 0 <= now - reading[0] <= OLD_AFTER_S and not row["unpriced"]
+    row["failed"] = {"at": failure[0], "why": failure[1]} if failure else None
+    row["current"] = bool(reading) and 0 <= now - reading[0] <= OLD_AFTER_S and not row["unpriced"] and not failure
     return row
 
 
@@ -166,6 +199,8 @@ def show(now, as_json, state=None):
             else:
                 old = not 0 <= now - r["read_at"] <= OLD_AFTER_S
                 line += f"; {'OLD, last read' if old else 'read'} {eastern(r['read_at'])}"
+            if r["failed"]:
+                line += f"; TOO LOW: the reading of {eastern(r['failed']['at'])} failed ({r['failed']['why']})"
             print(line)
     return 0 if all(r["current"] for r in rows) else 1
 

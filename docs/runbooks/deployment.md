@@ -125,6 +125,22 @@ back in reverse order, and restarts the daemons and timers that were running. It
 each unit's state. Anything not as it was, including a unit it could not stop, is listed under
 "restoring it is INCOMPLETE", together with the backup directory to inspect.
 
+## When `crewctl spend` says that a reading failed
+
+It names the log and what is wrong with it. The last good figure stays, and nothing that the role has used
+since is in it. The record reads on by itself once the log is readable, and catches up with all that came
+meanwhile. Repair it within 30 days, because Claude Code deletes its logs after that.
+
+For "line N is damaged", look at the line, and then take it out. That keeps the log as it was beside it, as
+`….jsonl.damaged`, which nothing here reads:
+
+```bash
+ssh ROLE@spark "sed -n 'Np' LOG | cut -c1-300"
+ssh ROLE@spark "sed -i.damaged 'Nd' LOG"
+```
+
+If the line held a model call, that call isn't counted anywhere. The provider's page has it.
+
 ## Stored state
 
 Rollback is code-only. Campaign state, keys, budgets and provider reservations are never rewound. A
