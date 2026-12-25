@@ -7,9 +7,13 @@ still raise buzz_acp's own level when the manifest asks.
 """
 
 import json
+import os
 import re
 import subprocess
 from pathlib import Path
+
+import pytest
+import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
 LAUNCHER = ROOT / "infrastructure" / "spark" / "bin" / "launch-role.sh"
@@ -68,14 +72,94 @@ def test_an_explicit_level_still_wins():
     assert out == "info"
 
 
-def test_claude_code_keeps_its_session_logs_for_more_than_a_year(tmp_path):
-    # Without the setting it deletes them after 30 days: Dallas's oldest on 2026-12-24 was from 16 December.
+# ---- how long Claude Code keeps its session logs ---------------------------------------------
+# It deletes them after 30 days by itself, and Dallas's oldest on 2026-12-24 was from 16 December.
+
+def _keep_logs(home, days="400"):
+    """Run the launcher's own lines for keep_logs_days, as the role would."""
     lines = LAUNCHER.read_text().splitlines()
-    start = next(i for i, l in enumerate(lines) if l.strip() == 'mkdir -p "$HOME/.claude"')
-    branch = next(l.strip() for l in reversed(lines[:start]) if l.strip().startswith(("if [[ \"$PROVIDER\"", "else", "elif")))
+    start = next(i for i, l in enumerate(lines) if l.strip() == 'KEEP_LOGS_DAYS="$(yaml_agent keep_logs_days)"')
+    branch = next(l.strip() for l in reversed(lines[:start]) if l.strip().startswith(('if [[ "$PROVIDER"', "else", "elif")))
     assert branch == 'if [[ "$PROVIDER" == "anthropic" ]]; then'
-    (tmp_path / ".claude").mkdir()
-    (tmp_path / ".claude/settings.json").write_text("left over")
-    subprocess.run(["bash", "-euc", "\n".join(lines[start:start + 3])], check=True, env={"PATH": "/usr/bin:/bin", "HOME": str(tmp_path)})
+    end = lines.index("      fi", start)
+    script = (f'ROLE=dallas\ndie() {{ echo "launch-$ROLE: $*" >&2; exit 1; }}\nyaml_agent() {{ printf %s "{days}"; }}\n'
+              + "\n".join(lines[start:end + 1]) + "\necho started")
+    return subprocess.run(["bash", "-euo", "pipefail", "-c", script], capture_output=True, text=True,
+                          env={"PATH": os.environ["PATH"], "HOME": str(home)})
+
+
+def _settings(home, text):
+    path = home / ".claude/settings.json"
+    path.parent.mkdir()
+    path.write_bytes(text if isinstance(text, bytes) else text.encode())
+    path.chmod(0o600)
+    return path
+
+
+def test_the_logs_are_kept_where_there_are_no_settings_yet(tmp_path):
+    assert _keep_logs(tmp_path).stdout == "started\n"
     assert json.loads((tmp_path / ".claude/settings.json").read_text()) == {"cleanupPeriodDays": 400}
     assert [p.name for p in (tmp_path / ".claude").iterdir()] == ["settings.json"]
+
+
+@pytest.mark.parametrize("before", [{}, {"cleanupPeriodDays": 30}], ids=["not set", "set to 30"])
+def test_every_other_setting_stays_as_it_is(tmp_path, before):
+    """Review of #118 at 2be1b65: permissions and the language were lost."""
+    others = {"permissions": {"deny": ["Bash(rm:*)", "Read(.env)"], "allow": ["Bash(git log:*)"]}, "language": "français",
+              "hooks": {"PreToolUse": [{"matcher": "Bash", "hooks": [{"type": "command", "command": "/usr/bin/true"}]}]},
+              "env": {"A": "1"}, "a setting nobody knows": [1, 2.5, None, True]}
+    path = _settings(tmp_path, json.dumps({**before, **others}))
+    assert _keep_logs(tmp_path).stdout == "started\n"
+    after = json.loads(path.read_text())
+    assert after.pop("cleanupPeriodDays") == 400
+    assert after == others and list(after) == list(others)
+    assert path.stat().st_mode & 0o777 == 0o600
+    assert [p.name for p in path.parent.iterdir()] == ["settings.json"]
+
+
+def test_settings_that_already_say_so_are_not_written_again(tmp_path):
+    path = _settings(tmp_path, '{"language":"en",   "cleanupPeriodDays":400}')
+    was = path.stat()
+    assert _keep_logs(tmp_path).stdout == "started\n"
+    assert (path.stat().st_ino, path.stat().st_mtime_ns) == (was.st_ino, was.st_mtime_ns)
+
+
+@pytest.mark.parametrize("text", ["", "left over", '{"permissions": {"deny": ["Bash(rm:*)"]}', '{"language": "en",}', "[]", "null",
+                                  '"a"', b'{"language": "\xff"}'])
+def test_settings_that_cannot_be_understood_are_left_alone_and_the_role_does_not_start(tmp_path, text):
+    path = _settings(tmp_path, text)
+    r = _keep_logs(tmp_path)
+    assert r.returncode == 1 and "started" not in r.stdout
+    assert ".claude/settings.json: " in r.stderr and "Traceback" not in r.stderr
+    assert "launch-dallas: Claude Code's settings were left as they are" in r.stderr
+    assert path.read_bytes() == (text if isinstance(text, bytes) else text.encode())
+    assert [p.name for p in path.parent.iterdir()] == ["settings.json"]
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root writes anywhere")
+def test_settings_that_cannot_be_written_are_left_whole(tmp_path):
+    path = _settings(tmp_path, '{"language": "en"}')
+    path.parent.chmod(0o500)
+    try:
+        r = _keep_logs(tmp_path)
+        assert r.returncode == 1 and "Permission denied" in r.stderr and "Traceback" not in r.stderr and path.read_text() == '{"language": "en"}'
+    finally:
+        path.parent.chmod(0o700)
+
+
+def test_a_role_without_the_setting_keeps_its_settings_untouched(tmp_path):
+    assert _keep_logs(tmp_path, days="").stdout == "started\n"
+    assert not (tmp_path / ".claude").exists()
+
+
+@pytest.mark.parametrize("days", ["0", "-1", "a year", "1.5"])
+def test_only_a_number_of_days_is_one(tmp_path, days):
+    r = _keep_logs(tmp_path, days)
+    assert r.returncode == 1 and "is not a number of days" in r.stderr
+    assert not (tmp_path / ".claude").exists()
+
+
+def test_the_logs_of_dallas_alone_are_kept_for_400_days():
+    agents = yaml.safe_load((LAUNCHER.parents[3] / "crew/manifest.yaml").read_text())["agents"]
+    assert {role: a["keep_logs_days"] for role, a in agents.items() if "keep_logs_days" in a} == {"dallas": 400}
+    assert agents["dallas"]["harness"] == "claude-agent-acp"  # the launcher reads it for no other harness

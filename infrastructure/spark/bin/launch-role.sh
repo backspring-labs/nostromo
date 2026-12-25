@@ -518,12 +518,36 @@ GEMINI
       # 2026-10-03 by token-report.sh, which prints the model the API recorded). ANTHROPIC_MODEL does
       # not depend on the adapter's list.
       if [[ -n "$PINNED" ]]; then export ANTHROPIC_MODEL="$PINNED"; fi
-      # Keep the session logs for 400 days. Claude Code deletes them after 30 unless it is told otherwise, and what
-      # was said in a turn is evidence for the commissioning exercises (issue #115). Codex has deleted none. The file
-      # is written whole at every start, like Codex's: the launcher is the record.
-      mkdir -p "$HOME/.claude"
-      echo '{"cleanupPeriodDays": 400}' > "$HOME/.claude/settings.json.new"
-      mv -f "$HOME/.claude/settings.json.new" "$HOME/.claude/settings.json"
+      # How long the role's session logs are kept. Claude Code deletes them after 30 days unless its settings say
+      # otherwise. Only that one setting is changed. Whatever else the file holds stays, and a file that can't be
+      # understood is left alone and the role doesn't start: its other settings would be lost, or not be in force.
+      KEEP_LOGS_DAYS="$(yaml_agent keep_logs_days)"
+      if [[ -n "$KEEP_LOGS_DAYS" ]]; then
+        [[ "$KEEP_LOGS_DAYS" =~ ^[1-9][0-9]*$ ]] || die "keep_logs_days '$KEEP_LOGS_DAYS' in the manifest is not a number of days"
+        python3 -I - "$HOME/.claude/settings.json" "$KEEP_LOGS_DAYS" <<'PY' || die "Claude Code's settings were left as they are; correct them, then start $ROLE again"
+import json, os, shutil, sys
+path, days = os.path.realpath(sys.argv[1]), int(sys.argv[2])
+try:
+    try:
+        with open(path, encoding="utf-8") as f:
+            settings = json.load(f)
+    except FileNotFoundError:
+        settings = {}
+    if not isinstance(settings, dict):
+        raise ValueError("it is not a JSON object")
+    if settings.get("cleanupPeriodDays") != days:
+        settings["cleanupPeriodDays"] = days
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path + ".new", "w", encoding="utf-8") as f:
+            json.dump(settings, f, indent=2, ensure_ascii=False)
+            f.write("\n")
+        if os.path.exists(path):
+            shutil.copymode(path, path + ".new")
+        os.replace(path + ".new", path)
+except (OSError, ValueError) as error:
+    sys.exit(f"{path}: {error}")
+PY
+      fi
     else
       # codex-acp advertises two ACP auth methods — `api-key` and `chat-gpt` — and the key is only
       # "the fallback API key used when the API-key auth method is selected". Setting the key alone
