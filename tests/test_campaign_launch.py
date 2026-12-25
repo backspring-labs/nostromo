@@ -642,6 +642,54 @@ def test_an_approved_optional_field_that_comes_back_changed_starts_nothing(world
     assert [path for _, path, _ in api.writes] == ["/api/v1/campaigns"]
 
 
+def launch_with(world, part, field, approved, rendered):
+    """A launch whose approval has `approved` in one field, where SquadOps then renders `rendered`."""
+    broker, api, _, _ = world
+    spec = copy.deepcopy(DEFINITION)
+    spec[part][field] = approved
+    api.rendering = change(part, field, rendered)
+    broker.approve({"name": "typed", "definition": spec, "channel": CHANNEL, "thread": THREAD})
+    rpc(broker, "mother", "launch", {"definition": "typed", "reason": "what JSON tells apart"}, request_id="typed-launch")
+    return lambda: rpc(broker, "owner", "launch-status", {"launch": "typed-launch"})
+
+
+@pytest.mark.parametrize("part, field, approved, rendered", [
+    ("objective", "target_accepted_increments", 1, True),  # the outside review's case
+    ("objective", "target_accepted_increments", True, 1),
+    ("policy", "a_number", 0, False), ("policy", "a_number", 1.0, True), ("policy", "a_switch", False, 0), ("policy", "a_switch", True, 1.0),
+    ("policy", "a_list", [1, 0], [True, 0]), ("policy", "a_list", [[2, 1]], [[2, True]]),
+    ("policy", "an_object", {"n": 1}, {"n": True}), ("policy", "an_object", {"in": {"n": False}}, {"in": {"n": 0}}),
+    ("policy", "an_object", {"list": [{"n": 1}]}, {"list": [{"n": True}]}), ("policy", "a_list", [{"n": 0}], [{"n": False}]),
+    # Inside a list nothing may be added, not even null, and nothing may be missing.
+    ("policy", "a_list", [{"n": 1}], [{"n": 1, "added_later": None}]), ("policy", "a_list", [{"n": 1, "m": None}], [{"n": 1}]),
+    ("policy", "a_list", [1, 2], [1]), ("policy", "a_list", [1], [1, 2]), ("policy", "a_list", [1], {"0": 1}),
+])
+def test_true_is_never_taken_for_a_number_nor_a_number_for_true(world, part, field, approved, rendered):
+    """Python has 1 == True, also inside a list or an object. The owner approved the one and not the other."""
+    broker, api, clock, restart = world
+    launched = launch_with(world, part, field, approved, rendered)
+    tick(broker)
+    tick(restart())  # its own receipt, read again
+    assert launched()["state"] == "creating"
+    assert launched()["diagnostic"]["reason"] == "runtime campaign does not match the approved launch"
+    clock[0] += LAUNCH_SECONDS + 1
+    tick(restart())
+    assert launched()["state"] == "blocked"
+    assert [path for _, path, _ in api.writes] == ["/api/v1/campaigns"]
+    assert api.campaigns[launched()["campaign"]]["state"] == "draft"
+
+
+@pytest.mark.parametrize("approved, rendered", [
+    (1, 1.0), (1800.0, 1800), (True, True), (False, False), ([1, 2.0, True], [1.0, 2, True]),
+    ({"n": 0, "on": False}, {"n": 0.0, "on": False}), ([{"n": 3.0}], [{"n": 3}]), ({"list": [{"n": 1}]}, {"list": [{"n": 1.0}]}),
+])
+def test_a_whole_number_is_the_same_with_or_without_a_decimal_point(world, approved, rendered):
+    launched = launch_with(world, "policy", "a_setting", approved, rendered)
+    tick(world[0])
+    tick(world[0])
+    assert launched()["state"] == "started"
+
+
 def test_squadopss_own_answer_to_a_creation_is_the_approved_campaign(world):
     """What SquadOps's code answered to the creation its own tests send, kept as a fixture (its source
     is in the file). The stand-in above is written by hand, and this is what it stands in for."""
