@@ -319,7 +319,7 @@ def evaluate(t: dict | None, unit: dict, now: float, journal_ok: bool, relay_ok:
     if not unit["active"]:
         if unit.get("paused"):
             return "paused", unit["paused"]
-        return "unreachable", "enabled and not paused, but its harness is not running"
+        return "unreachable", unit.get("why_down") or "enabled and not paused, but its harness is not running"
     t = t or new_tracker("", now)
     if t["log_level"] and "buzz_acp=debug" not in t["log_level"]:
         return "unwatched", f"its harness logs at {t['log_level']}, which records none of the signal's lines"
@@ -606,7 +606,8 @@ def unit_status(role: str, local: bool) -> tuple[dict | None, float | None, str]
     try:
         proc = subprocess.run(["systemctl", "show", f"nostromo@{role}", "--timestamp=unix",
                                "-p", "ActiveState", "-p", "UnitFileState", "-p", "ActiveEnterTimestamp",
-                               "-p", "InvocationID"], capture_output=True, text=True, timeout=READ_TIMEOUT)
+                               "-p", "InvocationID", "-p", "ExecMainStatus"], capture_output=True, text=True,
+                              timeout=READ_TIMEOUT)
     except (OSError, subprocess.SubprocessError) as e:
         log(f"unit status for {role} unreadable: {e}")
         return None, None, ""
@@ -626,7 +627,11 @@ def unit_status(role: str, local: bool) -> tuple[dict | None, float | None, str]
     stamp = show.get("ActiveEnterTimestamp", "")  # "@1797820627" with --timestamp=unix
     if active and re.fullmatch(r"@\d+", stamp) and int(stamp[1:]) > 0:
         started = float(stamp[1:])
-    return {"enabled": enabled, "active": active, "paused": paused}, started, show.get("InvocationID", "")
+    unit = {"enabled": enabled, "active": active, "paused": paused}
+    if not active and not local and show.get("ExecMainStatus") == "75":  # turn-limit's "stay down"
+        unit["why_down"] = (f"stopped by turn-limit, which holds a turn to its limit in dollars; `crewctl logs {role}` "
+                            f"has the amount, and `crewctl start {role}` brings it back")
+    return unit, started, show.get("InvocationID", "")
 
 
 def read_journal(role: str, tracker: dict | None, started: float, invocation: str) -> list | None:

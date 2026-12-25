@@ -1327,6 +1327,21 @@ def test_paused_disabled_and_unwatched_roles_post_nothing_and_close_nothing():
     assert outbox == []
 
 
+@pytest.mark.parametrize("active, local, status, why", [
+    ("inactive", False, "75", True), ("inactive", False, "0", False), ("inactive", True, "75", False), ("active", False, "75", False)])
+def test_a_role_that_its_turn_s_limit_stopped_is_unreachable_and_says_why(monkeypatch, tmp_path, active, local, status, why):
+    monkeypatch.setattr(cw, "BUDGET_STATE", tmp_path)
+    monkeypatch.setattr(cw, "MODE_FILE", tmp_path / "mode")
+    _systemctl(monkeypatch, f"ActiveState={active}\nUnitFileState=enabled\nActiveEnterTimestamp=@1797820627\n"
+                            f"InvocationID=d2bd\nExecMainStatus={status}\n")
+    unit = cw.unit_status("ripley", local)[0]
+    assert ("why_down" in unit) == why
+    if active == "inactive":
+        state, evidence = cw.evaluate(None, unit, T0, True, True)
+        assert state == "unreachable"
+        assert ("stopped by turn-limit" in evidence and "`crewctl start ripley`" in evidence) == why
+
+
 def test_an_enabled_unpaused_role_that_is_not_running_is_unreachable():
     assert cw.evaluate(None, {"enabled": True, "active": False, "paused": None}, T0, True, True)[0] == "unreachable"
 

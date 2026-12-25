@@ -25,7 +25,6 @@ A model without a price is kept without one, and `show` says that the total is t
 """
 import argparse
 import datetime
-import glob
 import json
 import os
 import pwd
@@ -39,7 +38,7 @@ import yaml
 
 ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT))
-from runtime.budget.calls import TOKENS, UnreadableLog, claude_calls, codex_calls, cost  # noqa: E402
+from runtime.budget.calls import LOGS, TOKENS, UnreadableLog, changed, claude_calls, codex_calls, cost  # noqa: E402
 from runtime.campaigns.usage import observed  # noqa: E402
 
 STATE = Path(os.environ.get("NOSTROMO_SPEND_STATE", "/opt/nostromo/state/spend"))
@@ -75,18 +74,13 @@ def review(path):
 
 def found(agent, home, since, now):
     """Every call in the role's logs that changed after `since`: (key, time, kind, call)."""
-    def changed(pattern):
-        return sorted(p for p in glob.glob(str(home / pattern)) if os.path.getmtime(p) >= since)
-    if agent["harness"] == "codex-acp":
-        for path in changed(".codex/sessions/*/*/*/rollout-*.jsonl"):
-            for key, at, call in named(path, home, codex_calls(path, Path(path).stem, agent.get("model", "?"), now)):
-                yield key, at, "turn", call
-    else:
-        for path in changed(".claude/projects/*/*.jsonl"):
-            for key, at, call in named(path, home, claude_calls(path, now)):
-                yield key, at, "turn", call
+    for path in changed(home, LOGS[agent["harness"]], since):
+        calls = (codex_calls(path, Path(path).stem, agent.get("model", "?"), now) if agent["harness"] == "codex-acp"
+                 else claude_calls(path, now))
+        for key, at, call in named(path, home, calls):
+            yield key, at, "turn", call
     # A Campaign's review is one call by its own worker, outside the harness, with its own record.
-    for path in changed(".local/state/nostromo-reviews/job_*.json"):
+    for path in changed(home, [".local/state/nostromo-reviews/job_*.json"], since):
         for key, at, call in named(path, home, review(path)):
             yield key, at, "review", call
 

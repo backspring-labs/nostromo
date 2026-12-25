@@ -108,3 +108,16 @@ def test_a_call_that_codex_logged_twice_is_counted_once(tmp_path):
     assert r.returncode == 0, r.stderr
     total = next(line for line in r.stdout.splitlines() if line.startswith("total since"))
     assert total.split()[3:5] == ["1", "100K"] and total.endswith("$  0.40"), total
+
+
+def test_a_helper_agent_s_calls_are_in_the_report(tmp_path):
+    # Claude Code keeps a helper agent's log a folder deeper than the session's.
+    for name, mid in (("x.jsonl", "msg_1"), ("x/subagents/agent-a0d3.jsonl", "msg_2")):
+        log = tmp_path / ".claude/projects/-home-dallas-src" / name
+        log.parent.mkdir(parents=True, exist_ok=True)
+        log.write_text(json.dumps({"timestamp": "2026-12-24T15:00:00.000Z", "type": "assistant", "message": {
+            "id": mid, "model": "claude-opus-5-5", "usage": {"input_tokens": 100000, "output_tokens": 0}}}) + "\n")
+    r = report(tmp_path, "dallas")
+    assert r.returncode == 0, r.stderr
+    total = next(line for line in r.stdout.splitlines() if line.startswith("total since"))
+    assert total.split()[3] == "2" and total.endswith("$  0.80"), total

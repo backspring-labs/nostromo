@@ -9,7 +9,7 @@
 #
 # Reads whichever harness the role runs (crew/manifest.yaml):
 #   codex-acp         ~/.codex/sessions/**/rollout-*.jsonl    (Ripley, Parker)
-#   claude-agent-acp  ~/.claude/projects/*/*.jsonl            (Dallas)
+#   claude-agent-acp  ~/.claude/projects/*/*.jsonl            (Dallas; a helper agent has a row of its own)
 # Every call re-sends the session so far, so cost tracks calls x context, not the length of the
 # answer: "peak ctx" is the largest context one call re-sent, "big out" the largest tool output that
 # then rode along on every later call. Each session row also names the model the API actually ran —
@@ -174,14 +174,13 @@ def parse_claude(f):
     return (first_ts or "")[:16].replace("T", " "), sess, turns
 
 if harness == "codex-acp":
-    pattern, parse = "~/.codex/sessions/*/*/*/rollout-*.jsonl", parse_codex
+    parse = parse_codex
 elif harness == "claude-agent-acp":
-    pattern, parse = "~/.claude/projects/*/*.jsonl", parse_claude
+    parse = parse_claude
 else:
     print(f"{role} runs {harness}: not a metered harness this reads (local and subscription roles bill no tokens)")
     sys.exit(0)
-files = sorted((f for f in glob.glob(os.path.expanduser(pattern)) if os.path.getmtime(f) >= cutoff),
-               key=os.path.getmtime)
+files = sorted(shared.changed(os.path.expanduser("~"), shared.LOGS[harness], cutoff), key=os.path.getmtime)
 entries = [(f, parse) for f in files]
 worker_files = sorted(f for f in glob.glob(os.path.expanduser("~/.local/state/nostromo-reviews/job_*.json"))
                       if os.path.getmtime(f) >= cutoff)

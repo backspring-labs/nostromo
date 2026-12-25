@@ -138,6 +138,16 @@ TURN_DURATION="${NOSTROMO_TURN_DURATION:-$(yaml_agent max_turn_duration)}"
 : "${TURN_DURATION:=7200}"
 IDLE_TIMEOUT="${NOSTROMO_IDLE_TIMEOUT:-$(yaml_agent idle_timeout)}"
 : "${IDLE_TIMEOUT:=600}"
+# What one turn may cost, in dollars, for a metered role that has a limit. turn-limit then runs the harness and
+# stops the role past it: see there. One worker, because the limit counts everything the role spends as one turn's
+# (it is buzz-acp's default, but BUZZ_ACP_AGENTS could change it).
+MAX_TURN_USD="$(yaml_agent max_turn_usd)"
+TURN_LIMIT=()
+if [[ -n "$MAX_TURN_USD" ]]; then
+  [[ "$MAX_TURN_USD" =~ ^[0-9]+(\.[0-9]+)?$ ]] || die "max_turn_usd '$MAX_TURN_USD' in the manifest is not an amount in dollars"
+  TURN_LIMIT=("$REPO/infrastructure/spark/bin/turn-limit" "$ROLE" "$MAX_TURN_USD")
+  [[ -x "${TURN_LIMIT[0]}" ]] || die "${TURN_LIMIT[0]} is not executable, and $ROLE has a limit per turn"
+fi
 
 # Session rotation. buzz-acp defaults to 0 — never rotate, only on MaxTokens/MaxTurnRequests — so an
 # ACP session accumulates its whole transcript and re-sends it every turn. The 12-message channel
@@ -392,7 +402,7 @@ launch-$ROLE: resolved configuration
   harness         $HARNESS + buzz-dev-mcp (shell, read_file, str_replace, todo, view_image)
   provider        $PROVIDER${PROVIDER_KEY:+  (key: $PROVIDER_KEY, contents never shown)}
   model           ${MODEL_ID}${MODEL_VIA:+  via $MODEL_VIA}
-  turn limits     $([[ "$HARNESS" == "buzz-agent" ]] && echo "${NOSTROMO_MAX_ROUNDS:-$MAX_ROUNDS} rounds, " )${TURN_DURATION}s wall clock, ${IDLE_TIMEOUT}s idle
+  turn limits     $([[ "$HARNESS" == "buzz-agent" ]] && echo "${NOSTROMO_MAX_ROUNDS:-$MAX_ROUNDS} rounds, " )${TURN_DURATION}s wall clock, ${IDLE_TIMEOUT}s idle$([[ -n "$MAX_TURN_USD" ]] && echo ", \$$MAX_TURN_USD")
   session         $([[ "$TURNS_PER_SESSION" == 0 ]] && echo "never rotates" || echo "rotates every $TURNS_PER_SESSION turns")
   effort          ${EFFORT_LEVEL:-adapter default}
   session scope   ${SESSION_POLICY:-channel (one session for every topic)}
@@ -714,13 +724,14 @@ when you need a decision only the owner can make.
 RESOLVED
 } > "$RESOLVED_PROMPT"
 
-# A local role never expands to multiple workers through an inherited environment override.
-LOCAL_WORKER_ARG=()
-[[ -n "$LOCAL_PROVIDER" ]] && LOCAL_WORKER_ARG=(--agents 1)
+# A local role never expands to multiple workers through an inherited environment override, and neither does one
+# with a limit per turn.
+ONE_WORKER_ARG=()
+[[ -n "$LOCAL_PROVIDER" || -n "$MAX_TURN_USD" ]] && ONE_WORKER_ARG=(--agents 1)
 
 # exec, so the process this script starts is the process a supervisor will later watch and signal.
-exec buzz-acp \
-  ${LOCAL_WORKER_ARG[@]+"${LOCAL_WORKER_ARG[@]}"} \
+exec ${TURN_LIMIT[@]+"${TURN_LIMIT[@]}"} buzz-acp \
+  ${ONE_WORKER_ARG[@]+"${ONE_WORKER_ARG[@]}"} \
   --agent-command "$AGENT_CMD" ${AGENT_ARGS[@]+"${AGENT_ARGS[@]}"} \
   --mcp-command buzz-dev-mcp \
   --agent-owner "$OWNER_PUB" \

@@ -151,3 +151,23 @@ def test_failed_stop_keeps_counted_guard_and_returns_failure(ctl, mode_host, mon
     assert mode_file.read_text() == "counted\n"
     assert len(calls) == 2
     assert all("stop FAILED" in value for value in json.loads(capsys.readouterr().out)["roles"].values())
+
+
+@pytest.mark.parametrize("role, status, active, said", [
+    ("ripley", "75", "inactive", True),   # turn-limit stopped it
+    ("ripley", "75", "active", False),    # and somebody started it again
+    ("ripley", "0", "inactive", False),   # stopped by hand
+    ("mother", "75", "inactive", False),  # a local role in counted mode
+])
+def test_status_says_when_a_turn_s_limit_stopped_a_role(ctl, monkeypatch, tmp_path, capsys, role, status, active, said):
+    def systemctl(*args, **_):
+        out = {"show": f"LoadState=loaded\nMainPID=0\nExecMainStatus={status}\n" if "-pExecMainStatus" in args else "",
+               "is-active": active, "is-enabled": "enabled"}[args[0]]
+        return SimpleNamespace(returncode=0, stderr="", stdout=out)
+    monkeypatch.setitem(ctl, "systemctl", systemctl)
+    monkeypatch.setitem(ctl, "BUDGET_STATE", tmp_path)
+    assert ctl["cmd_status"](SimpleNamespace(role=role, json=False), ctl["agents"]()) == 0
+    out = capsys.readouterr().out
+    assert (f"stopped: a turn passed its limit in dollars (crewctl logs {role}); crewctl start {role}" in out) == said
+    ctl["cmd_status"](SimpleNamespace(role=role, json=True), ctl["agents"]())
+    assert json.loads(capsys.readouterr().out)["crew"][0]["turn_limit"] is said

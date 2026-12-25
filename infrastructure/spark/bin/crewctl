@@ -148,7 +148,7 @@ def systemctl(*args, check=False):
 
 def unit_state(role):
     props = ["LoadState", "ActiveState", "SubState", "MainPID", "NRestarts",
-             "ActiveEnterTimestamp", "MemoryCurrent", "MemoryMax"]
+             "ActiveEnterTimestamp", "MemoryCurrent", "MemoryMax", "ExecMainStatus"]
     r = systemctl("show", unit(role), *[f"-p{p}" for p in props])
     kv = dict(l.split("=", 1) for l in r.stdout.splitlines() if "=" in l)
     enabled = systemctl("is-enabled", unit(role)).stdout.strip() or "unknown"
@@ -170,6 +170,7 @@ def unit_state(role):
         "since": kv.get("ActiveEnterTimestamp") or None,
         "memory_bytes": num(kv.get("MemoryCurrent")),
         "memory_max_bytes": num(kv.get("MemoryMax")),
+        "exit_status": num(kv.get("ExecMainStatus")),
     }
 
 
@@ -277,7 +278,10 @@ def cmd_status(args, roles):
     rows = []
     for r in want:
         until, why = budget_pause(r)
-        rows.append({"role": r, **unit_state(r), "paused_until": until, "paused_for": why})
+        state = unit_state(r)
+        # 75 is the exit for "stay down": a local role's in counted mode, turn-limit's for the others.
+        limited = state["exit_status"] == 75 and state["active"] == "inactive" and not is_local(roles[r])
+        rows.append({"role": r, **state, "paused_until": until, "paused_for": why, "turn_limit": limited})
     if args.json:
         print(json.dumps({"crew": rows}, indent=2))
         return 0
@@ -287,7 +291,9 @@ def cmd_status(args, roles):
               f"{(r['pid'] or '-'):>8}{r['restarts']:>10}  {(r['since'] or '-')[:24]}"
               + (f"  paused by budget-watch until {r['paused_until']}" if r["paused_until"] else "")
               + ("  paused by budget-watch: the API refused its model — until its configuration changes"
-                 if r["paused_for"] == "model" else ""))
+                 if r["paused_for"] == "model" else "")
+              + (f"  stopped: a turn passed its limit in dollars (crewctl logs {r['role']}); crewctl start {r['role']}"
+                 if r["turn_limit"] else ""))
     return 0
 
 

@@ -1,6 +1,7 @@
 """What each model call used, read from a harness's own session log, and what it cost.
 
-Used by spend-record, which keeps the figures, and by token-report.sh, which prints them.
+Used by spend-record, which keeps the figures, by token-report.sh, which prints them, and by turn-limit,
+which stops a role whose open turn costs too much (turns.py).
 token-report.sh sends this file to the Spark ahead of its own script, so it holds functions only: it
 imports nothing outside the standard library and does nothing when loaded.
 
@@ -9,15 +10,25 @@ A call is a dict: model; input (all of it, cached and written included); cached;
 Claude geo and speed, which change the price.
 """
 import datetime
+import glob
 import json
 import os
 
+# Where each harness keeps its logs, below the role's home. Claude Code gives each helper agent a log of its
+# own, a folder deeper than the session's; Codex keeps a helper's beside the others.
+LOGS = {"codex-acp": (".codex/sessions/*/*/*/rollout-*.jsonl",),
+        "claude-agent-acp": (".claude/projects/*/*.jsonl", ".claude/projects/*/*/subagents/*.jsonl")}
 TOKENS = ("input", "cached", "write5", "write1h", "output", "reasoning")
 WRITTEN_WITHIN_S = 900  # a last line without its end is still being written only if the log changed this recently
 
 
 class UnreadableLog(ValueError):
     """A log says something this reader doesn't understand. Guessing would understate the spend."""
+
+
+def changed(home, patterns, since):
+    """The files below `home` that changed at `since` or later."""
+    return sorted(p for pattern in patterns for p in glob.glob(os.path.join(home, pattern)) if os.path.getmtime(p) >= since)
 
 
 def epoch(stamp):

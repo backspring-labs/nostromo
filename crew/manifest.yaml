@@ -143,6 +143,10 @@ agents:
     # session costs, which is what this cap was protecting.
     max_turns_per_session: 12
     max_turn_duration: 3600
+    # The most one turn may cost, in dollars; past it the role is stopped (turn-limit). The owner set $4 on
+    # 2026-12-24. The largest turn since the context limits of 3 October came to $2.79, with five messages in
+    # it: a message that arrives while she works joins the turn. To be set again after exercise A.
+    max_turn_usd: 4
     # Canary for thread scoping (buzz-acp ships `channel` so this can be rolled back without code).
     # Under `channel` every topic in the channel shares one accumulating session: her delegation
     # thread and her PR-review thread were one context, 19 turns deep, and a yes/no paid the input
@@ -199,6 +203,7 @@ agents:
     session_policy: thread
     idle_pool_sleep_s: 7200
     max_turn_duration: 3600
+    max_turn_usd: 4  # as Ripley's; Dallas's largest of five turns came to $0.61
     # Unset, he runs Opus at its default thinking depth on every turn including trivial ones.
     # Thinking bills as output. Measured against Ripley over the same window: fewer turns, under
     # half the tool calls, six times the CPU per turn — all of it parsing streamed thought.
