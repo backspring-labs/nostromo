@@ -158,12 +158,31 @@ def test_a_ready_squadops_reads_so_in_one_short_answer(broker):
 
 
 @pytest.mark.parametrize("status,seen", [("degraded", "READY"), ("recovering", "READY"), ("offline", "UNKNOWN"), (None, "READY"),
-                                         ("online", "UNKNOWN"), ("online", None)])
+                                         ("online", "UNKNOWN"), ("online", None),
+                                         # The two contradict each other: the first is the outside review's case.
+                                         ("online", "CRASHED"), ("online", "BLOCKED"), ("online", "STARTING"), ("online", "STOPPING"),
+                                         ("offline", "WORKING"), ("recovering", "WORKING"),
+                                         # A state that this doesn't know is never taken for a good one.
+                                         ("online", "A_LATER_STATE"), ("online", "ready"), ("online", ""), ("online", ["READY"])])
 def test_an_agent_that_takes_no_tasks_is_named(broker, status, seen):
     """After a restart SquadOps's stored "online" outlives a dead agent; its last heartbeat's age does not."""
     result = ready(broker, agents=("online", (status, seen)))
     assert result["every_agent_online"] is False
     assert result["agents_not_online"] == [{"agent_id": "agent-1", "runtime_status": status, "lifecycle_state": seen}]
+
+
+@pytest.mark.parametrize("seen", ["READY", "WORKING"])
+def test_an_agent_is_online_in_the_two_states_that_squadops_calls_so(broker, seen):
+    result = ready(broker, agents=("online", ("online", seen)))
+    assert result["every_agent_online"] is True and result["agents_not_online"] == []
+
+
+def test_an_agent_without_a_lifecycle_state_is_named(broker):
+    from types import SimpleNamespace
+    broker.api = SimpleNamespace(host=lambda: HOST, agents=lambda: [{"agent_id": "agent-0", "runtime_status": "online"}])
+    result = broker.handle("mother", {"command": "squadops-ready", "args": {}})
+    assert result["every_agent_online"] is False
+    assert result["agents_not_online"] == [{"agent_id": "agent-0", "runtime_status": "online", "lifecycle_state": None}]
 
 
 def test_no_agent_at_all_is_not_ready(broker):

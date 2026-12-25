@@ -213,9 +213,11 @@ class Broker:
             exact(args, set())
             agents = [a for a in (self.api.agents() or []) if isinstance(a, dict)]
             # Both of its words on an agent. The stored status is only put right by a sweep, which runs after a
-            # restart's first wait; the lifecycle state is read from the age of the last heartbeat.
+            # restart's first wait; the lifecycle state is what the agent's last heartbeat said, or UNKNOWN once that
+            # is old. The two can contradict each other, because SquadOps writes them apart. These two states are the
+            # ones that its own table (lifecycle_status.py) calls online: any other, a new one included, is not.
             away = [{k: a.get(k) for k in ("agent_id", "runtime_status", "lifecycle_state")} for a in agents
-                    if a.get("runtime_status") != "online" or a.get("lifecycle_state") in {None, "UNKNOWN"}]
+                    if a.get("runtime_status") != "online" or a.get("lifecycle_state") not in ("READY", "WORKING")]
             told = self.api.host()
             told = told if isinstance(told, dict) else {}
             host, box, engines = told.get("host") or {}, told.get("box") or {}, told.get("engines")
