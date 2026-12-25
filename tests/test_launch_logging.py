@@ -6,6 +6,7 @@ was: the relay refusing the NIP-AM turn metric. The filter must keep every targe
 still raise buzz_acp's own level when the manifest asks.
 """
 
+import json
 import re
 import subprocess
 from pathlib import Path
@@ -65,3 +66,16 @@ def test_an_explicit_level_still_wins():
     out = subprocess.run(["bash", "-c", f'{line}\nprintf "%s" "$NOSTROMO_LOG_LEVEL"'], capture_output=True,
                          text=True, check=True, env={"PATH": "/usr/bin:/bin", "NOSTROMO_LOG_LEVEL": "info"}).stdout
     assert out == "info"
+
+
+def test_claude_code_keeps_its_session_logs_for_more_than_a_year(tmp_path):
+    # Without the setting it deletes them after 30 days: Dallas's oldest on 2026-12-24 was from 16 December.
+    lines = LAUNCHER.read_text().splitlines()
+    start = next(i for i, l in enumerate(lines) if l.strip() == 'mkdir -p "$HOME/.claude"')
+    branch = next(l.strip() for l in reversed(lines[:start]) if l.strip().startswith(("if [[ \"$PROVIDER\"", "else", "elif")))
+    assert branch == 'if [[ "$PROVIDER" == "anthropic" ]]; then'
+    (tmp_path / ".claude").mkdir()
+    (tmp_path / ".claude/settings.json").write_text("left over")
+    subprocess.run(["bash", "-euc", "\n".join(lines[start:start + 3])], check=True, env={"PATH": "/usr/bin:/bin", "HOME": str(tmp_path)})
+    assert json.loads((tmp_path / ".claude/settings.json").read_text()) == {"cleanupPeriodDays": 400}
+    assert [p.name for p in (tmp_path / ".claude").iterdir()] == ["settings.json"]

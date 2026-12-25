@@ -518,6 +518,12 @@ GEMINI
       # 2026-10-03 by token-report.sh, which prints the model the API recorded). ANTHROPIC_MODEL does
       # not depend on the adapter's list.
       if [[ -n "$PINNED" ]]; then export ANTHROPIC_MODEL="$PINNED"; fi
+      # Keep the session logs for 400 days. Claude Code deletes them after 30 unless it is told otherwise, and what
+      # was said in a turn is evidence for the commissioning exercises (issue #115). Codex has deleted none. The file
+      # is written whole at every start, like Codex's: the launcher is the record.
+      mkdir -p "$HOME/.claude"
+      echo '{"cleanupPeriodDays": 400}' > "$HOME/.claude/settings.json.new"
+      mv -f "$HOME/.claude/settings.json.new" "$HOME/.claude/settings.json"
     else
       # codex-acp advertises two ACP auth methods — `api-key` and `chat-gpt` — and the key is only
       # "the fallback API key used when the API-key auth method is selected". Setting the key alone
