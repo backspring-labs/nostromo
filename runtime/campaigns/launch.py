@@ -14,6 +14,17 @@ NOTICE_LEASE_SECONDS = 180
 NOTICE_ATTEMPTS = 3
 
 
+def same(a, b):
+    """Equal as JSON is: 1 and 1.0 are, but true isn't 1. Python has them equal, inside a list or an object too."""
+    if isinstance(a, bool) or isinstance(b, bool):
+        return a is b
+    if isinstance(a, dict) and isinstance(b, dict):
+        return a.keys() == b.keys() and all(same(value, b[key]) for key, value in a.items())
+    if isinstance(a, list) and isinstance(b, list):
+        return len(a) == len(b) and all(map(same, a, b))
+    return a == b
+
+
 def as_approved(approved, rendered):
     """Whether SquadOps's rendering of an objective or a policy is the one the owner approved.
 
@@ -27,7 +38,7 @@ def as_approved(approved, rendered):
     launch (#101, row 1).
     """
     if not isinstance(approved, dict):
-        return rendered == approved
+        return same(approved, rendered)
     if not isinstance(rendered, dict):
         return False
     return (all(as_approved(value, rendered.get(key)) for key, value in approved.items()) and
