@@ -163,6 +163,8 @@ READ_DIFFERENTLY = {
     "a setting of its own that nobody wrote": change("policy", "unattended_resume", ["plan_gate"]),
     "a default of a new kind": change("objective", "added_later", "default"),
     "another work class": change("objective", "work_class", {"prd_tier": "core", "attendance": "unattended"}),
+    # Python has 1 == True. The outside review of the launch's own comparison found it, and this check shares that.
+    "true for an approved 1": change("objective", "target_accepted_increments", True),
     "another project": lambda body: {**checked(body), "project_id": "another"},
     "no objective": lambda body: {k: v for k, v in checked(body).items() if k != "objective"},
     "an answer that is no object": lambda body: [checked(body)],
