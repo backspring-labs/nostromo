@@ -505,9 +505,9 @@ def test_the_unit_keeps_a_role_down_after_the_guard_s_exit():
     assert f"RestartPreventExitStatus={tl.STAY_DOWN}" in unit and f"SuccessExitStatus={tl.STAY_DOWN}" in unit
 
 
-def test_ripley_and_dallas_have_the_owner_s_limit_and_nobody_else_has_one():
+def test_ripley_and_dallas_have_the_owner_s_limits_and_nobody_else_has_one():
     agents = yaml.safe_load((ROOT / "crew/manifest.yaml").read_text())["agents"]
-    assert {role: a["max_turn_usd"] for role, a in agents.items() if "max_turn_usd" in a} == {"ripley": 4, "dallas": 4}
+    assert {role: a["max_turn_usd"] for role, a in agents.items() if "max_turn_usd" in a} == {"ripley": 5, "dallas": 4}
 
 
 def test_the_pinned_harnesses_are_the_ones_whose_logs_were_tried():
