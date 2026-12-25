@@ -23,6 +23,7 @@ _loader = importlib.machinery.SourceFileLoader("turn_limit", str(BIN / "turn-lim
 _spec = importlib.util.spec_from_loader("turn_limit", _loader)
 tl = importlib.util.module_from_spec(_spec)
 _loader.exec_module(tl)
+from runtime.budget import turns  # noqa: E402
 from runtime.budget.calls import UnreadableLog  # noqa: E402
 from runtime.budget.turns import open_turn  # noqa: E402
 
@@ -70,12 +71,12 @@ class Codex:
     def message(self, at):
         self.write(at, "response_item", {"type": "message", "role": "user", "content": [{"type": "input_text", "text": "more"}]})
 
-    def helper(self):
-        """A helper agent's log: its own first line, then a copy of its parent's turns, as if they were new."""
+    def helper(self, at=T0 + 12.5):
+        """A helper agent's log: its own first line, then a copy of its parent's turns, all from its own beginning."""
         log = Codex(self.path.parents[5], self.path.stem[8:] + "-helper", parent=self.path.stem[8:])
-        log.write(T0 + 1, "session_meta", {"id": self.path.stem[8:]})
+        log.write(at, "session_meta", {"id": self.path.stem[8:]})
         for kind in ("task_started", "task_complete", "task_started", "task_started"):
-            log.write(T0 + 500, "event_msg", {"type": kind})
+            log.write(at, "event_msg", {"type": kind})
         return log
 
 
@@ -114,8 +115,15 @@ class Claude:
         self.write(at, "user", message={"role": "user", "content": [
             {"type": "text", "text": "[Request interrupted by user for tool use]"}]})
 
-    def helper(self):
-        return Claude(self.path.parents[3], "agent-a0d3", f"{self.path.stem}/subagents")
+    def helper(self, at=T0 + 12.5, name="agent-a0d3"):
+        log = Claude(self.path.parents[3], name, f"{self.path.stem}/subagents")
+        log.write(at, "user", message={"role": "user", "content": "help with this"})
+        return log
+
+    def report(self, at):
+        """Claude Code tells the agent that its helper is done, and the agent answers."""
+        self.write(at, "queue-operation", operation="enqueue", content="<task-notification>")
+        self.write(at, "user", promptSource="system", message={"role": "user", "content": [{"type": "text", "text": "done"}]})
 
 
 @pytest.fixture(params=[Codex, Claude], ids=["codex", "claude"])
@@ -200,12 +208,123 @@ def test_a_helper_agent_s_end_is_not_the_turn_s(log, tmp_path):
 
 
 def test_a_turn_that_waits_for_its_helper_still_runs(log, tmp_path):
-    """Claude Code ends an answer while a helper works, and answers again when the helper is done."""
+    """Claude Code ends an answer while a helper works, and answers again when the helper is done. Codex calls
+    the turn complete, and the helper works on."""
     log.begin(T0 + 10)
     log.call(T0 + 12)
     helper = log.helper()
     log.call(T0 + 14, last=True)
+    assert turn(log, tmp_path) == (10, 2, True)
     helper.call(T0 + 16)
+    assert turn(log, tmp_path) == (10, 3, True)
+    helper.call(T0 + 18, last=True)
+    assert turn(log, tmp_path) == (10, 4, False)
+
+
+def test_a_message_that_comes_while_a_helper_works_does_not_start_the_count_again(log, tmp_path):
+    """Review of #117 at 0bb8565: $5 became $1. claude-agent-acp itself says "injected" to such a message."""
+    log.begin(T0 + 10)
+    log.call(T0 + 12)
+    helper = log.helper()
+    helper.call(T0 + 13)
+    log.call(T0 + 14, last=True)
+    log.begin(T0 + 20)
+    assert turn(log, tmp_path) == (10, 3, True)
+    log.call(T0 + 22, last=True)
+    helper.call(T0 + 24)
+    log.begin(T0 + 30)
+    log.call(T0 + 32)
+    assert turn(log, tmp_path) == (10, 6, True)
+
+
+def test_the_first_message_after_the_helper_is_done_begins_a_turn(log, tmp_path):
+    log.begin(T0 + 10)
+    helper = log.helper()
+    log.call(T0 + 14, last=True)
+    helper.call(T0 + 16, last=True)
+    log.begin(T0 + 20)
+    log.call(T0 + 22)
+    assert turn(log, tmp_path) == (20, 1, True)
+
+
+def test_a_helper_that_is_given_more_to_do_works_again(log, tmp_path):
+    log.begin(T0 + 10)
+    helper = log.helper()
+    helper.call(T0 + 13, last=True)
+    helper.begin(T0 + 14)
+    log.call(T0 + 15, last=True)
+    log.begin(T0 + 20)
+    helper.call(T0 + 21)
+    assert turn(log, tmp_path) == (10, 3, True)
+
+
+def test_a_message_to_another_session_joins_the_turn_whose_helper_still_works(log, tmp_path):
+    log.begin(T0 + 10)
+    helper = log.helper()
+    log.call(T0 + 14, last=True)
+    other = type(log)(tmp_path, "b")
+    other.begin(T0 + 20)
+    other.call(T0 + 22, last=True)
+    helper.call(T0 + 24)
+    assert turn(log, tmp_path) == (10, 3, True)
+
+
+def test_a_cancelled_codex_turn_leaves_its_helper_working(tmp_path):
+    log = Codex(tmp_path)
+    log.begin(T0 + 10)
+    helper = log.helper()
+    log.cancel(T0 + 14)
+    log.begin(T0 + 15)
+    helper.call(T0 + 16)
+    assert turn(log, tmp_path) == (10, 1, True)
+
+
+def test_codex_begins_a_turn_only_after_the_last_one(tmp_path):
+    """Even if its log doesn't say how that one ended."""
+    log = Codex(tmp_path)
+    log.begin(T0 + 10)
+    log.call(T0 + 12)
+    log.begin(T0 + 20)
+    log.call(T0 + 22)
+    assert turn(log, tmp_path) == (20, 1, True)
+
+
+def test_a_cancelled_claude_turn_ends_its_helper(tmp_path):
+    """While the turn waits for the helper, only the helper's own log has the cancellation."""
+    log = Claude(tmp_path)
+    log.begin(T0 + 10)
+    helper = log.helper()
+    helper.call(T0 + 13)
+    log.call(T0 + 14, last=True)
+    helper.cancel(T0 + 16)
+    assert turn(log, tmp_path) == (10, 2, False)
+    log.begin(T0 + 17)
+    log.call(T0 + 18)
+    assert turn(log, tmp_path) == (17, 1, True)
+
+
+def test_a_helper_s_own_helper_counts_too(tmp_path):
+    log = Claude(tmp_path)
+    log.begin(T0 + 10)
+    helper, inner = log.helper(), log.helper(T0 + 13, "agent-b1e4")
+    helper.call(T0 + 14, last=True)
+    log.call(T0 + 15, last=True)
+    log.report(T0 + 16)
+    log.call(T0 + 17, last=True)
+    log.begin(T0 + 20)
+    inner.call(T0 + 21)
+    assert turn(log, tmp_path) == (10, 4, True)
+
+
+def test_a_message_that_comes_while_claude_answers_its_helper_s_report_is_part_of_the_turn(tmp_path):
+    log = Claude(tmp_path)
+    log.begin(T0 + 10)
+    helper = log.helper()
+    log.call(T0 + 14, last=True)
+    helper.call(T0 + 16, last=True)
+    log.report(T0 + 17)
+    log.begin(T0 + 18)
+    log.call(T0 + 20)
     assert turn(log, tmp_path) == (10, 3, True)
 
 
@@ -213,9 +332,30 @@ def test_a_helper_s_report_does_not_start_the_count_again(tmp_path):
     log = Claude(tmp_path)
     log.begin(T0 + 10)
     log.call(T0 + 12, last=True)
-    log.begin(T0 + 20, source="system")
+    log.report(T0 + 20)
     log.call(T0 + 22)
     assert turn(log, tmp_path) == (10, 2, True)
+
+
+@pytest.mark.parametrize("first", [True, False])
+def test_marks_and_costs_are_of_the_same_moment(log, tmp_path, monkeypatch, first):
+    """Review of #117 at 0bb8565: a last answer written between two readings of a log had its cost counted and
+    its end missed, so that a finished turn seemed to run."""
+    log.begin(T0 + 10)
+    log.call(T0 + 12)
+    real, opened = turns.lines, []
+
+    def lines(path, now):
+        opened.append(path)
+        if first:
+            log.call(T0 + 14, last=True)
+        records = list(real(path, now))
+        if not first:
+            log.call(T0 + 14, last=True)
+        return records
+    monkeypatch.setattr(turns, "lines", lines)
+    assert turn(log, tmp_path) == ((10, 2, False) if first else (10, 1, True))
+    assert len(opened) == 1
 
 
 @pytest.mark.parametrize("stop, over", [("end_turn", True), ("stop_sequence", True), ("refusal", True),
@@ -298,7 +438,7 @@ class Clock:
 
 @pytest.mark.parametrize("usd, running, stops", [(3.99, True, False), (4.0, True, False), (4.01, True, True), (9.0, False, False)])
 def test_only_a_running_turn_over_its_limit_is_stopped(usd, running, stops):
-    why = tl.watcher(4.0, lambda since: {}, lambda since: (since, usd, running), Clock())()
+    why = tl.watcher(4.0, lambda since: {}, lambda since: (since, usd, running), Clock(), lambda s: None)()
     assert (why is not None) == stops
     if stops:
         assert why == "the open turn has cost about $4.01, over its limit of $4.00"
@@ -373,6 +513,132 @@ def test_logs_that_cannot_even_be_listed_stop_the_role_too():
     assert "can't be read (OSError)" in look()
 
 
+def on_disk(log, home, clock, pause=lambda s: None):
+    """The watcher as main() makes it, over real logs with a limit of $4."""
+    return tl.watcher(4.0, lambda since: tl.grown(home, log.harness, since),
+                      lambda since: open_turn(log.harness, log.model, home, since, lambda model: A_DOLLAR), clock, pause)
+
+
+FOLDERS = {"codex-acp": (".codex", ".codex/sessions", ".codex/sessions/2026", ".codex/sessions/2026/12", ".codex/sessions/2026/12/24"),
+           "claude-agent-acp": (".claude", ".claude/projects", ".claude/projects/-home-dallas-src-squad-ops",
+                                f".claude/projects/-home-dallas-src-squad-ops/{SESSION}",
+                                f".claude/projects/-home-dallas-src-squad-ops/{SESSION}/subagents")}
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root reads any folder")
+@pytest.mark.parametrize("mode", [0o300, 0o600, 0o000], ids=["no listing", "no entry", "nothing"])
+@pytest.mark.parametrize("log, folder", [(k, f) for k in (Codex, Claude) for f in FOLDERS[k.harness]], indirect=["log"])
+def test_a_log_folder_that_cannot_be_read_stops_the_role_after_a_minute(log, folder, tmp_path, mode):
+    """Review of #117 at 0bb8565: Python's glob passes over such a folder, and the role went on without a limit."""
+    clock = Clock()
+    clock.now = T0
+    look = on_disk(log, tmp_path, clock)
+    log.begin(T0 + 10)
+    log.call(T0 + 11)
+    helper = log.helper()
+    assert look() is None
+    try:
+        (tmp_path / folder).chmod(mode)
+        if mode == 0o300:  # the harness can still write there
+            for n in range(5):
+                (helper if "subagents" in folder else log).call(T0 + 13 + n)
+        for _ in range(12):
+            assert look() is None
+            clock.now += 5
+        assert "can't be read" in look() and "PermissionError" in look() and folder in look()
+    finally:
+        (tmp_path / folder).chmod(0o700)
+    assert look() == ("the open turn has cost about $6.00, over its limit of $4.00" if mode == 0o300 else None)
+
+
+@pytest.mark.parametrize("home", ["empty folders", "no folders"])
+def test_a_role_that_has_not_worked_yet_is_not_one_whose_logs_cannot_be_read(log, tmp_path, home):
+    log.path.unlink(missing_ok=True)
+    clock = Clock()
+    clock.now = T0
+    look = on_disk(log, tmp_path if home == "empty folders" else tmp_path / "none", clock)
+    for _ in range(30):
+        assert look() is None
+        clock.now += 5
+
+
+@pytest.mark.parametrize("over", [False, True])
+def test_a_log_that_goes_away_matters_only_while_its_turn_runs(log, tmp_path, over):
+    clock = Clock()
+    clock.now = T0
+    look = on_disk(log, tmp_path, clock)
+    log.begin(T0 + 10)
+    log.call(T0 + 11, last=over)
+    assert look() is None
+    log.path.unlink()
+    said = []
+    for _ in range(13):
+        said.append(look())
+        clock.now += 5
+    assert said[:-1] == [None] * 12
+    assert said[-1] is None if over else "a log of the open turn is gone" in said[-1]
+
+
+def test_a_turn_that_ends_right_after_its_last_cost_is_not_stopped(log, tmp_path):
+    log.begin(T0 + 10)
+    for n in range(5):
+        log.call(T0 + 11 + n)
+    clock, paused = Clock(), []
+    clock.now = T0
+
+    def pause(seconds):
+        paused.append(seconds)
+        log.call(T0 + 20, last=True)
+    assert on_disk(log, tmp_path, clock, pause)() is None
+    assert paused == [tl.CONFIRM_S]
+
+
+@pytest.mark.parametrize("calls, stops", [(1, False), (6, True)])
+def test_the_next_turn_is_judged_by_its_own_cost(log, tmp_path, calls, stops):
+    log.begin(T0 + 10)
+    for n in range(5):
+        log.call(T0 + 11 + n)
+    clock = Clock()
+    clock.now = T0
+
+    def pause(seconds):
+        log.call(T0 + 20, last=True)
+        log.begin(T0 + 21)
+        for n in range(calls):
+            log.call(T0 + 22 + n)
+    look = on_disk(log, tmp_path, clock, pause)
+    assert (look() == "the open turn has cost about $6.00, over its limit of $4.00") == stops
+
+
+def test_a_change_during_the_reading_has_it_read_again(log, tmp_path):
+    """The turn ends in one log after that log was read and before the next one was."""
+    log.begin(T0 + 10)
+    helper = log.helper()
+    for n in range(5):
+        helper.call(T0 + 13 + n, last=n == 4)
+    log.call(T0 + 19)
+    clock, readings = Clock(), []
+    clock.now = T0
+
+    def read(since):
+        found = open_turn(log.harness, log.model, tmp_path, since, lambda model: A_DOLLAR)
+        readings.append(found)
+        if len(readings) == 1:
+            log.call(T0 + 20, last=True)
+        return found
+    look = tl.watcher(4.0, lambda since: tl.grown(tmp_path, log.harness, since), read, clock, lambda s: pytest.fail("over?"))
+    assert look() is None
+    assert [running for *_, running in readings] == [True, False]
+
+
+def test_logs_that_change_during_every_reading_stop_the_role_too():
+    clock, size = Clock(), iter(range(10_000))
+    look = tl.watcher(4.0, lambda since: {"log": next(size)}, lambda since: (since, 1.0, True), clock)
+    assert look() is None
+    clock.now += 60
+    assert "they changed during every reading" in look()
+
+
 # ---- as the role's main process --------------------------------------------------------------
 
 @pytest.fixture
@@ -417,7 +683,7 @@ def test_the_role_is_stopped_and_stays_down(guard, tmp_path, capfd, role):
     assert guard(role, "4", harness(role, 6).replace("\nstamp", f"\n{ended}\nstamp", 1) + "time.sleep(30)") == 75
     assert time.time() - before < 20
     said = capfd.readouterr().err
-    assert re.search(rf"turn-limit: stopping {role}: the open turn has cost about \$\d\.\d\d, over its limit of \$4\.00", said)
+    assert re.search(rf"^turn-limit: stopping {role}: the open turn has cost about \$\d\.\d\d, over its limit of \$4\.00$", said, re.M)
     assert f"crewctl start {role}" in said
     for _ in range(100):  # and its harness was told to end
         if (tmp_path / "told").exists():
@@ -436,6 +702,13 @@ def test_the_harness_s_own_end_is_the_unit_s(guard):
     assert guard("ripley", "4", "raise SystemExit(0)") == 0
     assert guard("ripley", "4", "raise SystemExit(7)") == 7
     assert guard("ripley", "4", "import os; os.kill(os.getpid(), 9)") == 137
+
+
+def test_only_the_guard_keeps_the_role_down(guard, capfd):
+    """75 is the unit's "stay down". From the harness it is an exit like any other, and the unit restarts it."""
+    assert guard("ripley", "4", "raise SystemExit(75)") == 1
+    said = capfd.readouterr().err
+    assert "the harness ended with 75 by itself" in said and "stopping" not in said
 
 
 def test_a_stop_reaches_the_harness(tmp_path):

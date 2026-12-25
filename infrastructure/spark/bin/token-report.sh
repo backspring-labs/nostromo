@@ -58,7 +58,7 @@ reader() {  # the Python below, as the role
   fi
 }
 reader <<'PY'
-import base64, datetime, glob, json, os, re, sys, time, types
+import base64, datetime, json, os, re, sys, time, types
 import yaml
 
 role, since, show_turns, usd = sys.argv[1], sys.argv[2], sys.argv[3] == "1", sys.argv[4]
@@ -180,10 +180,12 @@ elif harness == "claude-agent-acp":
 else:
     print(f"{role} runs {harness}: not a metered harness this reads (local and subscription roles bill no tokens)")
     sys.exit(0)
-files = sorted(shared.changed(os.path.expanduser("~"), shared.LOGS[harness], cutoff), key=os.path.getmtime)
+try:
+    files = sorted(shared.changed(os.path.expanduser("~"), shared.LOGS[harness], cutoff), key=os.path.getmtime)
+    worker_files = shared.changed(os.path.expanduser("~"), [".local/state/nostromo-reviews/job_*.json"], cutoff)
+except shared.UnreadableLog as error:
+    sys.exit(f"token-report: {error}. There is no report, because its total would be too low.")
 entries = [(f, parse) for f in files]
-worker_files = sorted(f for f in glob.glob(os.path.expanduser("~/.local/state/nostromo-reviews/job_*.json"))
-                      if os.path.getmtime(f) >= cutoff)
 if worker_files:
     sys.path.insert(0, os.path.dirname(REPO))
     from runtime.campaigns.usage import observed

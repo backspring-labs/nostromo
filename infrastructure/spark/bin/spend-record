@@ -38,7 +38,7 @@ import yaml
 
 ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT))
-from runtime.budget.calls import LOGS, TOKENS, UnreadableLog, changed, claude_calls, codex_calls, cost  # noqa: E402
+from runtime.budget.calls import LOGS, TOKENS, UnreadableLog, changed, claude_calls, codex_calls, cost, lines  # noqa: E402
 from runtime.campaigns.usage import observed  # noqa: E402
 
 STATE = Path(os.environ.get("NOSTROMO_SPEND_STATE", "/opt/nostromo/state/spend"))
@@ -75,8 +75,9 @@ def review(path):
 def found(agent, home, since, now):
     """Every call in the role's logs that changed after `since`: (key, time, kind, call)."""
     for path in changed(home, LOGS[agent["harness"]], since):
-        calls = (codex_calls(path, Path(path).stem, agent.get("model", "?"), now) if agent["harness"] == "codex-acp"
-                 else claude_calls(path, now))
+        records = lines(path, now)
+        calls = (codex_calls(records, Path(path).stem, agent.get("model", "?")) if agent["harness"] == "codex-acp"
+                 else claude_calls(records))
         for key, at, call in named(path, home, calls):
             yield key, at, "turn", call
     # A Campaign's review is one call by its own worker, outside the harness, with its own record.

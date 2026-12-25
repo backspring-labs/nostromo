@@ -2,8 +2,14 @@
 
 A role under a limit runs one turn at a time (launch-role.sh), so every call since the turn began is the
 turn's, whichever log has it. That includes the calls of helper agents, which have logs of their own.
+
+A turn is over when the role's own answer is finished and no helper agent works any more. A message that comes
+before that belongs to it. Both harnesses let a helper go on after the answer: Claude Code keeps the turn open
+for it, while Codex calls the turn complete, and even a cancelled turn leaves its helper working.
 """
+import heapq
 import os
+from operator import itemgetter
 
 from runtime.budget.calls import LOGS, changed, claude_calls, codex_calls, cost, epoch, lines
 
@@ -12,41 +18,33 @@ ENDS = ("end_turn", "stop_sequence", "refusal")
 WHATEVER_ITS_AGE = 0  # for lines(): a last line in pieces is one call at most, and no reason to stop a role
 
 
-def codex_marks(path):
-    """("began" or "ended", time) for each turn in one Codex log."""
-    for number, record in enumerate(lines(path, WHATEVER_ITS_AGE)):
+def codex_marks(records):
+    """(time, "message", "works" or "rests") from one Codex log. A helper agent's log begins with a copy of its
+    parent's marks, all from the moment that the helper began, and its own come after them."""
+    for record in records:
         payload = record.get("payload")
-        kind = payload.get("type") if isinstance(payload, dict) else None
-        if number == 0 and record.get("type") == "session_meta" and payload.get("parent_thread_id"):
-            return  # a helper agent's log, which begins with a copy of its parent's turns
-        if record.get("type") == "event_msg" and kind == "task_started":
-            yield "began", epoch(record["timestamp"])
-        elif record.get("type") == "event_msg" and kind in ("task_complete", "turn_aborted"):
-            yield "ended", epoch(record["timestamp"])
-
-
-def claude_marks(path):
-    """The same for one Claude Code log, which has no marks of its own.
-
-    A turn begins with a message from Buzz (source "sdk") when the answer before it was finished. One that
-    comes while the turn works is part of it, though the log writes it in the same way."""
-    if os.path.basename(os.path.dirname(path)) == "subagents":
-        return
-    finished = True
-    for record in lines(path, WHATEVER_ITS_AGE):
-        message = record.get("message")
-        if record.get("isSidechain") or not isinstance(message, dict):
+        if record.get("type") != "event_msg" or not isinstance(payload, dict):
             continue
-        if record.get("type") == "assistant":
-            finished = message.get("stop_reason") in ENDS
-            if finished:
-                yield "ended", epoch(record["timestamp"])
-        elif record.get("type") == "user" and record.get("promptSource") == "sdk":
-            if finished:
-                yield "began", epoch(record["timestamp"])
-        elif record.get("type") == "user" and interrupted(message.get("content")):
-            finished = True
-            yield "ended", epoch(record["timestamp"])
+        at = epoch(record["timestamp"])
+        if payload.get("type") == "task_started":
+            yield at, "rests"  # whatever the log says before it: Codex starts a turn only after the last one
+            yield at, "message"
+        elif payload.get("type") in ("task_complete", "turn_aborted"):
+            yield at, "rests"
+
+
+def claude_marks(records):
+    """The same from one Claude Code log, which has no marks of its own. A message from Buzz has the source
+    "sdk", and the report of a helper agent, which Claude Code answers by itself, has "system"."""
+    for record in records:
+        message = record.get("message")
+        if record.get("type") not in ("assistant", "user") or not isinstance(message, dict):
+            continue
+        at = epoch(record["timestamp"])
+        if message.get("stop_reason") in ENDS or interrupted(message.get("content")):
+            yield at, "rests"
+        else:
+            yield at, "message" if record.get("promptSource") == "sdk" else "works"
 
 
 def interrupted(content):
@@ -55,22 +53,40 @@ def interrupted(content):
     return any(isinstance(b, dict) and str(b.get("text", "")).startswith("[Request interrupted by user") for b in blocks)
 
 
+def is_helper(path, records):
+    """Whether a helper agent wrote this log, in either harness."""
+    first = records[0].get("payload") if records else None
+    return os.path.basename(os.path.dirname(path)) == "subagents" or bool(
+        isinstance(first, dict) and records[0].get("type") == "session_meta" and first.get("parent_thread_id"))
+
+
 def open_turn(harness, model, home, since, price):
     """(when the last turn began, what it has cost, whether it still runs), from the logs that changed since.
 
-    It still runs if a call came after the last end of an answer. A Claude turn that waits for a helper agent
-    has finished an answer, and goes on when the helper has."""
-    began = ended = since
-    calls = {}
+    Each log is read once, so that its marks and its costs are of the same moment."""
+    calls, marks, helpers = {}, [], set()
     for path in changed(home, LOGS[harness], since):
-        for mark, at in (codex_marks if harness == "codex-acp" else claude_marks)(path):
-            if mark == "began":
-                began = max(began, at)
-            else:
-                ended = max(ended, at)
-        session = os.path.basename(path)
-        for key, at, call in (codex_calls(path, session, model, WHATEVER_ITS_AGE) if harness == "codex-acp"
-                              else claude_calls(path, WHATEVER_ITS_AGE)):
+        records = list(lines(path, WHATEVER_ITS_AGE))
+        if is_helper(path, records):
+            helpers.add(path)
+        read, found = ((codex_marks, codex_calls(records, os.path.basename(path), model)) if harness == "codex-acp"
+                       else (claude_marks, claude_calls(records)))
+        marks.append([(at, path, mark) for at, mark in read(records)])
+        for key, at, call in found:
             calls[key] = at, call
+    began = over = since
+    working = set()
+    for at, path, mark in heapq.merge(*marks, key=itemgetter(0)):
+        if mark == "rests":
+            working.discard(path)
+            if not working:
+                over = at
+            continue
+        if mark == "message" and path not in helpers:
+            # One turn at a time: a session that still seems to work was cut off if another one gets a message.
+            working = {other for other in working if other in helpers or other == path}
+            if not working:
+                began = max(began, at)
+        working.add(path)
     turn = [(at, cost(call, price(call["model"]))) for at, call in calls.values() if at >= began]
-    return began, sum(usd for _, usd in turn), any(at > ended for at, _ in turn)
+    return began, sum(usd for _, usd in turn), any(at > over for at, _ in turn)

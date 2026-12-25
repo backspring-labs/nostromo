@@ -9,9 +9,10 @@ the dearest rate seen, an hour of Ripley's came to about $40, more than her mont
 
 How. It is the role's main process and the harness is its child, so the role can't run without it. Every five
 seconds it reads what the open turn has cost from the logs that the harness writes as it works. Past the limit
-it exits with 75, which the unit takes as "stay down" (nostromo@.service): systemd ends everything the role
-runs, and the turn's work is lost. The role stays down until somebody starts it. The message that began the turn isn't
-taken up again, because buzz-acp reads only what is sent after it starts.
+it reads them once more a second later, because the end of a turn is written just after its last cost. If the
+turn still runs, it exits with 75, which the unit takes as "stay down" (nostromo@.service): systemd ends
+everything the role runs, and the turn's work is lost. The role stays down until somebody starts it. The message
+that began the turn isn't taken up again, because buzz-acp reads only what is sent after it starts.
 
 What it isn't. It is an estimate at the prices in crew/prices.yaml. A call is counted once it has been
 answered, so a turn ends above its limit by what is on its way at that moment. The role runs as the same user
@@ -37,25 +38,54 @@ from runtime.budget.turns import open_turn  # noqa: E402
 STAY_DOWN = 75
 EVERY_S = 5
 UNREADABLE_FOR_S = 60
+CONFIRM_S = 1  # in 122 real turns of Codex the end came at most 0.03 s after the last cost (2026-12-24)
+READINGS = 5  # to find one during which no log changed; a reading takes a few hundredths of a second
 
 
 def say(text):
     print(f"turn-limit: {text}", file=sys.stderr, flush=True)
 
 
-def watcher(limit, files, read, clock=time.time):
+def grown(home, harness, since):
+    """The harness's logs that changed since then, and how far each has grown."""
+    return {p: (os.stat(p).st_mtime_ns, os.stat(p).st_size) for p in changed(home, LOGS[harness], since)}
+
+
+def watcher(limit, files, read, clock=time.time, pause=time.sleep):
     """A function that says why the role has to stop now, or None. `files(since)` gives the logs that changed
     since then and how far they have grown, and `read(since)` the open turn in them."""
     since, seen, unreadable = clock(), None, None
+    usd, running, its_logs = 0, False, set()
+
+    def listing():
+        there = files(since)
+        if running and its_logs - set(there):
+            raise UnreadableLog("a log of the open turn is gone")
+        return there
+
+    def reading():
+        """Read the open turn, from logs that didn't change meanwhile: a turn can end, and the next one begin,
+        between one log and another."""
+        nonlocal since, seen, usd, running, its_logs
+        for _ in range(READINGS):
+            before = listing()
+            turn = read(since)
+            if listing() == before:
+                since, usd, running = turn
+                seen, its_logs = before, set(files(since))
+                return
+        raise UnreadableLog("they changed during every reading")
 
     def look():
-        nonlocal since, seen, unreadable
+        nonlocal unreadable
         try:
-            now_there = files(since)
-            if now_there == seen and unreadable is None:
+            if listing() == seen and unreadable is None:
                 return None
-            since, usd, running = read(since)
-            seen, unreadable = now_there, None
+            reading()
+            if running and usd > limit:
+                pause(CONFIRM_S)
+                reading()
+            unreadable = None
         except Exception as error:  # whatever it is, the limit can't be held without a reading
             unreadable = unreadable or clock()
             if clock() - unreadable < UNREADABLE_FOR_S:
@@ -78,7 +108,7 @@ def main(argv):
                          f"one whose logs are read, and its model ({agent.get('model')}) needs a price in crew/prices.yaml")
     home = os.path.expanduser("~")  # where the harness puts its logs
     look = watcher(limit,
-                   lambda since: {p: (os.stat(p).st_mtime_ns, os.stat(p).st_size) for p in changed(home, LOGS[harness], since)},
+                   lambda since: grown(home, harness, since),
                    lambda since: open_turn(harness, agent["model"], home, since, lambda model: prices.get(model) or own))
     child = subprocess.Popen(command)
     for number in (signal.SIGTERM, signal.SIGINT):
@@ -86,11 +116,15 @@ def main(argv):
     while True:
         try:
             code = child.wait(EVERY_S)
+            if code == STAY_DOWN:  # only the guard keeps the role down; after anything else the unit restarts it
+                say(f"the harness ended with {code} by itself")
+                return 1
             return code if code >= 0 else 128 - code
         except subprocess.TimeoutExpired:
             why = look()
         if why:
-            say(f"stopping {role}: {why}. The turn is lost. {role} stays down until `crewctl start {role}`.")
+            say(f"stopping {role}: {why}")  # crewctl and comms-watch quote this line from the journal
+            say(f"the turn is lost, and {role} stays down until `crewctl start {role}`")
             child.terminate()
             return STAY_DOWN
 

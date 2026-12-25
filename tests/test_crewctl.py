@@ -153,21 +153,37 @@ def test_failed_stop_keeps_counted_guard_and_returns_failure(ctl, mode_host, mon
     assert all("stop FAILED" in value for value in json.loads(capsys.readouterr().out)["roles"].values())
 
 
+OVER = "the open turn has cost about $5.10, over its limit of $5.00"
+UNREADABLE = "what the open turn costs can't be read (line 7 is damaged), so its limit can't be held"
+
+
+@pytest.mark.parametrize("journal, why", [
+    (f"turn-limit: stopping ripley: {OVER}", OVER), (f"turn-limit: stopping ripley: {UNREADABLE}", UNREADABLE),
+    ("", "`crewctl logs ripley` says why")])  # nostromo may not read the journal, and nothing is claimed then
 @pytest.mark.parametrize("role, status, active, said", [
     ("ripley", "75", "inactive", True),   # turn-limit stopped it
+    ("ripley", "75", "deactivating", True),
     ("ripley", "75", "active", False),    # and somebody started it again
     ("ripley", "0", "inactive", False),   # stopped by hand
     ("mother", "75", "inactive", False),  # a local role in counted mode
+    ("parker", "75", "inactive", False),  # no limit: whatever ended it, turn-limit didn't
 ])
-def test_status_says_when_a_turn_s_limit_stopped_a_role(ctl, monkeypatch, tmp_path, capsys, role, status, active, said):
+def test_status_says_why_turn_limit_stopped_a_role(ctl, monkeypatch, tmp_path, capsys, role, status, active, said, journal, why):
+    fake = tmp_path / "journalctl"
+    fake.write_text(f"#!/bin/sh\ncase \"$*\" in *_SYSTEMD_INVOCATION_ID=d2bd*) cat <<'E'\n{journal}\nE\nesac\n")
+    fake.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{tmp_path}:/usr/bin:/bin")
+
     def systemctl(*args, **_):
-        out = {"show": f"LoadState=loaded\nMainPID=0\nExecMainStatus={status}\n" if "-pExecMainStatus" in args else "",
+        unit = {"LoadState": "loaded", "MainPID": 0, "ExecMainStatus": status, "InvocationID": "d2bd"}
+        out = {"show": "\n".join(f"{k}={v}" for k, v in unit.items() if f"-p{k}" in args),
                "is-active": active, "is-enabled": "enabled"}[args[0]]
         return SimpleNamespace(returncode=0, stderr="", stdout=out)
     monkeypatch.setitem(ctl, "systemctl", systemctl)
     monkeypatch.setitem(ctl, "BUDGET_STATE", tmp_path)
     assert ctl["cmd_status"](SimpleNamespace(role=role, json=False), ctl["agents"]()) == 0
     out = capsys.readouterr().out
-    assert (f"stopped: a turn passed its limit in dollars (crewctl logs {role}); crewctl start {role}" in out) == said
+    assert (f"stopped by turn-limit: {why}; to bring it back: crewctl start {role}" in out) == said
+    assert "turn-limit" in out or not said
     ctl["cmd_status"](SimpleNamespace(role=role, json=True), ctl["agents"]())
-    assert json.loads(capsys.readouterr().out)["crew"][0]["turn_limit"] is said
+    assert json.loads(capsys.readouterr().out)["crew"][0]["turn_limit"] == (why if said else None)

@@ -148,7 +148,7 @@ def systemctl(*args, check=False):
 
 def unit_state(role):
     props = ["LoadState", "ActiveState", "SubState", "MainPID", "NRestarts",
-             "ActiveEnterTimestamp", "MemoryCurrent", "MemoryMax", "ExecMainStatus"]
+             "ActiveEnterTimestamp", "MemoryCurrent", "MemoryMax", "ExecMainStatus", "InvocationID"]
     r = systemctl("show", unit(role), *[f"-p{p}" for p in props])
     kv = dict(l.split("=", 1) for l in r.stdout.splitlines() if "=" in l)
     enabled = systemctl("is-enabled", unit(role)).stdout.strip() or "unknown"
@@ -171,7 +171,16 @@ def unit_state(role):
         "memory_bytes": num(kv.get("MemoryCurrent")),
         "memory_max_bytes": num(kv.get("MemoryMax")),
         "exit_status": num(kv.get("ExecMainStatus")),
+        "invocation": kv.get("InvocationID") or None,
     }
+
+
+def why_stopped(role, invocation):
+    """What turn-limit said when it stopped the role. Not every account may read the journal."""
+    r = subprocess.run(["journalctl", f"_SYSTEMD_INVOCATION_ID={invocation}", "--grep", f"^turn-limit: stopping {role}: ",
+                        "-n1", "-ocat", "--no-pager"], capture_output=True, text=True)
+    found = re.search(rf"^turn-limit: stopping {role}: (.+)", r.stdout, re.M)
+    return found[1] if found else f"`crewctl logs {role}` says why"
 
 
 # ---- checks ---------------------------------------------------------------------------------
@@ -279,9 +288,11 @@ def cmd_status(args, roles):
     for r in want:
         until, why = budget_pause(r)
         state = unit_state(r)
-        # 75 is the exit for "stay down": a local role's in counted mode, turn-limit's for the others.
-        limited = state["exit_status"] == 75 and state["active"] == "inactive" and not is_local(roles[r])
-        rows.append({"role": r, **state, "paused_until": until, "paused_for": why, "turn_limit": limited})
+        # 75 is the exit for "stay down". For a role with a limit only turn-limit gives it.
+        # buzz-acp takes up to half a minute to end after that, and the unit is "deactivating" meanwhile.
+        limited = state["exit_status"] == 75 and state["active"] in ("inactive", "deactivating") and roles[r].get("max_turn_usd")
+        rows.append({"role": r, **state, "paused_until": until, "paused_for": why,
+                     "turn_limit": why_stopped(r, state["invocation"]) if limited else None})
     if args.json:
         print(json.dumps({"crew": rows}, indent=2))
         return 0
@@ -292,7 +303,7 @@ def cmd_status(args, roles):
               + (f"  paused by budget-watch until {r['paused_until']}" if r["paused_until"] else "")
               + ("  paused by budget-watch: the API refused its model — until its configuration changes"
                  if r["paused_for"] == "model" else "")
-              + (f"  stopped: a turn passed its limit in dollars (crewctl logs {r['role']}); crewctl start {r['role']}"
+              + (f"  stopped by turn-limit: {r['turn_limit']}; to bring it back: crewctl start {r['role']}"
                  if r["turn_limit"] else ""))
     return 0
 
