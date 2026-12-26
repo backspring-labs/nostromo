@@ -458,6 +458,18 @@ owner's:**
 - **The decision card lists each gap** with what stays unproven and why, as the change request puts
   it. The owner's **approve** accepts exactly the gaps on the card, and SquadOps's control log
   records them. A card for any other hold at the gate lists them too.
+- **Approve is offered only if the owner can read every gap's description.** It has to come from the
+  very change request that the approval binds, with bytes that match the vault's digest. If that
+  change request doesn't describe one of them, the card says so and offers only **abort**.
+- **If the description can't be read or verified,** as while SquadOps restarts, the card waits. Mother's
+  controller reads again every thirty seconds, for ten minutes. Then the card is posted with only
+  **abort**, and stays so. Until then the watcher's post is all that tells the owner of the hold.
+- **Approve is offered only if the owner can read every gap's description.** It has to come from the
+  very change request that the approval binds, with bytes that match the vault's digest. If that
+  change request doesn't describe one of them, the card says so and offers only **abort**.
+- **If the description can't be read or verified,** as while SquadOps restarts, the card waits. Mother's
+  controller reads again every thirty seconds, for ten minutes. Then the card is posted with only
+  **abort**, and stays so. Until then the watcher's post is all that tells the owner of the hold.
 - **An answer that doesn't name the gaps of the proposal at the gate is held,** never read as "none",
   and the card then offers only abort.
 

@@ -26,6 +26,9 @@ COMMANDS = {"decision-cards", "decision-card-claim", "decision-card-posted", "de
 CARD_ATTEMPTS = 3
 CARD_LEASE_S = 180
 ANSWERS = {"approve", "abort"}
+# How long a card waits for the descriptions of a proposal's gaps, if SquadOps doesn't give them. Then it is
+# posted without an approve, so that the owner isn't left without any card.
+GAPS_WAIT_S = 600
 
 
 def answer_of(text):
@@ -59,24 +62,39 @@ def plain_hold(reason):
 
 
 def described_gaps(broker, campaign, gate, gaps, content_hash):
-    """What each declared gap leaves unproven and why, for the card: pairs of an id and its text. It is
-    read only from the change request that the approval binds, by its content hash, never from another
-    one of the same run. Best effort: a gap whose text can't be read keeps its id."""
-    said = {}
+    """What each declared gap leaves unproven and why, for the card: pairs of an id and its text, or None
+    for one that isn't described. It is read only from the change request that the approval binds, by its
+    content hash, never from another one of the same run, and only once its bytes match the vault's digest.
+
+    Also whether to read again: what couldn't be read or verified may be there later. What was read and
+    doesn't describe a gap stays that way."""
+    import yaml  # as in drafting.entry; safe_load builds plain values only
+    from .evidence import Evidence
+    evidence, said, again = Evidence(broker), {}, False
     try:
-        import yaml  # as in drafting.entry; safe_load builds plain values only
-        from .evidence import Evidence
-        evidence = Evidence(broker)
-        listing = evidence.listing(f"/api/v1/projects/{identifier(campaign['project_id'])}/cycles/{identifier(gate['cycle'])}/artifacts")
-        for meta in listing:
-            if meta.get("run_id") == gate["run"] and meta.get("artifact_type") == "change_request":
-                document = yaml.safe_load(evidence.content(campaign, meta["artifact_id"])["content"])
-                for gap in document.get("gaps") or [] if document.get("content_hash") == content_hash else []:
-                    text = " ".join(f"{gap['effect']} Why: {gap['why']}".split())
-                    said[str(gap["id"])] = text if len(text) <= 400 else text[:397].rstrip() + "..."
+        path = f"/api/v1/projects/{identifier(campaign['project_id'])}/cycles/{identifier(gate['cycle'])}/artifacts"
+        found = [meta["artifact_id"] for meta in evidence.listing(path)
+                 if meta.get("run_id") == gate["run"] and meta.get("artifact_type") == "change_request"]
     except Exception:
-        pass
-    return [(gap, said.get(gap)) for gap in gaps]
+        found, again = [], True
+    for aid in found:
+        try:
+            content = evidence.content(campaign, aid)["content"]
+        except Exception:
+            again = True
+            continue
+        try:
+            document = yaml.safe_load(content)
+            for gap in document["gaps"] if document["content_hash"] == content_hash else []:
+                if not all(isinstance(gap[k], str) and gap[k].strip() for k in ("effect", "why")):
+                    raise ValueError("a gap without a description")
+                said.setdefault(str(gap["id"]), set()).add(" ".join(f"{gap['effect']} Why: {gap['why']}".split()))
+        except Exception:
+            pass  # malformed: the gaps that it doesn't describe have no text
+    # Two different texts for one gap: nothing says which one the approval would bind.
+    texts = [next(iter(said[gap])) if len(said.get(gap, ())) == 1 else None for gap in gaps]
+    return [(gap, text if text is None or len(text) <= 400 else text[:397].rstrip() + "...")
+            for gap, text in zip(gaps, texts)], again
 
 
 def card_text(product, version, view, can_approve, cutoff=None, hold=None, ruling=None, submitted=None, gaps=()):
@@ -106,8 +124,12 @@ def card_text(product, version, view, can_approve, cutoff=None, hold=None, rulin
     if gaps is None:
         lines += ["Approve isn't offered: SquadOps doesn't say whether the proposal leaves anything unproven.", ""]
     elif gaps:
-        lines += ["The proposal says that its checks can't prove everything. Approving it accepts each of these gaps:"]
-        lines += [f"- **{shown(gap)}:** " + (shown(text) if text else "its description couldn't be read.") for gap, text in gaps] + [""]
+        lines += ["The proposal says that its checks can't prove everything. "
+                  + ("Approving it accepts each of these gaps:" if can_approve else "It names these gaps:")]
+        lines += [f"- **{shown(gap)}:** " + (shown(text) if text else "what it leaves unproven couldn't be read and verified.")
+                  for gap, text in gaps] + [""]
+        if not can_approve:
+            lines += ["Approve isn't offered: nobody can accept a gap without knowing what it leaves unproven.", ""]
     if cutoff:
         lines += [f"The campaign stops at its cutoff, {et(cutoff)}, whether or not this is answered.", ""]
     if can_approve:
@@ -199,9 +221,6 @@ class DecisionCards:
         """gaps: the ids that the proposal declares, which the owner's approve accepts, or None when
         they couldn't be read."""
         from .watch import product
-        if request and gaps:
-            request["args"]["accepted_gaps"] = gaps
-            gaps = described_gaps(self.b, campaign, gate, gaps, request["args"]["binding"]["content_hash"])
         item = self.b.store.campaign(cid)
         cid_row = identifier(cid)
         card = "card_" + digest({"campaign": cid_row, "gate": gate})[:32]
@@ -209,14 +228,35 @@ class DecisionCards:
         control = self.db.execute("SELECT deadline FROM automation WHERE campaign=?", (cid_row,)).fetchone()
         cutoff = control[0] if control else None
         body = {"campaign": cid_row, "gate": gate, "request": request, "view": view, "channel": item["channel"],
-                "hold": park_reason, "unreviewed": hold is not None and not ruling, "ruling": ruling,
-                "content": card_text(product(campaign.get("project_id")) + " campaign", version, view, request is not None,
-                                     cutoff, hold, ruling, submitted, gaps if request or gaps is None else ())}
+                "hold": park_reason, "unreviewed": hold is not None and not ruling, "ruling": ruling}
+        words = {"product": product(campaign.get("project_id")) + " campaign", "version": version, "view": view,
+                 "cutoff": cutoff, "hold": hold, "ruling": ruling, "submitted": submitted}
+        if request and gaps:
+            request["args"]["accepted_gaps"] = gaps
+            body["unwritten"] = {"words": words, "campaign": {k: campaign.get(k) for k in ("campaign_id", "project_id")}}
+            self.write(body)
+        else:
+            body["content"] = card_text(**words, can_approve=request is not None, gaps=None if gaps is None else ())
         # One card per gate: Ripley's own escalation, or the first hold at it, whichever came first.
         self.db.execute("INSERT OR IGNORE INTO decision_cards(id,campaign,thread,state,body,created) VALUES(?,?,?,?,?,?)",
                         (card, cid_row, item["thread"], "drafted", canonical(body), self.now))
         self.b.store.save()
         return card
+
+    def write(self, body, last=False):
+        """Write the card of a proposal that declares gaps. It offers approve only if the owner can read
+        what each of them leaves unproven, from the change request that the approval binds. While that may
+        still be read, and this isn't the last try, the card stays unwritten: False."""
+        args, about = body["request"]["args"], body["unwritten"]
+        gaps, again = described_gaps(self.b, about["campaign"], body["gate"], args["accepted_gaps"], args["binding"]["content_hash"])
+        known = all(text for _, text in gaps)
+        if not known and again and not last:
+            return False
+        if not known:
+            body["request"] = None
+        body["content"] = card_text(**about["words"], can_approve=known, gaps=gaps)
+        del body["unwritten"]
+        return True
 
     def handle(self, caller, command, args, request):
         if command == "decision-cards":
@@ -250,18 +290,26 @@ class DecisionCards:
                 self.db.execute("UPDATE decision_cards SET state='failed' WHERE id=?", (row["id"],))
                 self.b.store.save()
                 continue
+            body = json.loads(row["body"])
+            if "unwritten" in body:
+                hold = self.db.execute("SELECT state FROM automation WHERE campaign=?", (row["campaign"],)).fetchone()
+                if hold and hold["state"] in {"expired", "closed"}:
+                    self.done(row["id"], "stale")  # the campaign ended meanwhile: nothing to ask
+                    continue
+                if not self.write(body, last=self.now - row["created"] >= GAPS_WAIT_S):
+                    continue
+                self.db.execute("UPDATE decision_cards SET body=? WHERE id=?", (canonical(body), row["id"]))
             self.db.execute("UPDATE decision_cards SET claimed=?,attempts=attempts+1 WHERE id=?", (self.now, row["id"]))
             self.b.store.save()
-            body = json.loads(row["body"])
             return {"id": row["id"], "phase": "decision", "channel": body["channel"], "thread": row["thread"],
                     "content": body["content"], "mention_owner": True}
         return None
 
     def posted(self, card, event):
         row = self.row(card)
-        if row["state"] != "drafted":
-            raise Refused("this decision card is not awaiting publication")
         body = json.loads(row["body"])
+        if row["state"] != "drafted" or "unwritten" in body:
+            raise Refused("this decision card is not awaiting publication")
         eid = self.b.verify_event.rendered(event, "mother", body["content"], body["channel"], row["thread"], row["created"])
         try:
             # Posted when the broker recorded it, by its own clock (as for proposal cards).

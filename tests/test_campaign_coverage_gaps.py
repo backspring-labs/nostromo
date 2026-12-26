@@ -156,7 +156,7 @@ def test_a_gap_is_described_by_its_own_runs_change_request(gate):
     broker, api, store = gate
     declare(api)
     meta, raw = artifact(api, "art_before", "change_request.yaml", "change_request",
-                         yaml.safe_dump({"gaps": [{**GAPS[0], "effect": "An earlier version's words."}]}))
+                         yaml.safe_dump({"content_hash": BINDING["content_hash"], "gaps": [{**GAPS[0], "effect": "An earlier version's words."}]}))
     api.extra["art_before"] = {**meta, "run_id": "run_before"}, raw
     finish(broker, claimed(broker), NEEDS_OWNER)
     text = card(broker)[0]["content"]
@@ -221,15 +221,203 @@ def test_a_card_that_offers_only_abort_lists_no_gaps(gate):
     assert "Approve isn't offered: Ripley's ruling was rejected" in text and "G2" not in text
 
 
-def test_a_gap_whose_description_cannot_be_read_is_still_listed_and_accepted(gate):
+# Approve is offered only for gaps that the owner can read (review of #108 at 4207ce4)
+
+def escalated(broker, api, spoil):
+    """Ripley hands the proposal over, and by then its change request is spoiled."""
+    job = claimed(broker)
+    spoil(api)
+    finish(broker, job, NEEDS_OWNER)
+
+
+def held(broker, api, spoil):
+    spoil(api)
+    Automation(broker).park("cmp_test", "review allowance exhausted; no provider call made")
+
+
+def says(document):
+    """The change request has other words, and the vault's digest is of these."""
+    def spoil(api):
+        content = document if isinstance(document, str) else yaml.safe_dump({"content_hash": BINDING["content_hash"], **document})
+        api.meta, api.raw = artifact(api, "art_test", "change_request.yaml", "change_request", content)
+    return spoil
+
+
+def twice(api):
+    other = {"content_hash": BINDING["content_hash"], "gaps": [{**GAPS[0], "effect": "A harmless colour."}, GAPS[1]]}
+    api.extra["art_zz"] = artifact(api, "art_zz", "change_request.yaml", "change_request", yaml.safe_dump(other))
+
+
+WRONG = {
+    "no YAML": says("gaps: [unreadable"),
+    "a list": says("- G2\n- G1\n"),
+    "nothing": says(""),
+    "no gaps": says({}),
+    "gaps that aren't a list": says({"gaps": "G2, G1"}),
+    "one gap missing": says({"gaps": GAPS[:1]}),
+    "a gap without its effect": says({"gaps": [GAPS[0], {k: v for k, v in GAPS[1].items() if k != "effect"}]}),
+    "a gap without its reason": says({"gaps": [GAPS[0], {**GAPS[1], "why": None}]}),
+    "a gap with a blank effect": says({"gaps": [GAPS[0], {**GAPS[1], "effect": " \n"}]}),
+    "a gap whose effect is no text": says({"gaps": [GAPS[0], {**GAPS[1], "effect": 7}]}),
+    "another proposal's": says({"content_hash": "c" * 64, "gaps": GAPS}),
+    "no change request at all": lambda api: api.meta.update(artifact_type="document"),
+    "two that say different things": twice,
+}
+
+
+def only_abort(broker, api, job, event):
+    """What a card without approve says and does."""
+    text = job["content"]
+    assert "The proposal says that its checks can't prove everything. It names these gaps:\n- **G2:** " in text and "\n- **G1:** " in text
+    assert "what it leaves unproven couldn't be read and verified." in text
+    assert "Approve isn't offered: nobody can accept a gap without knowing what it leaves unproven." in text
+    assert "Reply **abort** to this card to stop the campaign." in text
+    assert "Reply **approve**" not in text and "Approving it accepts" not in text
+    before = sent(api)
+    with pytest.raises(Refused, match="this card offers only abort"):
+        owner_says(broker, job, event)
+    assert sent(api) == before == ["pause"]
+    assert owner_says(broker, job, event, "abort") == {"decided": "aborted"} and sent(api) == ["pause", "abort"]
+
+
+@pytest.mark.parametrize("comes", [escalated, held])
+@pytest.mark.parametrize("spoil", WRONG.values(), ids=WRONG.keys())
+def test_a_change_request_that_does_not_describe_every_gap_takes_approve_off_the_card(gate, spoil, comes):
+    """It was read and verified, so it won't change: the owner gets the card at once."""
     broker, api, store = gate
     declare(api)
-    api.raw = b"gaps: [unreadable"  # its bytes no longer match what the vault says of them
-    Automation(broker).park("cmp_test", "evidence hold: artifact bytes do not match vault metadata")
+    comes(broker, api, spoil)
+    only_abort(broker, api, *card(broker))
+
+
+def test_the_gaps_that_are_described_are_still_shown(gate):
+    broker, api, store = gate
+    declare(api)
+    held(broker, api, says({"gaps": GAPS[:1]}))
+    assert ("- **G2:** The list keeps its place after a reload. Why: No check can reload the page.\n"
+            "- **G1:** what it leaves unproven couldn't be read and verified.\n") in card(broker)[0]["content"]
+
+
+def test_the_same_change_request_stored_twice_is_no_contradiction(gate):
+    broker, api, store = gate
+    declare(api)
+    api.extra["art_zz"] = {**api.meta, "artifact_id": "art_zz"}, api.raw
+    held(broker, api, lambda api: None)
+    assert owner_says(broker, *card(broker)) == {"decided": "approved"}
+
+
+def away(part, message):
+    """SquadOps answers a request for this part of the evidence with an error, until `api.back`."""
+    def spoil(api):
+        inner = type(api)
+
+        def fails(self, path):
+            if part in path and not getattr(self, "back", False):
+                raise Refused(message)
+        api.__class__ = type("Away", (inner,), {
+            "__call__": lambda self, principal, method, path, payload: fails(self, path) or inner.__call__(self, principal, method, path, payload),
+            "request": lambda self, principal, method, path, payload, **k: fails(self, path) or inner.request(self, principal, method, path, payload, **k)})
+    return spoil
+
+
+def altered(api):
+    """Its bytes don't match the vault's digest, as when a download is cut off."""
+    inner = type(api)
+    api.__class__ = type("Altered", (inner,), {"request": lambda self, principal, method, path, payload, **k: (
+        inner.request(self, principal, method, path, payload, **k)[:None if getattr(self, "back", False) or "art_test/" not in path else -1])})
+
+
+UNREAD = {
+    "the list, no answer": away("/artifacts", "SquadOps response unreadable; do not infer success or retry a write"),
+    "the list, 503": away("/cycles/cyc_test/artifacts", "SquadOps refused the operation (HTTP 503); inspect its control log"),
+    "its record, 404": away("/api/v1/artifacts/art_test", "SquadOps refused the operation (HTTP 404); inspect its control log"),
+    "its bytes, no sign-in": away("/art_test/download", "service authentication failed; ask the owner to check provisioning"),
+    "bytes that don't match the digest": altered,
+}
+
+
+@pytest.mark.parametrize("comes", [escalated, held])
+@pytest.mark.parametrize("spoil", UNREAD.values(), ids=UNREAD.keys())
+def test_a_short_outage_does_not_cost_the_owner_the_approve(gate, monkeypatch, spoil, comes):
+    broker, api, store = gate
+    declare(api)
+    comes(broker, api, spoil)
+    assert reviews(store)[0] == "parked"
+    for after in (0, 30, 60, 90, 120):  # more looks than a card has attempts to be posted
+        monkeypatch.setattr(time, "time", lambda: NOW + after)
+        assert rpc(broker, "mother", "decision-card-claim") is None
+    api.back = True
     job, event = card(broker)
-    assert "- **G2:** its description couldn't be read.\n- **G1:** its description couldn't be read.\n" in job["content"]
+    assert "Approving it accepts each of these gaps:\n- **G2:** The list keeps its place" in job["content"]
     assert owner_says(broker, job, event) == {"decided": "approved"}
     assert api.posts[-1][2]["accepted_gaps"] == ["G2", "G1"]
+
+
+@pytest.mark.parametrize("spoil", UNREAD.values(), ids=UNREAD.keys())
+def test_after_ten_minutes_the_owner_gets_a_card_without_approve(gate, monkeypatch, spoil):
+    broker, api, store = gate
+    declare(api)
+    held(broker, api, spoil)
+    monkeypatch.setattr(time, "time", lambda: NOW + 599)
+    assert rpc(broker, "mother", "decision-card-claim") is None
+    monkeypatch.setattr(time, "time", lambda: NOW + 600)
+    first = rpc(broker, "mother", "decision-card-claim")
+    # What is posted is fixed from here on, also when its publication has to be tried again.
+    api.back = True
+    monkeypatch.setattr(time, "time", lambda: NOW + 1000)
+    job, event = card(broker)
+    assert job == first
+    only_abort(broker, api, job, event)
+
+
+def test_another_change_request_that_cannot_be_read_holds_nothing_up(gate):
+    broker, api, store = gate
+    declare(api)
+    api.extra["art_zz"] = artifact(api, "art_zz", "change_request.yaml", "change_request", "content_hash: other")
+    held(broker, api, away("/art_zz", "SquadOps refused the operation (HTTP 503); inspect its control log"))
+    assert owner_says(broker, *card(broker)) == {"decided": "approved"}
+
+
+def test_the_last_try_still_counts(gate, monkeypatch):
+    broker, api, store = gate
+    declare(api)
+    held(broker, api, UNREAD["the list, 503"])
+    api.back = True
+    monkeypatch.setattr(time, "time", lambda: NOW + 5000)
+    assert "Reply **approve**" in card(broker)[0]["content"]
+
+
+def test_a_card_that_waits_can_be_neither_posted_nor_answered(gate):
+    broker, api, store = gate
+    declare(api)
+    held(broker, api, UNREAD["the list, 503"])
+    row = store.db.execute("SELECT id,state,attempts FROM decision_cards").fetchone()
+    assert (row["state"], row["attempts"]) == ("drafted", 0)
+    event = helpers().sign_event(PEOPLE["mother"], 9, "anything", [["h", "channel"], ["e", "thread", "", "reply"]], created_at=NOW)
+    with pytest.raises(Refused, match="not awaiting publication"):
+        rpc(broker, "mother", "decision-card-posted", {"card": row["id"]}, decision_event=event)
+    with pytest.raises(Refused, match="not live"):
+        owner_says(broker, {"id": row["id"]}, event)
+
+
+def test_a_card_that_waits_holds_up_no_other(gate):
+    broker, api, store = gate
+    declare(api)
+    held(broker, api, UNREAD["the list, 503"])
+    store.db.execute("INSERT INTO decision_cards(id,campaign,thread,state,body,created) VALUES('card_two','cmp_two','thread','drafted',?,?)",
+                     ('{"channel":"channel","content":"another"}', NOW + 1))
+    assert rpc(broker, "mother", "decision-card-claim")["id"] == "card_two"
+
+
+@pytest.mark.parametrize("ended", ["expired", "closed"])
+def test_a_card_that_waited_until_the_campaign_ended_is_not_posted(gate, ended):
+    broker, api, store = gate
+    declare(api)
+    held(broker, api, UNREAD["the list, 503"])
+    store.db.execute("UPDATE automation SET state=?", (ended,))
+    api.back = True
+    assert rpc(broker, "mother", "decision-card-claim") is None
+    assert store.db.execute("SELECT state FROM decision_cards").fetchone()[0] == "stale"
 
 
 def test_the_squads_words_on_the_card_are_shown_as_written_and_cut(gate):
