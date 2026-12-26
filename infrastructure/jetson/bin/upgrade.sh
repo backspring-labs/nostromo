@@ -8,7 +8,7 @@
 # off-host copy was two weeks old and predated every identity worth keeping; this makes the copy
 # part of the upgrade rather than a step to remember.
 #
-# Pin first:  bin/resolve-pin.sh main --write, update docs/source-baseline.md, commit.
+# Pin first:  bin/resolve-pin.sh <release> --write, update docs/source-baseline.md, commit.
 # Usage:      bin/upgrade.sh [ssh-host]     default: nano
 #
 # Rollback is deliberately not a script: it is the ordered sequence in ../README.md ("Rollback"), proven on
