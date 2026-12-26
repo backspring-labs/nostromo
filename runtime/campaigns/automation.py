@@ -1,4 +1,5 @@
 """Durable bounded review queue. Mother routes; Ripley judges; Dallas challenges."""
+import http.client
 import json
 import sys
 import sqlite3
@@ -96,6 +97,21 @@ def bounded_ledger(ledger, gate):
                                       "reason": reason if len(reason) <= LOG_REASON_CHARS
                                       else reason[:LOG_REASON_CHARS - 3] + "...", "abridged": True}})
     return out
+
+
+def squadops_away(error):
+    """SquadOps couldn't be reached, or said that it wasn't ready, as while it or its sign-in server
+    restarts. Nothing was learned about the campaign, so a read is asked again and holds nothing up.
+    Any other answer it gives, a 500 too, is one for the owner. A write is never sent again for this."""
+    return (isinstance(error, http.client.HTTPException) or isinstance(error, Refused)
+            and re.search(r"SquadOps(?:'s sign-in server)? (?:response )?unreadable|\(HTTP 50[234]\)", str(error)) is not None)
+
+
+# How long one step of a campaign may go on failing because SquadOps is away. A restart takes a minute
+# or two. SquadOps's own bound on a ruling only writes a row in its log and holds nothing, so without
+# this a route that never answers would keep the campaign at its gate, unseen, until its cutoff.
+AWAY_S = 600
+AWAY_HOLD = "SquadOps hasn't answered one of the crew's reads for ten minutes"
 
 
 CLOSING_GRACE_S = 1800
@@ -324,9 +340,32 @@ class Automation:
         self.b.store.save()
         return result
 
+    def waits(self, cid, step, error):
+        """Whether a step that failed is simply tried again: SquadOps was away, and not for too long."""
+        if not squadops_away(error):
+            return False
+        self.db.execute("INSERT OR IGNORE INTO away VALUES(?,?,?)", (cid, step, self.now))
+        self.b.store.save()
+        since = self.db.execute("SELECT since FROM away WHERE campaign=? AND step=?", (cid, step)).fetchone()[0]
+        if self.now - since < AWAY_S:
+            return True
+        self.answered(cid, step)  # The owner is told now. After their answer the time starts anew.
+        return False
+
+    def answered(self, cid, step="%"):
+        """The step got its answers (or every step did), so the next time that SquadOps is away is a new one."""
+        if self.db.execute("DELETE FROM away WHERE campaign=? AND step LIKE ?", (cid, step)).rowcount:
+            self.b.store.save()
+
+    def job_id(self, cid, kind, gate=None, parent=None):
+        return "job_" + digest({"campaign": cid, "kind": kind, "gate": gate, "parent": parent})[:32]
+
+    def asked(self, jid):
+        return self.db.execute("SELECT 1 FROM review_jobs WHERE id=?", (jid,)).fetchone() is not None
+
     def queue(self, cid, role, kind, packet, gate=None, parent=None):
-        jid = "job_" + digest({"campaign": cid, "kind": kind, "gate": gate, "parent": parent})[:32]
-        if self.db.execute("SELECT 1 FROM review_jobs WHERE id=?", (jid,)).fetchone():
+        jid = self.job_id(cid, kind, gate, parent)
+        if self.asked(jid):
             return jid
         persona = Path(self.b.policy["review_personas"][role]).read_text()
         payload = {"packet": packet, "gate": gate, "parent": parent,
@@ -445,7 +484,12 @@ class Automation:
             self.db.execute("UPDATE review_jobs SET state='uncertain' WHERE id=?", (stale[0],))
             self.park(cid, "review worker timed out; reservation retained")
             return self.status(cid)
-        p = self.b.read("packet", {"campaign": cid})
+        try:
+            p = self.b.read("packet", {"campaign": cid})
+        except Exception:
+            # All of SquadOps is away. The watcher tells the owner of that, and no single step counts it.
+            self.answered(cid)
+            raise
         state = p["campaign"]["state"]
         try:
             if state == "completed":
@@ -477,9 +521,15 @@ class Automation:
                     # Give SquadOps its no-open-questions automatic approval interval first.
                     if self.now - timestamp(gate["opened_at"]) < 30:
                         continue
-                    self.queue(cid, "ripley", "decision", self.packet(cid, gate), gate)
-        except Refused as e:
-            self.park(cid, str(e))
+                    # Its records are read once. Read again while a paid review is out, one that
+                    # couldn't be read would hold the campaign and waste the call (#16).
+                    if not self.asked(self.job_id(cid, "decision", gate)):
+                        self.queue(cid, "ripley", "decision", self.packet(cid, gate), gate)
+            self.answered(cid, "look")
+        except (Refused, http.client.HTTPException) as e:
+            if self.waits(cid, "look", e):
+                raise  # As when the first read above fails: the next poll reads it all again.
+            self.park(cid, AWAY_HOLD if squadops_away(e) else str(e))
         return self.status(cid)
 
     def claim(self, role):
@@ -541,7 +591,10 @@ class Automation:
             if row["kind"] == "review" and payload["packet"]["proposed_decision"]["decision"] == "returned_for_revision":
                 try:
                     validate_decision(self.current_decision_packet(cid, gate), payload["packet"]["proposed_decision"])
-                except Exception:
+                    self.answered(cid, "claim")
+                except Exception as error:
+                    if self.waits(cid, "claim", error):
+                        raise  # The job stays queued, unpaid.
                     self.db.execute("UPDATE review_jobs SET state='cancelled' WHERE id=?", (row["id"],))
                     self.b.store.save()
                     self.policy_hold(cid, row["id"], "proposed revision authority could not be verified; no Dallas call made")
@@ -589,9 +642,12 @@ class Automation:
                 if result["decision"] == "returned_for_revision":
                     try:
                         validate_decision(self.current_decision_packet(cid, payload["gate"]), result)
-                    except Exception:
-                        self.policy_hold(cid, job["id"], "proposal revision authority could not be verified; owner inspection required")
-                        return {"stored": True, "parked": True}
+                    except Exception as error:
+                        # With SquadOps away the ruling goes on: the same check stands before
+                        # Dallas's call (claim) and before the ruling is sent (gate).
+                        if not squadops_away(error):
+                            self.policy_hold(cid, job["id"], "proposal revision authority could not be verified; owner inspection required")
+                            return {"stored": True, "parked": True}
                 packet = {**payload["packet"], "proposed_decision": result,
                           "decision_job": job["id"], "decision_sha256": digest(result),
                           "decision_request": decision_request(cid, payload, result)}
@@ -730,45 +786,62 @@ class Automation:
             payload = json.loads(review["payload"])
             if json.loads(review["result"])["blocking"]:
                 continue
-            decision = self.db.execute("SELECT * FROM review_jobs WHERE id=?", (payload["parent"],)).fetchone()
-            cid = review["campaign"]
-            control = self.db.execute("SELECT * FROM automation WHERE campaign=?", (cid,)).fetchone()
-            if control["state"] != "active" or self.now >= control["deadline"]:
-                continue
-            current = self.b.read("status", {"campaign": cid})
-            if current["state"] == "launch_blocked":
-                continue  # transient; submit once the launch goes through
-            if current["state"] == "paused" and mothers_pause(self.b, self.b.read("log", {"campaign": cid})) is not None:
-                continue  # Mother's own pause; the ruling waits for her resume
-            if current["state"] in {"paused", "escalated", "completed", "draft"}:
-                self.park(cid, "runtime moved out of the gate's active authorization")
-                continue
-            req = payload["packet"]["decision_request"]
-            old = self.db.execute("SELECT state FROM receipts WHERE id=?", (req["request_id"],)).fetchone()
-            if old:
-                if old[0] == "done":
-                    self.db.execute("UPDATE review_jobs SET state='submitted' WHERE id=?", (review["id"],))
-                    self.b.store.save()
-                    continue
-                self.park(cid, "gate submission outcome unresolved; no write retry")
-                continue
-            if payload["gate"] not in Evidence(self.b).handle("progress", {"campaign": cid})["gates"]:
-                self.db.execute("UPDATE review_jobs SET state='cancelled' WHERE id=?", (review["id"],))
-                self.b.store.save()
-                continue
+            cid, rid = review["campaign"], payload["packet"]["decision_request"]["request_id"]
             try:
-                result = self.b.handle("ripley", {**req, "decision_event": json.loads(decision["proof"]),
-                                                  "review_event": json.loads(review["proof"])})
+                result = self.submit_one(cid, review, payload)
+            except Exception as error:
+                # Without a receipt nothing was sent: it failed on a read, or for want of a token. The next
+                # run sends it. The other campaigns' rulings and reviews don't wait for this one's.
+                if self.db.execute("SELECT 1 FROM receipts WHERE id=?", (rid,)).fetchone() or not squadops_away(error):
+                    raise
+                if not self.waits(cid, "submit", error):
+                    self.park(cid, AWAY_HOLD)
+                print(f"campaign automation: the ruling for {cid} isn't sent yet: {error}", file=sys.stderr)
+                continue
+            self.answered(cid, "submit")
+            if result is not None:
+                return result
+        return None
+
+    def submit_one(self, cid, review, payload):
+        """Send one reviewed ruling to its gate. None when it isn't to be sent, now or at all."""
+        decision = self.db.execute("SELECT * FROM review_jobs WHERE id=?", (payload["parent"],)).fetchone()
+        control = self.db.execute("SELECT * FROM automation WHERE campaign=?", (cid,)).fetchone()
+        if control["state"] != "active" or self.now >= control["deadline"]:
+            return None
+        current = self.b.read("status", {"campaign": cid})
+        if current["state"] == "launch_blocked":
+            return None  # transient; submit once the launch goes through
+        if current["state"] == "paused" and mothers_pause(self.b, self.b.read("log", {"campaign": cid})) is not None:
+            return None  # Mother's own pause; the ruling waits for her resume
+        if current["state"] in {"paused", "escalated", "completed", "draft"}:
+            self.park(cid, "runtime moved out of the gate's active authorization")
+            return None
+        req = payload["packet"]["decision_request"]
+        old = self.db.execute("SELECT state FROM receipts WHERE id=?", (req["request_id"],)).fetchone()
+        if old:
+            if old[0] == "done":
                 self.db.execute("UPDATE review_jobs SET state='submitted' WHERE id=?", (review["id"],))
                 self.b.store.save()
-                return result
-            except Exception as error:
-                if isinstance(error, Refused) and str(error) == POLICY_REFUSAL:
-                    self.policy_hold(cid, decision["id"], "proposal revision authority changed before gate submission; owner inspection required")
-                else:
-                    self.park(cid, "gate submission failed; owner inspection required")
-                raise
-        return None
+                return None
+            self.park(cid, "gate submission outcome unresolved; no write retry")
+            return None
+        if payload["gate"] not in Evidence(self.b).handle("progress", {"campaign": cid})["gates"]:
+            self.db.execute("UPDATE review_jobs SET state='cancelled' WHERE id=?", (review["id"],))
+            self.b.store.save()
+            return None
+        try:
+            result = self.b.handle("ripley", {**req, "decision_event": json.loads(decision["proof"]),
+                                              "review_event": json.loads(review["proof"])})
+        except Exception as error:
+            if isinstance(error, Refused) and str(error) == POLICY_REFUSAL:
+                self.policy_hold(cid, decision["id"], "proposal revision authority changed before gate submission; owner inspection required")
+            elif not squadops_away(error) or self.db.execute("SELECT 1 FROM receipts WHERE id=?", (req["request_id"],)).fetchone():
+                self.park(cid, "gate submission failed; owner inspection required")
+            raise
+        self.db.execute("UPDATE review_jobs SET state='submitted' WHERE id=?", (review["id"],))
+        self.b.store.save()
+        return result
 
     def handle(self, caller, command, args, request):
         if command == "review-recovery-authorize":
