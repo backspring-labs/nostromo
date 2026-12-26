@@ -1180,7 +1180,7 @@ def reviews(store, campaign="cmp_test"):
     return tuple(store.db.execute("SELECT state,reason FROM automation WHERE campaign=?", (campaign,)).fetchone())
 
 
-def test_the_bound_is_the_runbooks_fifteen_minutes_and_two_more_when_the_timer_is_down():
+def test_the_bound_is_the_runbooks_fifteen_minutes_and_the_owner_is_called_within_two_more():
     # The times below are written out in seconds, so that a change of either is a change of a test.
     assert (OWN_PAUSE_S, OWN_PAUSE_SLACK_S) == (900, 120) and "within fifteen minutes" in OWN_PAUSE_LEFT
 
@@ -1433,22 +1433,44 @@ def test_the_watcher_calls_the_owner_itself_if_the_timer_never_sets_mothers_paus
     monkeypatch.setattr(time, "time", lambda: NOW + 1020)
     assert reviews(store) == ("active", None)
     assert posted(broker) == ("it is paused", "you", True)
-    # And the broker refuses her resume from the same moment, with nothing sent.
+    # The broker has refused her resume for two minutes already, with nothing sent.
     with pytest.raises(Refused, match="inside its fifteen minutes, is hers to resume; any other is the owner's to lift"):
         mother(broker, "resume", "resume-1")
     assert sent(api) == ["pause"]
 
 
-def test_between_the_bound_and_the_timers_look_mothers_resume_still_goes_through(world, monkeypatch):
-    """The timer looks every thirty seconds. Until it has set the campaign aside, the watcher still
-    says that the pause is hers, so her resume is taken: the two never disagree."""
+@pytest.mark.parametrize("looks", [True, False], ids=["the timer looked before", "no timer ever looked"])
+@pytest.mark.parametrize("after, hers", [(0, True), (899, True), (899.9, True), (900, False), (960, False), (1019, False),
+                                         (1020, False), (90000, False)])
+def test_mothers_resume_ends_at_fifteen_minutes_whatever_the_timer_does(world, monkeypatch, after, hers, looks):
+    """Review of #107 at 8c23e60: with the timer late, her resume went through until seventeen minutes."""
+    broker, api, store = world
+    if looks:
+        rpc(broker, "mother", "advance", {"campaign": "cmp_test"})
+    mother(broker, "pause", "pause-1")
+    store.db.execute("UPDATE automation SET deadline=deadline+200000")
+    monkeypatch.setattr(time, "time", lambda: NOW + after)
+    if hers:
+        mother(broker, "resume", "resume-1")
+        assert sent(api) == ["pause", "resume"] and api.campaign["state"] == "awaiting_ruling"
+        return
+    with pytest.raises(Refused, match="only Mother's own pause, inside its fifteen minutes, is hers to resume"):
+        mother(broker, "resume", "resume-1")
+    assert sent(api) == ["pause"] and api.campaign["state"] == "paused"
+    assert store.db.execute("SELECT count(*) FROM receipts WHERE id='resume-1'").fetchone()[0] == 0
+
+
+def test_the_two_minutes_are_only_the_call_to_the_owner(world, monkeypatch):
     broker, api, store = world
     rpc(broker, "mother", "advance", {"campaign": "cmp_test"})
     mother(broker, "pause", "pause-1")
-    monkeypatch.setattr(time, "time", lambda: NOW + 920)
-    assert posted(broker)[1:] == ("Mother", False)
-    mother(broker, "resume", "resume-1")
-    assert api.campaign["state"] == "awaiting_ruling" and reviews(store) == ("active", None)
+    monkeypatch.setattr(time, "time", lambda: NOW + 960)
+    assert posted(broker) == ("Mother has paused it, and resumes it herself", "Mother", False)
+    with pytest.raises(Refused, match="is the owner's to lift"):
+        mother(broker, "resume", "resume-1")
+    # The timer is back, and the owner is called once, with the reason.
+    rpc(broker, "mother", "advance", {"campaign": "cmp_test"})
+    assert reviews(store) == ("parked", OWN_PAUSE_LEFT) and posted(broker)[1:] == ("you", True)
 
 
 def test_a_finished_ruling_is_not_sent_into_mothers_own_pause_however_long_it_lasts(world, monkeypatch):

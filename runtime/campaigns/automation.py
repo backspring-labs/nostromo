@@ -106,14 +106,13 @@ def in_closing_grace(control):
     return bool(control) and control["state"] == "expired" and control["reason"] == "deadline reached"
 
 
-# How long a pause Mother made herself may hold a campaign before the owner is told: as long as one
-# review call may take.
+# How long a pause Mother made herself is hers to lift: as long as one review call may take. The broker
+# refuses her resume from that moment, whether or not a timer has looked.
 OWN_PAUSE_S = 900
 OWN_PAUSE_LEFT = "Mother paused it and did not resume it within fifteen minutes"
 # Where the reviews run, advance() sets the campaign aside at its first look at or after that bound,
-# and the owner reads its reason. The watcher, and the broker's check of her resume, wait this much
-# longer, so that the owner isn't called a moment before the reason is there. If the timer behind
-# advance() is down, they act on their own at the end of it.
+# and the owner reads its reason. The watcher waits this much longer, so that the owner isn't called a
+# moment before the reason is there. If the timer behind advance() is down, it calls at the end of it.
 OWN_PAUSE_SLACK_S = 120
 
 
@@ -160,15 +159,14 @@ def mothers_pause(broker, log):
         return None
 
 
-def own_pause(broker, cid, log, now=None):
+def own_pause(broker, cid, log, slack=0):
     """Whether Mother's own pause holds a paused campaign and is still hers to lift: inside its
-    bound, and with the reviews, where they run, neither set aside nor stopped. When this stops
-    holding, the watcher calls the owner and the broker refuses her resume."""
+    bound, and with the reviews, where they run, neither set aside nor stopped. The watcher asks with
+    a slack where the reviews run, and calls the owner when this stops holding. Her resume has none."""
     since = mothers_pause(broker, log)
     control = broker.store.db.execute("SELECT state FROM automation WHERE campaign=?", (cid,)).fetchone()
-    bound = OWN_PAUSE_S + (OWN_PAUSE_SLACK_S if control else 0)
     return (since is not None and (control is None or control[0] == "active")
-            and (time.time() if now is None else now) - since < bound)
+            and time.time() - since < OWN_PAUSE_S + (slack if control else 0))
 
 
 # claim_job()'s answer for a job that waits for Mother's own pause to end.

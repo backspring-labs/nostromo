@@ -395,8 +395,9 @@ A pause that Mother makes with `pause` is hers to lift with `resume`, for fiftee
   `resume` the reviews go on from where they were.
 - **After fifteen minutes the owner is called.** The timer's next look sets the campaign aside like
   any other hold of the crew's, with the reason `Mother paused it and did not resume it within
-  fifteen minutes`, and `resume` is refused from then on. If the timer is down, the watcher calls
-  the owner, and the broker refuses `resume`, two minutes later on their own.
+  fifteen minutes`. If the timer is down, the watcher calls the owner two minutes later on its own.
+- **Her `resume` is refused from fifteen minutes on,** whether or not a timer has looked. Until the
+  owner is called, the last post may still say that she resumes it herself.
 - **The fifteen minutes are for each pause.** A second `pause` while the campaign is paused gives no
   more time. A new pause after a `resume` starts its own fifteen minutes, and nothing adds them up.
 - **The campaign's cutoff still applies** while it is paused, and the watcher gives no warning of it

@@ -434,11 +434,13 @@ class Broker:
                 result["crew_policy"] = {**result["crew_policy"], "inference_mode": self.store.inference_mode(item["definition"])}
             except Refused:
                 result["crew_policy"] = {"paid_dispatches": 0}
-            from .automation import Automation, own_pause
+            from .automation import OWN_PAUSE_SLACK_S, Automation, own_pause
             if self.store.db.execute("SELECT 1 FROM automation WHERE campaign=?", (cid,)).fetchone():
                 result["automation"] = Automation(self).status(cid)
-            # Mother's own pause while it is hers to lift, so that the watcher doesn't call the owner.
-            result["own_pause"] = result["campaign"].get("state") == "paused" and own_pause(self, cid, result["log"])
+            # Mother's own pause, so that the watcher doesn't call the owner yet. This is no authority to
+            # resume: it holds for two minutes longer where the reviews run.
+            result["own_pause"] = (result["campaign"].get("state") == "paused"
+                                   and own_pause(self, cid, result["log"], slack=OWN_PAUSE_SLACK_S))
             return result
         return self.api("read", "GET", base + ("" if command == "status" else f"/{READ_PATHS.get(command, command)}"), None)
 
