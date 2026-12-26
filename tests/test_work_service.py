@@ -75,6 +75,10 @@ class OneThread:
             self.breaks()
         return self.work.writer.handle(caller, request)
 
+    @property
+    def ledger(self):
+        return self.work.writer.ledger
+
     def reconcile(self):
         return self.work.writer.reconcile()
 
@@ -318,15 +322,18 @@ def test_it_settles_every_minute_and_compares_every_ten(tmp_path, monkeypatch, c
 
         def settle_all(self):
             done.append("settle")
+
+        class ledger:
+            used_up = staticmethod(lambda: [{"item": "NW-2"}] if len(done) > 11 else [])
     monkeypatch.setattr(service.time, "monotonic", lambda: clock[0])
     server = service.Server.__new__(service.Server)
-    server.writer, server.next, server.turn, server.seen = Writer(), 0, 0, None
+    server.writer, server.next, server.turn, server.seen, server.up = Writer(), 0, 0, None, []
     for _ in range(31 * 60):
         server.service_actions()
         clock[0] += 1
     assert done == (["compare"] + ["settle"] * 9) * 3 + ["compare"]
     said = capsys.readouterr().out.splitlines()
-    assert said[0].startswith("failed: RuntimeError in") and said[1:] == ['compared with GitHub: [{"item":"NW-1"}]']  # once, not at every turn
+    assert said[0].startswith("failed: RuntimeError in") and said[1:] == ['compared with GitHub: [{"item":"NW-1"}]', 'reservations used up: [{"item":"NW-2"}]']  # once, not at every turn
 
 
 def test_an_outage_does_not_hold_the_callers_up(crew, monkeypatch):
@@ -412,7 +419,7 @@ def test_the_unit_the_installer_and_the_client_name_the_same_places():
     assert f'"socket": "{client.SOCKET}"' in installer and client.SOCKET.startswith("/run/nostromo-work/") and '"journal": "/var/lib/nostromo-work/' in installer
     assert "SVC=nostromo-work\n" in installer and "CONFIG=/etc/nostromo/work.json\n" in installer
     # GitHub is asked what the App can do with the candidate, and only then is anything put in use (review of #142 at
-    # eaa3bdc; tried in a container, docs/runbooks/work-record.md section 6).
+    # eaa3bdc; tried in a container, docs/runbooks/work-record.md section 7).
     asked = installer.index('--check --config "$STAGE/work.json"')
     assert all(asked < installer.index(later) for later in ('mv -f -- "$STAGE/work.json" "$CONFIG"', '"$UNIT"\nmv', "/etc/polkit-1/rules.d/", "\nsystemctl"))
     assert installer.count('"$CONFIG"\n') == installer.count('mv -f -- "$STAGE/work.json" "$CONFIG"\n')

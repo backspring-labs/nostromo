@@ -82,6 +82,11 @@ class GitHub:
 
 
 class Ledger:
+    commands = ()
+
+    def used_up(self):
+        return []
+
     def __init__(self):
         self.good = {"res_1", "res_2"}
 

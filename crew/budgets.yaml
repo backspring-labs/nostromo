@@ -2,6 +2,12 @@
 # Provider hard limits are enforced in the provider console (WP-1), never by prompt alone.
 version: 1
 
+# What the budget ledger (runtime/budget/ledger.py) keeps out of the reach of engineering items, each month:
+#   protected_usd  for the rulings, reviews and closing analyses of Campaigns
+#   recovery_usd   the one allowance for supervision, a safe stop and recovery
+#   turn_usd       the most that one turn can cost, for a role without max_turn_usd in manifest.yaml. Parker's is
+#                  the dearest rate seen for the 90 minutes that the clock allows (issue #115)
+
 monthly_incremental_ceiling_usd: 150
 
 profiles:
@@ -15,18 +21,22 @@ profiles:
     provider: openai
     boundary: nostromo-parker
     amount_usd: 70
+    turn_usd: 55
 
   ripley:
     type: provider_hard_limit
     provider: openai
     boundary: nostromo-ripley
     amount_usd: 25
+    protected_usd: 6
+    recovery_usd: 3
 
   dallas:
     type: provider_hard_limit
     provider: anthropic
     boundary: nostromo-dallas
     amount_usd: 25
+    protected_usd: 6
 
   local:
     type: local_inference

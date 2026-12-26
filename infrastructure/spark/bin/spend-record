@@ -39,22 +39,14 @@ import yaml
 ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT))
 from runtime.budget.calls import LOGS, TOKENS, UnreadableLog, changed, claude_calls, codex_calls, cost, lines  # noqa: E402
+from runtime.budget.spent import OLD_AFTER_S, STATE, metered, month_start, spent  # noqa: E402
 from runtime.campaigns.usage import observed  # noqa: E402
 
-STATE = Path(os.environ.get("NOSTROMO_SPEND_STATE", "/opt/nostromo/state/spend"))
-METERED = {"codex-acp": "openai", "claude-agent-acp": "anthropic"}
-OLD_AFTER_S = 900  # three missed readings
 EASTERN = ZoneInfo("America/New_York")
 
 
 def crew(name):
     return yaml.safe_load((ROOT / "crew" / name).read_text())
-
-
-def metered(manifest):
-    """The roles whose calls cost money. A flat-rate subscription (Ash) and local roles don't."""
-    return {role: agent for role, agent in manifest["agents"].items()
-            if METERED.get(agent.get("harness")) == agent.get("provider", "?")}
 
 
 def named(path, home, calls):
@@ -140,32 +132,6 @@ def record(role, home, now, state=None):
     finally:
         db.close()
     return new
-
-
-def month_start(now):
-    """The start of the providers' billing month, which is a calendar month in UTC."""
-    return datetime.datetime.fromtimestamp(now, datetime.timezone.utc).replace(
-        day=1, hour=0, minute=0, second=0, microsecond=0).timestamp()
-
-
-def spent(role, now, state=None):
-    path = (state or STATE) / role / "calls.sqlite3"
-    row = {"role": role, "usd": None, "calls": None, "unpriced": None, "read_at": None, "failed": None, "current": False}
-    try:
-        db = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
-        try:
-            row["usd"], row["calls"], row["unpriced"] = db.execute(
-                "SELECT COALESCE(SUM(usd),0), COUNT(*), COUNT(*)-COUNT(usd) FROM calls WHERE at>=?", (month_start(now),)).fetchone()
-            reading = db.execute("SELECT at FROM reading").fetchone()
-            failure = db.execute("SELECT at, why FROM failure").fetchone()
-        finally:
-            db.close()
-    except sqlite3.Error as error:
-        return {**row, "usd": None, "calls": None, "unpriced": None, "problem": f"no readable record ({error})"}
-    row["read_at"] = reading[0] if reading else None
-    row["failed"] = {"at": failure[0], "why": failure[1]} if failure else None
-    row["current"] = bool(reading) and 0 <= now - reading[0] <= OLD_AFTER_S and not row["unpriced"] and not failure
-    return row
 
 
 def eastern(at):
