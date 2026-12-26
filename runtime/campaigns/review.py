@@ -2,6 +2,9 @@
 import json
 import time
 from datetime import datetime
+from pathlib import Path
+
+import yaml
 
 from .core import Refused, canonical, exact, record_line
 from .review_policy import POLICY_REFUSAL, decision_contract, validate_decision
@@ -9,20 +12,21 @@ from .review_policy import POLICY_REFUSAL, decision_contract, validate_decision
 MAX_REQUEST_BYTES = 65536
 MAX_OUTPUT_TOKENS = 8192
 MODELS = {"ripley": "gpt-5.6-sol", "dallas": "claude-opus-5-5"}
-# Published prices, USD per million tokens, for the two review models: standard tier, no fast or
-# priority tier, no tools or cache controls. Re-check each against its source and update `checked`.
-PRICES = {
-    "gpt-5.6-sol": {"input": 5.00, "output": 30.00, "checked": "2026-12-24T00:00:00Z",
-                    "promotional_until": None,  # $4 and $20 until the promotion ended
-                    "source": "https://developers.openai.com/api/docs/models/gpt-5.6-sol"},
-    "claude-opus-5-5": {"input": 4.00, "output": 20.00, "checked": "2026-12-24T00:00:00Z",
-                        "promotional_until": None,
-                        "source": "https://platform.claude.com/docs/en/about-claude/pricing"},
-}
+
+
+def table():
+    """The two review models in crew/prices.yaml, the one price table (plan §2.10). Standard tier, with no fast or
+    priority tier, no tools and no cache controls. Re-check a price against its source there and update `checked`."""
+    models = yaml.safe_load((Path(__file__).resolve().parents[2] / "crew" / "prices.yaml").read_text())["models"]
+    return {model: {**models[model], **{day: models[model].get(day) and f"{models[model][day]}T00:00:00Z"
+                                        for day in ("checked", "promotional_until")}} for model in MODELS.values()}
+
+
+PRICES = table()
 PRICE_STALE_AFTER_S = 90 * 86400
 # Conservative input accounting: one token per serialized UTF-8 byte plus framing. A reservation
-# never assumes less than 6.25 USD/M input (GPT's cache writes, 1.25 times its input) or 20 USD/M
-# output (includes hidden reasoning), and adds a 10% regional allowance.
+# never assumes less than 6.25 USD/M input or 20 USD/M output (includes hidden reasoning), counts all
+# input at the price of a cache write if that is higher, and adds a 10% regional allowance.
 FLOOR = {"input": 6.25, "output": 20.00}
 
 
@@ -43,16 +47,12 @@ def reservation_microusd(now, request_bytes=MAX_REQUEST_BYTES):
     """One call's reservation. Input is counted as the request's actual serialized size (one token
     per byte, a pessimistic count) plus framing. Output is always the full output cap. With no size
     given, the largest possible request is assumed, as for the closing call kept in hand."""
-    rate_in = max(FLOOR["input"], *(p["input"] for p in PRICES.values()))
+    rate_in = max(FLOOR["input"], *(max(p["input"], p["cache_write"]) for p in PRICES.values()))
     rate_out = max(FLOOR["output"], *(p["output"] for p in PRICES.values()))
     size = min(int(request_bytes), MAX_REQUEST_BYTES)
     base = ((size + 4096) * rate_in + MAX_OUTPUT_TOKENS * rate_out) * 110 / 100
     return round(base * (2 if price_basis(now) else 1))
 
-
-# What one reservation is while every price is current (749,056 microUSD at today's prices).
-RESERVATION_MICROUSD = round(((MAX_REQUEST_BYTES + 4096) * max(FLOOR["input"], *(p["input"] for p in PRICES.values()))
-                            + MAX_OUTPUT_TOKENS * max(FLOOR["output"], *(p["output"] for p in PRICES.values()))) * 110 / 100)
 
 REFUSAL_CODES = {
     "missing or unexpected request fields": "result_shape_invalid",

@@ -14,7 +14,7 @@ from runtime.campaigns.watch import fingerprint, notice, progress
 from runtime.campaigns.core import Broker, Refused, Store, canonical
 from runtime.campaigns.decisions import helpers, verifier
 from runtime.campaigns.evidence import Evidence, waiting_gates
-from runtime.campaigns.review import RESERVATION_MICROUSD, body, decode, render, reservation_microusd, timestamp
+from runtime.campaigns.review import body, decode, render, reservation_microusd, timestamp
 from runtime.campaigns.worker import WorkerFailure, provider, run
 from runtime.campaigns.usage import observed
 from squadops_standin import CHECK, checked
@@ -178,7 +178,7 @@ def test_allowance_failures_cannot_claim_a_paid_call(world, fault, monkeypatch):
     rpc(broker, "mother", "advance", {"campaign": "cmp_test"})
     if fault in {"budget", "calls"}:
         row = json.loads(store.db.execute("SELECT body FROM review_budgets").fetchone()[0])
-        row["cap_microusd" if fault == "budget" else "max_dispatches"] = RESERVATION_MICROUSD if fault == "budget" else 1
+        row["cap_microusd" if fault == "budget" else "max_dispatches"] = reservation_microusd(NOW) if fault == "budget" else 1
         store.db.execute("UPDATE review_budgets SET body=?", (canonical(row),))
     else:
         monkeypatch.setattr(time, "time", lambda: timestamp("2026-11-02T00:00:00Z") if fault == "expired_price" else NOW + 6400)
@@ -815,9 +815,9 @@ LARGEST = 749056  # The largest request at the prices checked on 2026-12-24, in 
 
 
 def test_the_largest_request_reserves_this_much_at_current_prices():
-    from runtime.campaigns.review import RESERVATION_MICROUSD, price_basis, reservation_microusd
+    from runtime.campaigns.review import price_basis
     now = timestamp("2026-12-24T20:00:00Z")
-    assert RESERVATION_MICROUSD == LARGEST == reservation_microusd(now) and price_basis(now) == []
+    assert reservation_microusd(now) == LARGEST and price_basis(now) == []
 
 
 def test_an_ended_promotion_doubles_the_reservation_instead_of_stopping_reviews(monkeypatch):
@@ -828,15 +828,22 @@ def test_an_ended_promotion_doubles_the_reservation_instead_of_stopping_reviews(
     assert review.reservation_microusd(after) == 2 * LARGEST
 
 
-def test_the_two_price_tables_say_the_same():
-    # The broker reserves from one and the token report reads the other, until there is one (the plan's N2).
+def test_the_reviews_are_priced_from_the_crews_one_table():
     import yaml
-    from runtime.campaigns.review import FLOOR, PRICES
+    from runtime.campaigns.review import MODELS, PRICES
     crew = yaml.safe_load((Path(__file__).resolve().parents[1] / "crew/prices.yaml").read_text())["models"]
+    assert set(PRICES) == set(MODELS.values())
     for model, price in PRICES.items():
-        assert (price["input"], price["output"], price["checked"][:10]) == (crew[model]["input"], crew[model]["output"], str(crew[model]["checked"]))
-        assert (price["promotional_until"] or "")[:10] == str(crew[model].get("promotional_until") or "")
-        assert FLOOR["input"] >= crew[model]["cache_write"]
+        for day in ("checked", "promotional_until"):
+            assert (price[day] or "")[:10] == str(crew[model].get(day) or "")
+        assert timestamp(price["checked"]) and price["source"].startswith("https://")
+        assert {k: v for k, v in price.items() if type(v) in (int, float)} == {k: v for k, v in crew[model].items() if type(v) in (int, float)}
+
+
+def test_a_dearer_cache_write_raises_the_reservation(monkeypatch):
+    from runtime.campaigns import review
+    monkeypatch.setitem(review.PRICES, "gpt-5.6-sol", {**review.PRICES["gpt-5.6-sol"], "cache_write": 12.5})
+    assert review.reservation_microusd(timestamp("2026-12-24T20:00:00Z")) > LARGEST
 
 
 def test_a_price_unchecked_for_ninety_days_doubles_the_reservation():
