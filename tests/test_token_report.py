@@ -5,8 +5,14 @@ in N1 (2026-12-16) Ripley ran it there, and the ssh to its own host failed host-
 These stub `id`, `ssh` and `python3`, so they need neither the Spark nor a role's logs.
 """
 
+import base64
+import json
+import os
 import subprocess
+import sys
 from pathlib import Path
+
+import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / "infrastructure" / "spark" / "bin" / "token-report.sh"
@@ -61,3 +67,44 @@ def test_an_off_spark_account_named_like_the_role_still_uses_ssh(tmp_path):
     assert r.returncode == 0, r.stderr
     assert "SSH ripley@spark" in calls
     assert not any(c.startswith("LOCAL") for c in calls)
+
+
+def report(home, role="ripley"):
+    """The script's own Python, on the logs in `home`."""
+    body = SCRIPT.read_text().split("<<'PY'\n", 1)[1].rsplit("\nPY\n", 1)[0]
+    body = body.replace("/opt/nostromo/nostromo-src/crew", str(ROOT / "crew"))
+    shared = base64.b64encode((ROOT / "runtime/budget/calls.py").read_bytes()).decode()
+    return subprocess.run([sys.executable, "-B", "-", role, "2026-12-01", "0", "4,0.4,20", shared], input=body,
+                          capture_output=True, text=True, env={**os.environ, "HOME": str(home)})
+
+
+@pytest.mark.parametrize("role, name, record", [
+    ("ripley", ".codex/sessions/2026/12/24/rollout-2026-12-24T10-00-00-x.jsonl", {"type": "event_msg", "payload": {"type": "token_count", "info": {
+        "last_token_usage": {"input_tokens": 100000, "output_tokens": 0}, "total_token_usage": {"total_tokens": 100000}}}}),
+    ("dallas", ".claude/projects/-home-dallas-src/x.jsonl", {"type": "assistant", "message": {
+        "id": "msg_1", "model": "claude-opus-5-5", "usage": {"input_tokens": 100000, "output_tokens": 0}}}),
+])
+def test_a_damaged_line_stops_the_report_and_one_being_written_does_not(tmp_path, role, name, record):
+    log, line = tmp_path / name, json.dumps({"timestamp": "2026-12-24T15:00:00.000Z", **record})
+    log.parent.mkdir(parents=True)
+    log.write_text(line + "\n" + line[:60])
+    r = report(tmp_path, role)
+    assert r.returncode == 0 and "$  0.40" in r.stdout, r.stderr
+    log.write_text(line[:60] + "\n" + line + "\n")
+    r = report(tmp_path, role)
+    assert r.returncode == 1 and "total since" not in r.stdout
+    assert r.stderr == f"token-report: {log}: line 1 is damaged. The report stops here, because its total would be too low.\n"
+
+
+def test_a_call_that_codex_logged_twice_is_counted_once(tmp_path):
+    # Nine of Ripley's 1,123 records were such copies (2026-12-24).
+    usage = {"input_tokens": 100000, "cached_input_tokens": 0, "output_tokens": 0, "total_tokens": 100000}
+    record = {"timestamp": "2026-12-24T15:00:00.000Z", "type": "event_msg", "payload": {"type": "token_count", "info": {
+        "last_token_usage": usage, "total_token_usage": {"total_tokens": 100000}}}}
+    log = tmp_path / ".codex/sessions/2026/12/24/rollout-2026-12-24T10-00-00-x.jsonl"
+    log.parent.mkdir(parents=True)
+    log.write_text((json.dumps(record) + "\n") * 2)
+    r = report(tmp_path)
+    assert r.returncode == 0, r.stderr
+    total = next(line for line in r.stdout.splitlines() if line.startswith("total since"))
+    assert total.split()[3:5] == ["1", "100K"] and total.endswith("$  0.40"), total

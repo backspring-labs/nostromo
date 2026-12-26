@@ -12,6 +12,7 @@ cannot wrap a UI."
   crewctl start|stop|restart <role>...   one role or several
   crewctl logs [role] [-f] [-n N]
   crewctl mode [development|counted]     the Spark's mode (Operating Model §36): show it, or switch it
+  crewctl spend                what each metered role has spent this month, estimated from its logs
 
   --json                       machine-readable output, on every subcommand
 
@@ -432,6 +433,12 @@ def cmd_logs(args, roles):
     os.execvp("journalctl", cmd)
 
 
+def cmd_spend(args, roles):
+    # spend-record needs PyYAML; this tool doesn't, so that it also works on a damaged runtime.
+    tool = str(BIN / "spend-record")
+    os.execv(tool, [tool, "show", *(["--json"] if args.json else [])])
+
+
 # ---- main -----------------------------------------------------------------------------------
 def main():
     p = argparse.ArgumentParser(prog="crewctl", description="Operate the Nostromo crew.")
@@ -451,6 +458,7 @@ def main():
             o.add_argument("--force", action="store_true", help="start a local role even in counted mode")
     md = sub.add_parser("mode", help="the Spark's mode: development (local roles may run) or counted")
     md.add_argument("mode", nargs="?", choices=MODES)
+    sub.add_parser("spend", help="what each metered role has spent this month")
     lg = sub.add_parser("logs", help="journal for a role, or the whole crew")
     lg.add_argument("role", nargs="?")
     lg.add_argument("-f", "--follow", action="store_true")
@@ -470,7 +478,7 @@ def main():
     return {
         "status": cmd_status, "describe": cmd_describe, "check": cmd_check,
         "start": cmd_unitop, "stop": cmd_unitop, "restart": cmd_unitop, "logs": cmd_logs,
-        "mode": cmd_mode,
+        "mode": cmd_mode, "spend": cmd_spend,
     }[args.command](args, roles)
 
 

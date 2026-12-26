@@ -1,0 +1,11 @@
+[Unit]
+Description=Record what %i's model calls cost, every five minutes
+
+[Timer]
+OnBootSec=120
+OnUnitInactiveSec=300
+AccuracySec=15
+Unit=nostromo-spend@%i.service
+
+[Install]
+WantedBy=timers.target

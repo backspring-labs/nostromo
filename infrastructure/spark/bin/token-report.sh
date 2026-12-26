@@ -42,23 +42,28 @@ done
   || { echo "--usd wants IN,CACHED,OUT or IN,CACHED,OUT,CACHE_WRITE" >&2; exit 2; }
 
 SPARK_REPO="${NOSTROMO_SPARK_REPO:-/opt/nostromo/nostromo-src}"
+# How a call is read and priced is shared with spend-record. It travels with this script, so the
+# report doesn't depend on which release the Spark has.
+CALLS_PY="$(base64 < "$(dirname "${BASH_SOURCE[0]}")/../../../runtime/budget/calls.py" | tr -d '\n')"
 reader() {  # the Python below, as the role
   # Local only when both hold: this is the role, and this is the Spark. An account elsewhere that
   # happens to share the role's name goes over ssh like any other.
   if [[ "$(id -un)" == "$ROLE" && -d "$SPARK_REPO" ]]; then
-    python3 - "$ROLE" "$SINCE" "$TURNS" "$USD"
+    python3 - "$ROLE" "$SINCE" "$TURNS" "$USD" "$CALLS_PY"
   elif [[ -d "$SPARK_REPO" ]]; then   # on the Spark, as someone else
     echo "token-report: on the Spark, run this as $ROLE itself (or from the Mac); $(id -un) cannot read $ROLE's home" >&2
     return 2
   else
-    ssh "$ROLE@spark" "python3 - '$ROLE' '$SINCE' '$TURNS' '$USD'"
+    ssh "$ROLE@spark" "python3 - '$ROLE' '$SINCE' '$TURNS' '$USD' '$CALLS_PY'"
   fi
 }
 reader <<'PY'
-import datetime, glob, json, os, re, sys
+import base64, datetime, glob, json, os, re, sys, time, types
 import yaml
 
 role, since, show_turns, usd = sys.argv[1], sys.argv[2], sys.argv[3] == "1", sys.argv[4]
+shared = types.ModuleType("calls")
+exec(base64.b64decode(sys.argv[5]), shared.__dict__)
 REPO = "/opt/nostromo/nostromo-src/crew"
 agent = yaml.safe_load(open(f"{REPO}/manifest.yaml"))["agents"].get(role, {})
 harness, pinned = agent.get("harness", "?"), agent.get("model", "?")
@@ -82,16 +87,7 @@ def call_cost(c):
     p = price_for(c["model"])
     if not p:
         unpriced.add(c["model"]); return 0.0
-    xi = xo = 1.0
-    if p.get("long_context_over") and c["input"] > p["long_context_over"]:
-        xi, xo = p.get("long_context_input_x", 1.0), p.get("long_context_output_x", 1.0)
-    if c.get("speed") == "fast":
-        xi, xo = xi * p.get("fast_input_x", 2.0), xo * p.get("fast_output_x", 2.0)
-    geo = 1.1 if c.get("geo") == "us" else 1.0
-    plain = max(c["input"] - c["cached"] - c["write5"] - c["write1h"], 0)
-    cost_in = (plain * p["input"] + c["cached"] * p["cached_input"] + c["write5"] * p["cache_write"]
-               + c["write1h"] * p.get("cache_write_1h", p["input"] * 2)) * xi
-    return geo * (cost_in + c["output"] * p["output"] * xo) / 1e6
+    return shared.cost(c, p)
 
 def blank(label=""):
     return {"label": label, "calls": 0, "input": 0, "cached": 0, "output": 0, "reasoning": 0,
@@ -118,10 +114,8 @@ def size_of(o):
     return len(o if isinstance(o, str) else json.dumps(o))
 
 def parse_codex(f):
-    sess, turns, cur, model = blank(), [], None, pinned
-    for line in open(f, errors="replace"):
-        try: d = json.loads(line)
-        except ValueError: continue
+    sess, turns, cur, model, before = blank(), [], None, pinned, None
+    for d in shared.lines(f, time.time()):
         t, p = d.get("type"), d.get("payload") or {}
         if not isinstance(p, dict): p = {}
         if t == "turn_context" and p.get("model"):
@@ -141,10 +135,9 @@ def parse_codex(f):
         elif t == "event_msg" and p.get("type") == "token_count" and p.get("info"):
             if p.get("rate_limits"):
                 sess["limits_first"] = sess["limits_first"] or p["rate_limits"]; sess["limits_last"] = p["rate_limits"]
-            u = p["info"].get("last_token_usage") or {}
-            c = {"model": model, "input": u.get("input_tokens", 0), "cached": u.get("cached_input_tokens", 0),
-                 "write5": u.get("cache_write_input_tokens", 0) or 0, "write1h": 0,
-                 "output": u.get("output_tokens", 0), "reasoning": u.get("reasoning_output_tokens", 0)}
+            last, total = shared.codex_reading(d)
+            if total == before: continue  # Codex wrote the same call's record twice
+            before, c = total, shared.codex_call(last, model)
             add(sess, c)
             if cur is not None: add(cur, c)
     return os.path.basename(f)[8:24].replace("T", " "), sess, turns
@@ -154,9 +147,7 @@ def parse_claude(f):
     # last copy of each message id, attributed to the turn in which it first appeared.
     sess, turns, cur, first_ts = blank(), [], None, None
     calls, order, turn_of = {}, [], {}
-    for line in open(f, errors="replace"):
-        try: d = json.loads(line)
-        except ValueError: continue
+    for d in shared.lines(f, time.time()):
         first_ts = first_ts or d.get("timestamp")
         m = d.get("message") or {}
         if d.get("isCompactSummary") or d.get("type") == "summary":
@@ -177,15 +168,7 @@ def parse_claude(f):
             if mid not in calls: order.append(mid); turn_of[mid] = cur
             calls[mid] = m
     for mid in order:
-        m = calls[mid]; u = m["usage"]; cc = u.get("cache_creation") or {}
-        write = u.get("cache_creation_input_tokens", 0) or 0
-        w1h = cc.get("ephemeral_1h_input_tokens", 0) or 0
-        c = {"model": m["model"],
-             "input": (u.get("input_tokens", 0) or 0) + (u.get("cache_read_input_tokens", 0) or 0) + write,
-             "cached": u.get("cache_read_input_tokens", 0) or 0, "write5": write - w1h, "write1h": w1h,
-             "output": u.get("output_tokens", 0) or 0,
-             "reasoning": (u.get("output_tokens_details") or {}).get("thinking_tokens", 0) or 0,
-             "geo": u.get("inference_geo"), "speed": u.get("speed")}
+        c = shared.claude_call(calls[mid])
         add(sess, c)
         if turn_of[mid] is not None: add(turn_of[mid], c)
     return (first_ts or "")[:16].replace("T", " "), sess, turns
@@ -241,7 +224,9 @@ print(f"{'':42}{'calls':>5}  {'input':>7}  {'cach':>4}  {'output':>6}  {'reason'
 print(f"{'':42}{'':>5}  {'tokens':>7}  {'ed':>4}  {'':>6}  {'':>6}  {'ctx':>6}  {'out*':>6}")
 total = blank()
 for f, parser in entries:
-    start, sess, turns = parser(f)
+    try: start, sess, turns = parser(f)
+    except shared.UnreadableLog as error:
+        sys.exit(f"token-report: {f}: {error}. The report stops here, because its total would be too low.")
     models = ",".join(sorted(sess["models"])) or "no calls"
     label = f"session {start}, {len(turns)} turn{'s' if len(turns) != 1 else ''}"
     print(f"{label:42}{row(sess)}  [{models}]")

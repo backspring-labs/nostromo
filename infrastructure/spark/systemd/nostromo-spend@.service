@@ -1,0 +1,25 @@
+# Copy what a metered role's model calls used out of its session logs, before they are deleted.
+# See infrastructure/spark/bin/spend-record. Runs as the role: its home is closed to everyone else.
+#
+# Install:  sudo bash "$C/infrastructure/spark/bin/install-spend-record.sh", from a root-owned clone "$C"
+#           (docs/runbooks/deployment.md), never from /opt/nostromo
+
+[Unit]
+Description=Nostromo spend record for %i (reads session logs, calls no model)
+
+[Service]
+Type=oneshot
+User=%i
+ExecStart=/opt/nostromo/nostromo-src/infrastructure/spark/bin/spend-record
+TimeoutStartSec=120
+UMask=0027
+Environment=PYTHONDONTWRITEBYTECODE=1
+NoNewPrivileges=yes
+PrivateTmp=yes
+PrivateNetwork=yes
+ProtectSystem=strict
+ProtectHome=read-only
+ReadWritePaths=/opt/nostromo/state/spend/%i
+MemoryMax=256M
+TasksMax=16
+Nice=10
