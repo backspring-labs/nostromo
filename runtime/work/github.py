@@ -8,6 +8,7 @@ import time
 import urllib.error
 import urllib.request
 from pathlib import Path
+from urllib.parse import quote
 
 from ..campaigns.auth import NoRedirect, b64
 from ..campaigns.core import Refused, canonical
@@ -38,9 +39,11 @@ class GitHub:
 
     # Anybody can write an issue or a comment here, with any words in it. Only the App's own count, and its author
     # says which those are: GitHub names the App on a comment, but not on an issue (measured 2026-12-25).
-    def items(self, label):
-        """Every issue of the writer's with the label, open and closed: for one whose creation had no answer."""
-        return self.own(self.pages(f"/issues?labels={label}&state=all&sort=created&direction=desc"))
+    def written(self):
+        """Every issue that the App opened here, open and closed, for one whose creation had no answer. Anybody who
+        may triage can change its labels, its title and its words, but not who opened it."""
+        self.token()  # it comes with the App's name
+        return self.own(self.pages(f"/issues?creator={quote(self.login)}&state=all&sort=created&direction=desc"))
 
     def comments(self, number):
         """The writer's own comments on an issue."""

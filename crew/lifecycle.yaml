@@ -57,8 +57,9 @@ lanes:
       MERGED: {OBSERVING: {by: [holder]}}
       OBSERVING: {CLOSED: {by: [acceptor], needs: [evidence]}}
       CLOSED: {}
-    # One holder from the investigation to the proof (§24.2). Only the owner changes it in between.
-    one_holder: [INVESTIGATING, DIAGNOSED, FIX_FRAMED, IMPLEMENTING, VERIFYING]
+    # One holder from the investigation to the proof (§24.2), also while a wrong premise has stopped the work.
+    # Only the owner changes it in between.
+    one_holder: [INVESTIGATING, DIAGNOSED, FIX_FRAMED, IMPLEMENTING, VERIFYING, ESCALATED]
     # Diagnosis is never Brett's (§24.2).
     never_held_by: {brett: [FINDING, INVESTIGATING, DIAGNOSED, FIX_FRAMED]}
     # A finding that needs a rule becomes design work (§24.4). It enters the other lane here.

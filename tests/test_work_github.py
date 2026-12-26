@@ -129,8 +129,16 @@ def test_only_the_apps_own_comments_and_issues_count(github):
     """This repository is public: somebody else's comment could carry the writer's mark, and hide its notice."""
     others = [{**COMMENT, "user": user} for user in ({"login": "nostromo-work-record", "type": "User"}, {"login": "another[bot]", "type": "Bot"}, None)]
     github.opener.answers[NOSTROMO + "/issues/5/comments?per_page=100&page=1"] = [*others, COMMENT]
-    github.opener.answers[NOSTROMO + "/issues?labels=crew-item&state=all&sort=created&direction=desc&per_page=100&page=1"] = [ISSUE, *others]
-    assert github.comments(5) == [COMMENT] and github.items("crew-item") == [ISSUE]
+    # Asked for by its author, not by a label that anybody who may triage can take off (read on 2026-12-26: the filter
+    # finds a bot's issues without any label, and answers for a bot that has none with an empty list).
+    mine = NOSTROMO + "/issues?creator=nostromo-work-record%5Bbot%5D&state=all&sort=created&direction=desc&per_page=100&page=1"
+    github.opener.answers[mine] = [ISSUE, *others]
+    assert github.comments(5) == [COMMENT] and github.written() == [ISSUE]
+
+
+def test_the_first_question_after_a_start_knows_who_the_app_is(github):
+    github.opener.answers[NOSTROMO + "/issues?creator=nostromo-work-record%5Bbot%5D&state=all&sort=created&direction=desc&per_page=100&page=1"] = []
+    assert github.login is None and github.written() == []
 
 
 def test_a_long_list_is_read_to_its_end_and_never_cut(github):
