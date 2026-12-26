@@ -125,7 +125,13 @@ def test_settings_that_already_say_so_are_not_written_again(tmp_path):
 
 
 @pytest.mark.parametrize("text", ["", "left over", '{"permissions": {"deny": ["Bash(rm:*)"]}', '{"language": "en",}', "[]", "null",
-                                  '"a"', b'{"language": "\xff"}'])
+                                  '"a"', b'{"language": "\xff"}',
+                                  # Review of #118 at 9441746: the first permissions were lost, and NaN and Infinity were written.
+                                  '{"permissions": {"deny": ["Bash(rm:*)"]}, "permissions": {"allow": ["Read"]}}',
+                                  '{"cleanupPeriodDays": 400, "env": {"A": "1", "A": "2"}}', '{"hooks": [[{"a": 1, "a": 1}]]}',
+                                  '{"model": "a", "env": {}, "language": "en", "model": "b"}',
+                                  '{"other": NaN}', '{"other": Infinity}', '{"other": -Infinity}', '{"other": 1e400}',
+                                  '{"other": [{"deep": -1e400}]}'])
 def test_settings_that_cannot_be_understood_are_left_alone_and_the_role_does_not_start(tmp_path, text):
     path = _settings(tmp_path, text)
     r = _keep_logs(tmp_path)
@@ -134,6 +140,19 @@ def test_settings_that_cannot_be_understood_are_left_alone_and_the_role_does_not
     assert "launch-dallas: Claude Code's settings were left as they are" in r.stderr
     assert path.read_bytes() == (text if isinstance(text, bytes) else text.encode())
     assert [p.name for p in path.parent.iterdir()] == ["settings.json"]
+
+
+def test_the_owner_is_told_which_entry_is_there_twice(tmp_path):
+    _settings(tmp_path, '{"env": {"A": "a secret", "A": "another"}}')
+    r = _keep_logs(tmp_path)
+    assert 'settings.json: it has "A" twice in one place' in r.stderr and "secret" not in r.stderr
+
+
+def test_one_name_in_two_places_and_ordinary_numbers_are_no_fault(tmp_path):
+    path = _settings(tmp_path, '{"a": {"x": 1}, "b": {"x": 2.5}, "c": [1e3, -0.25, 12345678901234567890]}')
+    assert _keep_logs(tmp_path).stdout == "started\n"
+    assert json.loads(path.read_text()) == {"a": {"x": 1}, "b": {"x": 2.5}, "c": [1000.0, -0.25, 12345678901234567890],
+                                            "cleanupPeriodDays": 400}
 
 
 @pytest.mark.skipif(os.geteuid() == 0, reason="root writes anywhere")

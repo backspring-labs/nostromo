@@ -525,12 +525,22 @@ GEMINI
       if [[ -n "$KEEP_LOGS_DAYS" ]]; then
         [[ "$KEEP_LOGS_DAYS" =~ ^[1-9][0-9]*$ ]] || die "keep_logs_days '$KEEP_LOGS_DAYS' in the manifest is not a number of days"
         python3 -I - "$HOME/.claude/settings.json" "$KEEP_LOGS_DAYS" <<'PY' || die "Claude Code's settings were left as they are; correct them, then start $ROLE again"
-import json, os, shutil, sys
+import json, math, os, shutil, sys
 path, days = os.path.realpath(sys.argv[1]), int(sys.argv[2])
+def once(pairs):  # Python would keep only the last of two entries with one name
+    names = [name for name, _ in pairs]
+    for name in names:
+        if names.count(name) > 1:
+            raise ValueError(f"it has {json.dumps(name)} twice in one place")
+    return dict(pairs)
+def number(text):  # Python would take NaN and Infinity, which JSON doesn't have, and write 1e400 as Infinity
+    if not math.isfinite(float(text)):
+        raise ValueError(f"{text} is not a number that can be kept")
+    return float(text)
 try:
     try:
         with open(path, encoding="utf-8") as f:
-            settings = json.load(f)
+            settings = json.load(f, object_pairs_hook=once, parse_float=number, parse_constant=number)
     except FileNotFoundError:
         settings = {}
     if not isinstance(settings, dict):
@@ -539,7 +549,7 @@ try:
         settings["cleanupPeriodDays"] = days
         os.makedirs(os.path.dirname(path), exist_ok=True)
         with open(path + ".new", "w", encoding="utf-8") as f:
-            json.dump(settings, f, indent=2, ensure_ascii=False)
+            json.dump(settings, f, indent=2, ensure_ascii=False, allow_nan=False)
             f.write("\n")
         if os.path.exists(path):
             shutil.copymode(path, path + ".new")
