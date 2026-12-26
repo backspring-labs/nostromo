@@ -204,6 +204,10 @@ agents:
     # half the tool calls, six times the CPU per turn — all of it parsing streamed thought.
     # `medium` is claude-agent-acp's own recommended level, not a floor I invented.
     effort_level: medium
+    # How long the session logs are kept, whole: every message, file and command output that Dallas saw or wrote.
+    # Claude Code deletes them after 30 days by itself. The owner accepted 400 on 2026-12-24, because they may be
+    # evidence for the commissioning exercises (issue #115). They stay in the role's own home on the Spark.
+    keep_logs_days: 400
     buzz_pubkey: bfdf455488c1bddbb9a61f287c32ec7d940da566e96f6d262f60409b5b6c55a2
     buzz_auth_tag: '["auth","508cd1c7dbcddcc93b8168923cac49ef28bb02f0e60de549e44b01000d2bce5f","","b45791c01b70209643c9a29e46f1be402a01362b0b42c8821ff2d0a2d4cf8e89b73f927f61ff723e1d38c1ee5455d3851ef24fd3258742d202b67e9ec77c1942"]'
     buzz_private_key: spark:~dallas/.config/nostromo/secrets/buzz.key
