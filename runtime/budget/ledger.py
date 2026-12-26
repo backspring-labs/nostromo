@@ -107,17 +107,24 @@ class Ledger:
         if caller not in {self.rules["planner"], "owner"}:
             raise Refused(f"only {name(self.rules['planner'])} or the owner reserves money")
 
+    def discretionary(self, caller, work_class):
+        """Money for discretionary work is the owner's to reserve, and waits for the bills of every month before."""
+        if work_class in self.rules["discretionary"]:
+            if caller != "owner":
+                raise Refused("discretionary work isn't admitted yet; only the owner reserves for it")
+            self.compared()
+
+    def compared(self):
+        if late := self.unreconciled():
+            raise Refused("nothing discretionary is admitted before the owner has reconciled " + ", ".join(late))
+
     def reserve(self, caller, args):
         exact(args, {"what", "class", "lines"})
         self.planned_by(caller)
         words("what it is for", args["what"], 120)
         if args["class"] not in self.rules["classes"] + self.rules["discretionary"]:
             raise Refused("the work class is one of " + ", ".join(self.rules["classes"] + self.rules["discretionary"]))
-        if args["class"] in self.rules["discretionary"]:
-            if caller != "owner":
-                raise Refused("discretionary work isn't admitted yet; only the owner reserves for it")
-            if late := self.unreconciled():
-                raise Refused("nothing discretionary is admitted before the owner has reconciled " + ", ".join(late))
+        self.discretionary(caller, args["class"])
         lines = self.lines(args["lines"])
         for role in self.rules["reviewers"]:
             if role in self.roles and role not in lines:
@@ -132,6 +139,7 @@ class Ledger:
         self.planned_by(caller)
         words("the reason", args["reason"], 300)
         row, more = self.standing(args["reservation"]), self.lines(args["lines"])
+        self.discretionary(caller, row["class"])
         self.fits(more)
         lines = json.loads(row["lines"])
         lines = {role: lines.get(role, 0) + more.get(role, 0) for role in sorted({*lines, *more})}
@@ -185,7 +193,10 @@ class Ledger:
             raise Refused(f"{row['id']} is the reservation of {other['id']}; each item has its own")
         if row["class"] != item["class"]:
             raise Refused(f"{row['id']} was reserved for the class {row['class']}, and the item is {item['class']}")
-        for role in dict.fromkeys([item["holder"], *item["reviewers"]]):
+        if other is None and row["class"] in self.rules["discretionary"]:
+            self.compared()  # an item that has its reservation already was admitted before, and goes on
+        # Everybody who works on it, and whose step it is now: the planner's, while an escalation waits for a ruling.
+        for role in dict.fromkeys([item["holder"], *item["reviewers"], *self.at_work(item)]):
             if role in self.roles and role not in lines:
                 raise Refused(f"{row['id']} holds nothing for {name(role)}, who works on the item. Add an amount first (`crewctl budget add`)")
         used = self.used()
@@ -269,8 +280,11 @@ class Ledger:
         return found
 
     def items(self):
-        """The item that names each reservation now."""
-        return {versions[-1][1]["reservation"]: versions[-1][1] for versions in self.journal().values()}
+        """The item that names each reservation now. While its last change waits for GitHub, what it was before still
+        holds as well, since the change may yet be refused: it isn't closed, and it has both reservations."""
+        last = {row["item"]: row for row in self.db.execute("SELECT item,before,after,state FROM journal WHERE state!='refused' ORDER BY seq")}
+        held = [version for row in last.values() for version in (row["after"], row["before"] if row["state"] == "pending" else None) if version]
+        return {item["reservation"]: item for item in map(json.loads, held)}
 
     def stretches(self):
         """(item as it was, role, from, to) for each time in which an item's next step was a paid role's."""
@@ -300,14 +314,15 @@ class Ledger:
 
     # ---- the reading -----------------------------------------------------------------------------
     def unreconciled(self):
-        """Last month's bills that the owner hasn't compared with the record, once there has been a whole or part
-        of a month with this ledger."""
-        end = month_start(self.now())
-        month = datetime.datetime.fromtimestamp(end - 1, datetime.timezone.utc).strftime("%Y-%m")
-        if self.db.execute("SELECT at FROM ledger_began").fetchone()[0] >= end:
-            return []
-        done = {row[0] for row in self.db.execute("SELECT role FROM reconciled WHERE month=?", (month,))}
-        return [f"{name(role)}'s {month}" for role in self.roles if role not in done]
+        """The bills that the owner hasn't compared with the record, for every month that is over since this ledger
+        began. One stays due until it is compared."""
+        done, late = {tuple(row) for row in self.db.execute("SELECT role,month FROM reconciled")}, []
+        start = month_start(self.db.execute("SELECT at FROM ledger_began").fetchone()[0])
+        while start < month_start(self.now()):
+            month = datetime.datetime.fromtimestamp(start, datetime.timezone.utc).strftime("%Y-%m")
+            late += [f"{name(role)}'s {month}" for role in self.roles if (role, month) not in done]
+            start = month_start(start + 32 * 86400)
+        return late
 
     def budget(self):
         roles, used, start = {}, None, month_start(self.now())

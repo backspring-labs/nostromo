@@ -18,6 +18,7 @@ from runtime.budget import client
 from runtime.budget.ledger import Ledger
 from runtime.campaigns.core import Refused
 from runtime.work import service
+from runtime.work.github import Away
 
 ROOT = Path(__file__).resolve().parents[1]
 _loader = importlib.machinery.SourceFileLoader("spend_record_for_ledger", str(ROOT / "infrastructure/spark/bin/spend-record"))
@@ -302,6 +303,40 @@ def test_an_item_that_used_up_its_reservation_stops_and_asks(work):
     assert work.to("parker", "FIX_FRAMED")["state"] == "FIX_FRAMED"
 
 
+def _escalated(work, **lines):
+    rid = work.reserve(**{"parker": 8, "dallas": 2, **lines})
+    work.opened(reservation=rid)
+    work.to("parker", "INVESTIGATING", "DIAGNOSED", "FIX_FRAMED", "IMPLEMENTING")
+    work.to("parker", "ESCALATED", reason="The premise is wrong.")
+    work.later()
+    return rid
+
+
+def test_the_planners_ruling_on_an_escalation_is_covered_as_well(work):
+    """Ripley's month is used up, one dollar of it on this escalation, and nothing is reserved for that."""
+    rid = _escalated(work)
+    work.spends("ripley", 24, when=at(2027, 1, 14))
+    work.spends("ripley", 1)
+    assert work.ledger.used_up() == [{"item": "NW-1", "role": "ripley", "reservation": rid, "reserved": 0, "used": 100}]
+    with refused("NB-1 holds nothing for Ripley, who works on the item"):
+        work.to("ripley", "INVESTIGATING", reason="Look again.")
+    with refused("for Ripley don't fit"):
+        work("ripley", "add", reservation=rid, lines={"ripley": 2}, reason="The ruling.")
+    assert work.now()["state"] == "ESCALATED"
+    assert work.to("ripley", "BLOCKED", reason="No money for it this month.")["state"] == "BLOCKED"
+    assert work.to("ripley", "CLOSED", reason="Not worth more.")["state"] == "CLOSED"
+
+
+def test_with_an_amount_for_the_ruling_the_escalation_goes_back(work):
+    rid = _escalated(work)
+    work("ripley", "add", reservation=rid, lines={"ripley": 1}, reason="The ruling.")
+    work.spends("ripley", 1)
+    with refused(r"Ripley's \$1\.00 for this item are used up"):
+        work.to("ripley", "INVESTIGATING", reason="Look again.")
+    work("ripley", "add", reservation=rid, lines={"ripley": 0.50}, reason="The ruling took longer.")
+    assert work.to("ripley", "INVESTIGATING", reason="Look again.")["state"] == "INVESTIGATING"
+
+
 def test_a_used_up_reservation_can_still_be_stopped_and_dropped(work):
     rid = work.reserve(parker=1, dallas=1)
     work.opened(reservation=rid)
@@ -355,6 +390,63 @@ def test_an_opening_that_github_refused_holds_no_reservation(work):
     assert work("ripley", "release", reservation=rid, reason="Not now.")["reservation"] == rid
 
 
+# ---- a change that GitHub hasn't confirmed ----------------------------------------------------------------
+def _away(work):
+    work.github.down = True
+    work.github.faults = {n: ("before", Away("GitHub answered 503")) for n in range(work.github.writes + 1, work.github.writes + 50)}
+
+
+def _back(work):
+    work.github.down, work.github.faults = False, {}
+
+
+def test_a_closing_that_is_not_confirmed_frees_nothing(work):
+    """GitHub is away while the item is closed, and the closing then turns out to be invalid."""
+    room = work.month("parker")["free"] / 100
+    rid = work.reserve(parker=room, dallas=1)
+    work.opened(reservation=rid)
+    _away(work)
+    assert work.do("ripley", "move", to="CLOSED", reason="Not worth more.")["confirmed"] is False
+    assert work.month("parker")["reserved"] == 100 * room and [r["item"] for r in _asked(work)["reservations"]] == ["NW-1"]
+    with refused("for Parker don't fit"):
+        work.reserve(what="Another", parker=room, dallas=1)
+    with refused("NW-1 works on it"):
+        work("ripley", "release", reservation=rid, reason="It is closed.")
+    _back(work)
+    work.issue()["title"] = "Somebody else's words"
+    work.writer.settle_all()
+    assert (work.now()["state"], work.now()["blocked_by_an_edit"]) == ("FINDING", "title")
+    with refused("for Parker don't fit"):
+        work.reserve(what="Another", parker=room, dallas=1)
+    assert work.month("parker")["reserved"] == 100 * room
+
+
+def test_a_closing_frees_the_reservation_once_it_is_confirmed(work):
+    room = work.month("parker")["free"] / 100
+    work.opened(reservation=work.reserve(parker=room, dallas=1))
+    _away(work)
+    work.do("ripley", "move", to="CLOSED", reason="Not worth more.")
+    _back(work)
+    work.writer.settle_all()
+    assert work.now()["state"] == "CLOSED" and work.month("parker")["reserved"] == 0
+    assert work.reserve(what="Another", parker=room, dallas=1) == "NB-2"
+
+
+def test_a_change_of_reservation_that_is_not_confirmed_holds_both(work):
+    one, two = work.reserve(), work.reserve(what="More of it", parker=9, dallas=2)
+    work.opened(reservation=one)
+    _away(work)
+    assert work.do("ripley", "amend", change={"reservation": two}, reason="It grew.")["confirmed"] is False
+    assert {r["reservation"]: r["item"] for r in _asked(work)["reservations"]} == {one: "NW-1", two: "NW-1"}
+    for rid in (one, two):
+        with refused("NW-1 works on it"):
+            work("ripley", "release", reservation=rid, reason="Away with it.")
+    _back(work)
+    work.writer.settle_all()
+    assert work.now()["reservation"] == two
+    assert work("ripley", "release", reservation=one, reason="Away with it.")["reservation"] == one
+
+
 # ---- who, and how often -----------------------------------------------------------------------------------
 @pytest.mark.parametrize("caller", ["parker", "dallas", "mother", "ash", "brett"])
 def test_only_the_planner_and_the_owner_reserve(work, caller):
@@ -406,6 +498,59 @@ def test_discretionary_work_is_the_owners_and_waits_for_last_months_bills(work):
     for role in PAID:
         work("owner", "reconcile", role=role, month="2027-01", billed_usd=0)
     assert work.reserve("owner", "debt", "Tidy up", dallas=1) == "NB-3"
+
+
+def _reconciles(work, *months):
+    for month in months:
+        for role in PAID:
+            work("owner", "reconcile", role=role, month=month, billed_usd=0)
+
+
+def test_a_discretionary_reservation_does_not_grow_before_the_bills_are_compared(work):
+    rid = work.reserve("owner", "research", "What Lune costs", dallas=0.01)
+    planned = work.reserve(dallas=1)
+    work.clock = at(2027, 2, 3)
+    work.read()
+    with refused("before the owner has reconciled Ripley's 2027-01, Dallas's 2027-01, Parker's 2027-01"):
+        work("owner", "add", reservation=rid, lines={"parker": 60, "dallas": 0.99}, reason="More of it.")
+    assert work.month("parker")["reserved"] == 0
+    assert work("ripley", "add", reservation=planned, lines={"parker": 1}, reason="Planned work goes on.")["lines"] == {"dallas": 100, "parker": 100}
+    _reconciles(work, "2027-01")
+    with refused("only the owner reserves for it"):
+        work("ripley", "add", reservation=rid, lines={"parker": 1}, reason="More of it.")
+    assert work("owner", "add", reservation=rid, lines={"parker": 1}, reason="More of it.")["lines"] == {"dallas": 1, "parker": 100}
+
+
+def test_no_discretionary_item_is_admitted_before_the_bills_are_compared(work):
+    """Neither opened on a reservation from the month before, nor moved onto one."""
+    running, waiting = (work.reserve("owner", "research", what, parker=2, dallas=1) for what in ("The first", "The second"))
+    work.opened("owner", reservation=running, authorized_by="owner", **{"class": "research"})
+    planned = work.opened(reservation=work.reserve(), title="Planned")
+    work.clock = at(2027, 2, 3)
+    work.read()
+    late = "before the owner has reconciled Ripley's 2027-01"
+    with refused(late):
+        work.opened("owner", reservation=waiting, authorized_by="owner", title="Another", **{"class": "research"})
+    with refused(late):
+        work.do("owner", "amend", planned, change={"class": "research", "reservation": waiting}, reason="It is research after all.")
+    # What was admitted in time goes on, and so does planned work.
+    assert work.to("parker", "INVESTIGATING")["state"] == work.to("parker", "INVESTIGATING", item=planned)["state"] == "INVESTIGATING"
+    _reconciles(work, "2027-01")
+    assert work.opened("owner", reservation=waiting, authorized_by="owner", title="Another", **{"class": "research"}) == "NW-3"
+
+
+def test_a_month_that_was_never_reconciled_stays_due(work):
+    work.clock = at(2027, 3, 2)
+    work.read()
+    _reconciles(work, "2027-02")
+    assert _asked(work)["unreconciled"] == ["Ripley's 2027-01", "Dallas's 2027-01", "Parker's 2027-01"]
+    with refused("before the owner has reconciled Ripley's 2027-01, Dallas's 2027-01, Parker's 2027-01"):
+        work.reserve("owner", "research")
+    _reconciles(work, "2027-01")
+    assert _asked(work)["unreconciled"] == [] and work.reserve("owner", "research") == "NB-1"
+    work.clock = at(2028, 2, 1)
+    work.read()
+    assert len(_asked(work)["unreconciled"]) == 3 * 11 and _asked(work)["unreconciled"][0] == "Ripley's 2027-03"
 
 
 def test_the_bill_is_compared_with_the_record(work):
