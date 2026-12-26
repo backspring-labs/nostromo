@@ -40,6 +40,9 @@ Each release closes when **every** row of its acceptance column has evidence tha
 and the owner adopts it. Stages and classes of act are 2.11's. G-rows are the plan's §6; N-steps
 are its §7.
 
+**Releases 0.1 to 0.5 also have live tests that the owner watches in Buzz** (the owner's request of
+2026-12-26): [live-tests.md](../runbooks/live-tests.md).
+
 | Release | Plan steps | Acceptance evidence (from the plan) | G-rows it advances | Prerequisites | Issues |
 |---|---|---|---|---|---|
 | **0.1 Governed crew foundation** | N0a, N0b, N1 and the gap-assessment gate | **N0a:** the Buzz rebuild, the README's command, the stale copy removed. **N0b:** B0's five conditions (§2.2), CI for the suite, `main`'s protection verified in the isolated test repository, `GOVERNANCE.md` and `AGENTS.md`, the Constitution 1.0 loaded by every active role (shown in the launch logs), and the operative conflicts resolved. **N1:** the crew's half of the matrix with live readings, the answer to squad-ops #2760, the crew's baseline cost and throughput for gate item 6, #3's probe, and the owner's pre-link checks. **The gate:** the owner's ruling on its six items. | G5 (B0), G9 (the crew's half), G10 (the Constitution), G11 (#3) | none | B0, #3; squad-ops #3531, #2760 |

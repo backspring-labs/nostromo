@@ -1,0 +1,91 @@
+{
+ "about": "SquadOps's own answers, through its app's sign-in, scope checks and error handlers, to exercise A's refusal tests 1, 2, 3 and 5, and the control-log row of test 5. The same at its main c3ba6eae and at the deployed 2.10.0 (5e7b0a4ae), 2026-12-24.",
+ "1": {
+  "status": 403,
+  "json": {
+   "detail": {
+    "error": {
+     "code": "FORBIDDEN",
+     "message": "Missing required scopes: ['box:operate']",
+     "details": null
+    }
+   }
+  }
+ },
+ "2": {
+  "status": 403,
+  "json": {
+   "detail": {
+    "error": {
+     "code": "FORBIDDEN",
+     "message": "Missing required scopes: ['scenarios:review']",
+     "details": null
+    }
+   }
+  }
+ },
+ "3": {
+  "status": 403,
+  "json": {
+   "detail": {
+    "error": {
+     "code": "FORBIDDEN",
+     "message": "Missing required scopes: ['campaigns:supervise']",
+     "details": null
+    }
+   }
+  }
+ },
+ "5": {
+  "status": 403,
+  "json": {
+   "detail": {
+    "error": {
+     "code": "RESUME_NOT_DELEGATED",
+     "message": "the decide row (seq 3) escalated the campaign, and it is of no class the operator's supervisor may resume; the delegable classes are ['plan_gate', 'in_cycle_failure', 'launch_blocked']",
+     "details": {
+      "entry_id": "ctl_0453c83ae8e6",
+      "refusal": "resume_not_delegated",
+      "state": "escalated",
+      "class": null,
+      "escalation": {
+       "seq": 3,
+       "operation": "decide",
+       "target": null
+      },
+      "why": "the decide row (seq 3) escalated the campaign, and it is of no class the operator's supervisor may resume; the delegable classes are ['plan_gate', 'in_cycle_failure', 'launch_blocked']"
+     }
+    }
+   }
+  }
+ },
+ "row": {
+  "entry_id": "ctl_0453c83ae8e6",
+  "campaign_id": "cmp_refusal00001",
+  "seq": 4,
+  "operation": "resume",
+  "actor": "service-account-campaign-operations",
+  "actor_role": "campaign-supervisor",
+  "reason": "r",
+  "target": null,
+  "idempotency_key": "refusal-5",
+  "binding": {
+   "delegated": false,
+   "class": null,
+   "move": "relaunch",
+   "escalation": {
+    "seq": 3,
+    "operation": "decide",
+    "target": null
+   },
+   "definition_hash": "ae05e42bcbe5c5f2f5e2e9d462221d79a3237dc35ce4257fcc47c2c8c07a915e",
+   "why": "the decide row (seq 3) escalated the campaign, and it is of no class the operator's supervisor may resume; the delegable classes are ['plan_gate', 'in_cycle_failure', 'launch_blocked']"
+  },
+  "outcome": "refused",
+  "refusal": "resume_not_delegated",
+  "prior_state": "escalated",
+  "next_state": "escalated",
+  "committed_at": "2026-12-24T19:20:49.826781Z",
+  "launch_id": null
+ }
+}

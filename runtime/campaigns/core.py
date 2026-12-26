@@ -18,9 +18,9 @@ class RefusedBySquadOps(Refused):
     """SquadOps answered a request with a refusal. The text gives only the status, as before.
 
     ``said`` holds its own words when it gives them in its one shape: a code, a message and the
-    fields that are wrong (squad-ops #3703). Only the check of a definition shows them, because
-    the message can repeat a value of the request, and that request holds nothing but the
-    definition the owner is asked to approve.
+    fields that are wrong (squad-ops #3703). Only the check of a definition and the refusal tests
+    show them, because the message can repeat a value of the request. The first request holds
+    nothing but the definition the owner is asked to approve, and the others are fixed.
     """
 
     def __init__(self, status, said=None):
@@ -90,6 +90,7 @@ class Store:
             CREATE TABLE IF NOT EXISTS analyses(campaign TEXT PRIMARY KEY, body TEXT);
             CREATE TABLE IF NOT EXISTS launches(definition TEXT PRIMARY KEY, request TEXT UNIQUE, campaign TEXT);
             CREATE TABLE IF NOT EXISTS definition_checks(name TEXT PRIMARY KEY, body TEXT NOT NULL);
+            CREATE TABLE IF NOT EXISTS refusal_tests(campaign TEXT PRIMARY KEY, body TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS review_budgets(name TEXT PRIMARY KEY, body TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS automation(campaign TEXT PRIMARY KEY, deadline REAL NOT NULL,
                 state TEXT NOT NULL, reason TEXT);
@@ -208,6 +209,9 @@ class Broker:
         from .automation import COMMANDS as AUTOMATION_COMMANDS, Automation
         if command in AUTOMATION_COMMANDS:
             return Automation(self).handle(caller, command, args, request)
+        from .refusals import COMMANDS as REFUSAL_COMMANDS, RefusalTests
+        if command in REFUSAL_COMMANDS:
+            return RefusalTests(self).handle(caller, command, args, request)
         if command == "tracked":
             exact(args, set())
             return [dict(row) for row in self.store.db.execute("SELECT * FROM campaigns ORDER BY id")]
@@ -338,6 +342,9 @@ class Broker:
             self.store.db.execute("INSERT OR REPLACE INTO analyses VALUES(?,?)", (args["campaign"], canonical(body)))
             self.store.save()
             return {"stored_for_buzz_report": True, "sha256": digest(body)}
+        from .closing import COMMANDS as CLOSING_COMMANDS, Closing
+        if command in CLOSING_COMMANDS:
+            return Closing(self).handle(args)
         if command in READS or command == "packet":
             return self.read(command, args)
         if command == "approve-definition":
@@ -676,6 +683,10 @@ class Broker:
         gate_name = "progress_increment_ruling" if command == "increment" else "progress_plan_review"
         if any(g.get("gate_name") == gate_name for g in run.get("gate_decisions", [])):
             raise Refused("gate already has a decision")
+        if command == "increment" and args["decision"] in {"approved", "approved_with_refinements"}:
+            from .review_policy import GAPS_REFUSAL, declared_gaps
+            if declared_gaps(campaign, args["cycle"], args["run"], args["binding"]):
+                raise Refused(GAPS_REFUSAL)
         if approved["definition"].get("crew", {}).get("require_dallas", True):
             review = self.proven(request.get("review_event"), "dallas", "review")
             if not review and self.bound(request.get("review_event")):
