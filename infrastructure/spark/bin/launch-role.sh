@@ -159,6 +159,12 @@ fi
 TURNS_PER_SESSION="${NOSTROMO_TURNS_PER_SESSION:-$(yaml_agent max_turns_per_session)}"
 : "${TURNS_PER_SESSION:=0}"
 
+# How many earlier messages of a thread or DM go into a turn. Left unset, buzz-acp gives 12.
+CONTEXT_MESSAGES="${NOSTROMO_CONTEXT_MESSAGES:-$(yaml_agent context_message_limit)}"
+[[ "$CONTEXT_MESSAGES" =~ ^([0-9]{1,2}|100)?$ ]] || die "context_message_limit must be 0 to 100, not '$CONTEXT_MESSAGES'"
+CONTEXT_ARG=()
+[[ -n "$CONTEXT_MESSAGES" ]] && CONTEXT_ARG=(--context-message-limit "$CONTEXT_MESSAGES")
+
 # How hard the model thinks before it acts. Left unset, an adapter uses its own default, and on
 # Opus that default is deep: Dallas produced six times Ripley's CPU per turn while making under half
 # her tool calls, and that CPU is the adapter parsing streamed thinking. Thinking bills as output.
@@ -406,6 +412,7 @@ launch-$ROLE: resolved configuration
   session         $([[ "$TURNS_PER_SESSION" == 0 ]] && echo "never rotates" || echo "rotates every $TURNS_PER_SESSION turns")
   effort          ${EFFORT_LEVEL:-adapter default}
   session scope   ${SESSION_POLICY:-channel (one session for every topic)}
+  thread context  ${CONTEXT_MESSAGES:-12 (the harness's default)} earlier messages
   idle reset      $([[ ${#IDLE_POOL_ARG[@]} -gt 0 ]] && echo "new sessions after ${IDLE_POOL_SLEEP}s wholly idle" || echo "none")
   mid-turn events $EVENT_HANDLING
   workdir         $WORKDIR
@@ -788,6 +795,7 @@ exec ${TURN_LIMIT[@]+"${TURN_LIMIT[@]}"} buzz-acp \
   --max-turn-duration "$TURN_DURATION" \
   --idle-timeout "$IDLE_TIMEOUT" \
   --max-turns-per-session "$TURNS_PER_SESSION" \
+  ${CONTEXT_ARG[@]+"${CONTEXT_ARG[@]}"} \
   ${EFFORT_ARG[@]+"${EFFORT_ARG[@]}"} \
   ${SESSION_POLICY_ARG[@]+"${SESSION_POLICY_ARG[@]}"} \
   ${IDLE_POOL_ARG[@]+"${IDLE_POOL_ARG[@]}"}

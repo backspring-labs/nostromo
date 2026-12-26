@@ -7,6 +7,7 @@ requirements in Platform Spec. Every test names the requirement it enforces.
 from __future__ import annotations
 
 import json
+import os
 import re
 import subprocess
 from pathlib import Path
@@ -631,3 +632,28 @@ def test_crew_apps_hold_no_administrative_permission(agents):
         perms = agents[name]["github"]["permissions"]
         assert set(perms) <= allowed, f"{name}: unexpected {set(perms) - allowed}"
         assert perms["metadata"] == "read"
+
+
+def _thread_context(role, manifest=None, env=None):
+    """launch-role.sh's own lines on the thread context, with its own reader of the manifest."""
+    text = (ROOT / "infrastructure" / "spark" / "bin" / "launch-role.sh").read_text()
+    reader = re.search(r"^yaml_agent\(\) \{.*?^\}$", text, re.M | re.S)[0]
+    lines = re.search(r'^CONTEXT_MESSAGES=.*?^\[\[ -n "\$CONTEXT_MESSAGES" \]\][^\n]*$', text, re.M | re.S)[0]
+    script = f'set -uo pipefail\ndie() {{ echo "$*" >&2; exit 1; }}\n{reader}\n{lines}\necho ${{CONTEXT_ARG[@]+"${{CONTEXT_ARG[@]}}"}}\n'
+    return subprocess.run(["bash", "-c", script], capture_output=True, text=True, timeout=30,
+                          env={"PATH": os.environ["PATH"], "ROLE": role, "MANIFEST": str(manifest or ROOT / "crew" / "manifest.yaml"), **(env or {})})
+
+
+def test_mothers_thread_context_is_set_in_the_manifest_and_reaches_the_harness():
+    # Plan §2.2, issue #56. The other roles keep the harness's own default.
+    assert _thread_context("mother").stdout.strip() == "--context-message-limit 12"
+    assert _thread_context("ripley").stdout.strip() == ""
+    launcher = (ROOT / "infrastructure" / "spark" / "bin" / "launch-role.sh").read_text()
+    assert '${CONTEXT_ARG[@]+"${CONTEXT_ARG[@]}"} \\\n' in launcher[launcher.rindex("--max-turns-per-session"):]
+
+
+@pytest.mark.parametrize("value,passes", [("0", True), ("100", True), ("101", False), ("-1", False), ("many", False)])
+def test_a_thread_context_that_the_harness_would_refuse_stops_the_launch_with_the_reason(value, passes):
+    done = _thread_context("mother", env={"NOSTROMO_CONTEXT_MESSAGES": value})
+    assert (done.returncode == 0) is passes
+    assert passes or "context_message_limit must be 0 to 100" in done.stderr
