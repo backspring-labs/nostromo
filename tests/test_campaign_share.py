@@ -347,6 +347,14 @@ def test_the_owners_figures_let_a_campaign_start_in_a_new_month_even_when_a_pric
         assert share.budgets()[role]["protected_usd"] > 0 and Share(store.db, later).left(role) >= need * 2 * LARGEST
 
 
+def test_a_reservation_covers_input_that_is_written_to_the_cache(monkeypatch):
+    """crew/prices.yaml has that price, and it is higher than plain input."""
+    from runtime.campaigns.review import PRICES
+    assert all(price["cache_write"] > price["input"] for price in PRICES.values())
+    monkeypatch.setitem(PRICES, "gpt-5.6-sol", {**PRICES["gpt-5.6-sol"], "cache_write": 10.0})
+    assert reservation_microusd(NOW) == round(((65536 + 4096) * 10 + 8192 * 30) * 1.1) > LARGEST
+
+
 @pytest.mark.parametrize("program", ["service", "worker", "launch_worker", "watch"])
 def test_the_installed_programs_load_the_package_on_its_own(tmp_path, program):
     # /usr/local/lib/nostromo holds one link, `campaigns`, into the release, and python3 -I looks nowhere else.
