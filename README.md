@@ -53,7 +53,8 @@ instructions.md         Crew constitution, appended to every persona prompt
 crew/manifest.yaml      Canonical machine-readable crew registry (non-secret)
 crew/budgets.yaml       Budget profiles and the monthly envelope
 crew/capabilities.yaml  Capability-to-agent routing table Mother consumes
-crew/lifecycle.yaml     Work-item lifecycle states
+crew/lifecycle.yaml     The two lifecycles of an engineering item: every move, and who may make it
+crew/work.yaml          Who may open, hold, review and accept one
 runtime/env/*.example   Shape of each agent's host-local secret file; placeholders only
 docs/source-baseline.md Dependency ledger: pinned versions and provenance
 docs/deviations.md      Implementation deviation log
