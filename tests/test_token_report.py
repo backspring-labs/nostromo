@@ -108,3 +108,39 @@ def test_a_call_that_codex_logged_twice_is_counted_once(tmp_path):
     assert r.returncode == 0, r.stderr
     total = next(line for line in r.stdout.splitlines() if line.startswith("total since"))
     assert total.split()[3:5] == ["1", "100K"] and total.endswith("$  0.40"), total
+
+
+def test_a_helper_agent_s_calls_are_in_the_report(tmp_path):
+    # Claude Code keeps a helper agent's log a folder deeper than the session's.
+    for name, mid in (("x.jsonl", "msg_1"), ("x/subagents/agent-a0d3.jsonl", "msg_2")):
+        log = tmp_path / ".claude/projects/-home-dallas-src" / name
+        log.parent.mkdir(parents=True, exist_ok=True)
+        log.write_text(json.dumps({"timestamp": "2026-12-24T15:00:00.000Z", "type": "assistant", "message": {
+            "id": mid, "model": "claude-opus-5-5", "usage": {"input_tokens": 100000, "output_tokens": 0}}}) + "\n")
+    r = report(tmp_path, "dallas")
+    assert r.returncode == 0, r.stderr
+    total = next(line for line in r.stdout.splitlines() if line.startswith("total since"))
+    assert total.split()[3] == "2" and total.endswith("$  0.80"), total
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root reads any folder")
+def test_a_log_folder_that_cannot_be_listed_stops_the_report(tmp_path):
+    folder = tmp_path / ".claude/projects/-home-dallas-src"
+    folder.mkdir(parents=True)
+    (folder / "x.jsonl").write_text("")
+    folder.chmod(0o300)
+    try:
+        r = report(tmp_path, "dallas")
+    finally:
+        folder.chmod(0o700)
+    assert r.returncode == 1 and "total since" not in r.stdout
+    assert "token-report: .claude/projects/-home-dallas-src: PermissionError" in r.stderr, r.stderr
+
+
+def test_a_campaign_s_reviews_are_in_the_report(tmp_path):
+    folder = tmp_path / ".local/state/nostromo-reviews"
+    folder.mkdir(parents=True)
+    (folder / "job_0123456789abcdef.json").write_text(json.dumps({"model": "gpt-5.6-sol", "usage": {
+        "input_tokens": 100000, "output_tokens": 0}}))
+    r = report(tmp_path)
+    assert r.returncode == 0 and "bounded review 0123456789ab" in r.stdout, r.stderr
