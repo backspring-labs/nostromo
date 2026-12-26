@@ -187,6 +187,28 @@ def test_a_claude_response_is_one_call_however_many_blocks_and_files_repeat_it(c
     assert crew.record("dallas") == 0 and crew.spent("dallas")["usd"] == want
 
 
+def test_a_helper_agent_s_calls_count_though_its_log_lies_a_folder_deeper(crew):
+    # Claude Code 2.1.280 gives a helper agent a log of its own: <session>/subagents/agent-….jsonl.
+    crew.log("dallas", "one", [claude(NOW - 60, "msg_1", 400)])
+    crew.log("dallas", "one/subagents/agent-a0d3", [claude(NOW - 50, "msg_2", 400), claude(NOW - 40, "msg_3", 400)])
+    assert crew.record("dallas") == 3
+    assert crew.spent("dallas")["calls"] == 3
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root reads any folder")
+def test_a_log_folder_that_cannot_be_listed_fails_the_reading(crew):
+    # Python's glob passes over such a folder, and the month would read too low without a word.
+    folder = crew.log("dallas", "one", [claude(NOW - 60, "msg_1", 400)]).parent
+    folder.chmod(0o300)
+    try:
+        with pytest.raises(sr.UnreadableLog, match="PermissionError"):
+            crew.record("dallas")
+    finally:
+        folder.chmod(0o700)
+    assert "PermissionError" in crew.spent("dallas")["failed"]["why"]
+    assert crew.record("dallas") == 1 and crew.spent("dallas")["failed"] is None
+
+
 def test_the_figures_outlive_the_logs(crew):
     path = crew.log("dallas", "old", [claude(NOW - 60, "msg_1", 400)])
     crew.record("dallas")

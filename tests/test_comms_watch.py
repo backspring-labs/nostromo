@@ -1327,6 +1327,47 @@ def test_paused_disabled_and_unwatched_roles_post_nothing_and_close_nothing():
     assert outbox == []
 
 
+OVER = "the open turn has cost about $5.10, over its limit of $5.00"
+UNREADABLE = "what the open turn costs can't be read (line 7 is damaged), so its limit can't be held"
+
+
+def _stopped(monkeypatch, tmp_path, active, local, status, journal):
+    """The unit as systemd shows it, and what turn-limit left in the journal (an exception: it can't be read)."""
+    monkeypatch.setattr(cw, "BUDGET_STATE", tmp_path)
+    monkeypatch.setattr(cw, "MODE_FILE", tmp_path / "mode")
+
+    def run(argv, **kw):
+        if argv[0] == "systemctl":
+            return subprocess.CompletedProcess(argv, 0, f"ActiveState={active}\nUnitFileState=enabled\nInvocationID=d2bd\n"
+                                                        f"ActiveEnterTimestamp=@1797820627\nExecMainStatus={status}\n", "")
+        assert argv[:2] == ["journalctl", "_SYSTEMD_INVOCATION_ID=d2bd"] and kw["timeout"]
+        if isinstance(journal, Exception):
+            raise journal
+        return subprocess.CompletedProcess(argv, 0, journal, "")
+    monkeypatch.setattr(cw.subprocess, "run", run)
+    return cw.unit_status("ripley", local)[0]
+
+
+@pytest.mark.parametrize("why", [OVER, UNREADABLE])
+def test_a_role_that_turn_limit_stopped_is_unreachable_for_the_reason_it_gave(monkeypatch, tmp_path, why):
+    unit = _stopped(monkeypatch, tmp_path, "inactive", False, "75", f"turn-limit: stopping ripley: {why}\n")
+    assert cw.evaluate(None, unit, T0, True, True) == (
+        "unreachable", f"stopped by turn-limit: {why}. `crewctl start ripley` brings it back")
+
+
+@pytest.mark.parametrize("journal", ["", "turn-limit: stopping dallas: x\n", OSError("no"), subprocess.TimeoutExpired("journalctl", 30)])
+def test_without_turn_limit_s_own_word_nothing_is_said_of_a_limit(monkeypatch, tmp_path, journal):
+    unit = _stopped(monkeypatch, tmp_path, "inactive", False, "75", journal)
+    assert cw.evaluate(None, unit, T0, True, True) == (
+        "unreachable", "it ended with 75, which keeps it down; `crewctl logs ripley` says more. `crewctl start ripley` brings it back")
+
+
+@pytest.mark.parametrize("active, local, status", [("inactive", False, "0"), ("inactive", True, "75"), ("active", False, "75")])
+def test_any_other_stop_is_not_turn_limit_s(monkeypatch, tmp_path, active, local, status):
+    unit = _stopped(monkeypatch, tmp_path, active, local, status, AssertionError("nothing to look up"))
+    assert "why_down" not in unit
+
+
 def test_an_enabled_unpaused_role_that_is_not_running_is_unreachable():
     assert cw.evaluate(None, {"enabled": True, "active": False, "paused": None}, T0, True, True)[0] == "unreachable"
 

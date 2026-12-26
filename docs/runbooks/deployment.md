@@ -141,6 +141,30 @@ ssh ROLE@spark "sed -i.damaged 'Nd' LOG"
 
 If the line held a model call, that call isn't counted anywhere. The provider's page has it.
 
+## When a role was stopped by its turn's limit
+
+Ripley and Dallas each have a limit on what one turn may cost: `max_turn_usd` in `crew/manifest.yaml`. Past it,
+`turn-limit` stops the role. Its health alert in Buzz says why. So does `crewctl status`, for an account that may
+read the journal. The turn's work is lost, and whoever asked for it isn't told in their thread.
+
+- **Read what happened:** `crewctl logs ripley` has the amount. `token-report.sh ripley --turns`, from the Mac,
+  shows the turn call by call. It gives each message a row, so a turn with five messages has five.
+- **A turn isn't over while a helper agent that it started still works,** even if its answer is finished. A message
+  that comes meanwhile joins it, and its cost counts on. Cancelling a turn of Ripley's leaves her helper working.
+- **If a role is stopped although its turns were small,** a helper may never have finished: when the harness crashes
+  while one works, that helper's log never says that it ended, and every later turn counts on from it.
+  `token-report.sh ROLE --turns` then shows several small turns that add up to the amount. Starting the role again
+  clears it. After a crash of the harness with a helper at work, restart the role before the next piece of work.
+- **Bring the role back:** `crewctl start ripley`. The lost turn isn't taken up again, and neither is a message
+  that was sent while the role was down. Ask again, in smaller parts if the work was too large for one turn.
+- **If it says that the cost can't be read,** the words in brackets say why. For `PermissionError`, correct the
+  folder's permissions first. A start gets past a damaged log, because only logs written since then are read. If
+  it happens again at once, a new version of the harness writes its logs in another way: go back to the one before.
+- **Before changing a harness's version** (`versions.lock`), try the limit with the new one. A harness that puts
+  its logs somewhere else would have no limit, and nothing on the Spark would say so. A test fails until the
+  version in it is changed too.
+- **A reboot starts the role again,** as it does any enabled role.
+
 ## Stored state
 
 Rollback is code-only. Campaign state, keys, budgets and provider reservations are never rewound. A
