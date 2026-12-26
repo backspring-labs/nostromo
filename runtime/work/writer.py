@@ -35,6 +35,7 @@ KINDS = {"pull_request", "campaign", "evidence", "review"}
 SPENDS_NOTHING = {"BLOCKED", "ESCALATED", "MERGED", "CLOSED"}
 # A creation whose answer was lost may still be on its way. It is looked for, and not made again before this.
 CREATE_AGAIN_S = 120
+SETTLES_FOR_S = 30
 
 
 class NoLedger:
@@ -366,8 +367,10 @@ class Writer:
 
     # ---- GitHub, from the journal ----------------------------------------------------------------
     def settle_all(self):
+        until = time.monotonic() + SETTLES_FOR_S
         for row in self.db.execute("SELECT * FROM journal WHERE state='pending' ORDER BY seq").fetchall():
-            self.settle(row)
+            if time.monotonic() < until:  # the rest has its turn a minute later; a caller is waiting now
+                self.settle(row)
 
     def settle(self, row):
         """Complete one change that the journal holds, or take it back. Each step can be done twice without harm."""
@@ -466,9 +469,12 @@ class Writer:
                     self.tell(row["number"], f"nostromo-outside: {item['id']} {item['revision']}",
                               f"**This issue was changed outside the work record** ({row['blocked']}). {name(item['holder'])}'s work on it "
                               "waits until the owner has ruled. The change isn't taken over: `restore` puts the record back.")
-            except (Away, Refused) as error:
+            except Refused as error:
                 found.append({"item": item["id"], "failed": str(error)})
                 continue
+            except Away as error:
+                found.append({"item": item["id"], "failed": str(error)})
+                break  # the others would wait for the same; they are compared next time
             found.append({"item": item["id"], "issue": row["number"], "changed_outside": row["blocked"]})
         return found
 

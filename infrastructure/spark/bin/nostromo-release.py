@@ -32,6 +32,9 @@ from pathlib import Path
 GITHUB = 'https://github.com/backspring-labs/nostromo.git'
 DAEMONS = ('nostromo-campaign-broker.service', 'nostromo-campaign-watch.service',
            'nostromo-budget-watch.service')
+# Restarted and checked like the others where they are installed and in use, and otherwise left alone. Each with the
+# file it runs: a release from before it has none, and then it stays on the release it started from.
+OPTIONAL = {'nostromo-work.service': 'infrastructure/spark/bin/work-service'}
 TIMERS = ('nostromo-campaign-window.timer', 'nostromo-campaign-advance.timer',
           'nostromo-campaign-launch.timer', 'nostromo-campaign-review@ripley.timer',
           'nostromo-campaign-review@dallas.timer')
@@ -55,6 +58,7 @@ class Spark:
         self.root = Path(root)
         self.github = github
         self.linked = Path(linked)
+        self.in_use = ()  # of OPTIONAL, as switch found them
 
     releases = property(lambda self: self.root / 'releases')
     current = property(lambda self: self.root / 'current')
@@ -176,6 +180,11 @@ def check(tree):
                             capture_output=True, text=True, cwd='/', timeout=60)
     if result.returncode:
         raise Refused('campaign modules do not import: ' + (result.stderr.strip().splitlines() or ['?'])[-1][:300])
+    for service in OPTIONAL.values():
+        if (tree / service).is_file():
+            result = subprocess.run([sys.executable, '-I', '-B', str(tree / service), '--help'], capture_output=True, text=True, cwd='/', timeout=60)
+            if result.returncode:
+                raise Refused(f'{service} does not start: ' + (result.stderr.strip().splitlines() or ['?'])[-1][:300])
 
 
 def stage(spark, sha, merged, reason=None):
@@ -208,11 +217,16 @@ def record(spark, **entry):
         handle.write(json.dumps({'at': int(spark.now()), **entry}, sort_keys=True) + '\n')
 
 
+def daemons(spark):
+    """What the live release has to keep running."""
+    return (*DAEMONS, *(unit for unit in spark.in_use if (spark.current / OPTIONAL[unit]).is_file()))
+
+
 def healthy(spark, timeout=30):
     deadline = spark.now() + timeout
     while True:
         try:
-            if all(spark.state(unit) == 'active' for unit in DAEMONS) and spark.probe():
+            if all(spark.state(unit) == 'active' for unit in daemons(spark)) and spark.probe():
                 break
         except (OSError, ValueError):
             pass
@@ -220,15 +234,15 @@ def healthy(spark, timeout=30):
             return False
         spark.sleep(1)
     # A daemon that crashes on its first request restarts; give it a moment to show that.
-    before = {unit: spark.systemctl('show', '-P', 'NRestarts', unit) for unit in DAEMONS}
+    before = {unit: spark.systemctl('show', '-P', 'NRestarts', unit) for unit in daemons(spark)}
     spark.sleep(3)
     return all(spark.state(unit) == 'active' and spark.systemctl('show', '-P', 'NRestarts', unit) == before[unit]
-               for unit in DAEMONS)
+               for unit in before)
 
 
 def restart(spark):
     try:
-        for unit in DAEMONS:
+        for unit in daemons(spark):
             spark.systemctl('restart', unit)
     except Refused:
         return False
@@ -301,6 +315,7 @@ def switch(spark, sha, merged, reason, drain_timeout=120):
     old = live(spark)
     if old == sha:
         return {'commit': sha, 'unchanged': True}
+    spark.in_use = tuple(unit for unit in OPTIONAL if spark.state(unit) in BUSY)
     paused = drain(spark, drain_timeout)
     entry = {'commit': sha, 'previous': old, 'merged': merged, 'reason': reason}
     try:
@@ -324,7 +339,8 @@ def switch(spark, sha, merged, reason, drain_timeout=120):
                       'there was no previous release') + ': inspect journalctl -u nostromo-campaign-broker' + timers_note(unresumed))
     if unresumed:
         raise Refused(f'{sha[:12]} is live and healthy' + timers_note(unresumed))
-    return {'commit': sha, 'previous': old, 'stale_harnesses': stale(spark)}
+    left = [unit for unit in spark.in_use if unit not in daemons(spark)]
+    return {'commit': sha, 'previous': old, 'stale_harnesses': stale(spark), **({'left_on_an_earlier_release': left} if left else {})}
 
 
 def stale(spark):
@@ -360,7 +376,7 @@ def status(spark):
             info['behind_main'] = int(spark.git('rev-list', '--count', f'{sha}..{main}'))
             # Merged since it was staged as a trial, or not: ask Git, not the stamp.
             info['merged'] = spark.git('merge-base', '--is-ancestor', sha, main, check=False).returncode == 0
-    info['units'] = {unit: spark.state(unit) for unit in (*DAEMONS, *TIMERS)}
+    info['units'] = {unit: spark.state(unit) for unit in (*DAEMONS, *(u for u in OPTIONAL if spark.state(u) != 'inactive'), *TIMERS)}
     info['stale_harnesses'] = stale(spark) if sha else []
     if spark.log.exists():
         info['recent'] = [json.loads(line) for line in spark.log.read_text().splitlines()[-3:]]

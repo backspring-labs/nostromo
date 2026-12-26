@@ -312,12 +312,83 @@ def test_the_supervisor_runs_it_never_root(spark, monkeypatch):
         rel.main(['status'], spark=spark)
 
 
+# A service that isn't installed on every Spark: restarted and checked where it is in use, and otherwise left alone.
+
+WORK, CODE = 'nostromo-work.service', 'infrastructure/spark/bin/work-service'
+
+
+def test_a_service_in_use_is_restarted_with_the_others(spark, upstream):
+    new = upstream.commit({CODE: '#!/usr/bin/env python3\n'})
+    spark.units[WORK] = 'active'
+    deploy(spark)
+    assert spark.loaded[WORK] == new and ('restart', WORK) in spark.calls and rel.status(spark)['units'][WORK] == 'active'
+
+
+def test_a_service_that_is_stopped_or_absent_is_left_so(spark, upstream):
+    upstream.commit({CODE: '#!/usr/bin/env python3\n'})
+    deploy(spark)
+    assert not any(WORK in call for call in spark.calls) and WORK not in rel.status(spark)['units']
+
+
+def test_a_release_whose_service_does_not_stay_up_is_taken_back(spark, upstream):
+    first = upstream.commit({CODE: '#!/usr/bin/env python3\n'})
+    deploy(spark)
+    spark.units[WORK] = 'active'
+    upstream.commit({CODE: '#!/usr/bin/env python3\nVALUE = 2\n'})
+    systemctl, bad = spark.systemctl, []
+
+    def crashes(*args):
+        out = systemctl(*args)
+        if args == ('restart', WORK) and not bad:
+            bad.append(1)
+            spark.units[WORK] = 'failed'
+        return out
+    spark.systemctl = crashes
+    with pytest.raises(rel.Refused, match='is live again'):
+        deploy(spark)
+    assert rel.live(spark) == first and spark.units[WORK] == 'active'
+
+
+def test_a_service_that_starts_slowly_is_waited_for(spark, upstream):
+    new = upstream.commit({CODE: '#!/usr/bin/env python3\n'})
+    spark.units[WORK] = 'active'
+    state, ready = spark.state, []
+
+    def slow(unit):
+        if unit == WORK and unit in spark.loaded:
+            ready.append(ready[0] if ready else spark.clock + 10)
+            return 'active' if spark.clock >= ready[0] else 'activating'
+        return state(unit)
+    spark.state = slow
+    deploy(spark)
+    assert rel.live(spark) == new
+
+
+def test_a_release_from_before_the_service_leaves_it_running_and_says_so(spark, upstream, capsys):
+    deploy(spark)
+    new = upstream.commit({CODE: '#!/usr/bin/env python3\n'})
+    deploy(spark)
+    spark.units[WORK], spark.loaded[WORK] = 'active', new
+    capsys.readouterr()
+    rel.main(['rollback'], spark=spark)
+    assert rel.live(spark) == upstream.first and spark.loaded[WORK] == new
+    assert json.loads(capsys.readouterr().out)['left_on_an_earlier_release'] == [WORK]
+
+
+def test_a_release_whose_service_cannot_start_never_goes_live(spark, upstream):
+    upstream.commit({CODE: '#!/usr/bin/env python3\nimport nothing_like_this\n'})
+    with pytest.raises(rel.Refused, match='work-service does not start: ModuleNotFoundError'):
+        deploy(spark)
+    assert rel.live(spark) is None
+
+
 # The infrastructure around the tool must agree with it.
 
 def test_polkit_lets_the_supervisor_restart_exactly_the_units_it_deploys():
     rule = (SYSTEMD / '48-nostromo-release.rules').read_text()
     listed = set(re.findall(r'"(nostromo-[^"]+\.(?:service|timer))"', rule))
-    assert listed == set(rel.DAEMONS) | set(rel.TIMERS)
+    assert listed == set(rel.DAEMONS) | set(rel.OPTIONAL) | set(rel.TIMERS)
+    assert all((ROOT / code).is_file() and (SYSTEMD / unit).is_file() for unit, code in rel.OPTIONAL.items())
     assert 'subject.user !== "nostromo"' in rule and 'isInGroup' not in rule
 
 
