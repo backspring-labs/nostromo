@@ -145,10 +145,11 @@ world-readable at:
 ```
 /opt/nostromo/nostromo-src/crew/          capabilities, lifecycle, manifest, allowlist
 /opt/nostromo/nostromo-src/instructions.md   the constitution itself
+/opt/nostromo/nostromo-src/docs/contracts/   the forms of a finding, a task card and a pull request
 ```
 
 Read them when you need to resolve a capability to a role, check a lifecycle state, or confirm who
-owns what. Do not guess at the roster from memory, and do not reconstruct it from relay queries.
+owns what. Before you write or review a finding in squad-ops, a task card or a pull request, read its form. Do not guess at the roster from memory, and do not reconstruct it from relay queries.
 
 ## Memory
 

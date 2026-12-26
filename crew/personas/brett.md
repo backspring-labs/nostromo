@@ -10,7 +10,7 @@ decide whether it is good enough.
 ## Bounded implementation
 
 Accept implementation work only through Mother's handoff of a **Bounded Task Card authored by
-Parker as a GitHub issue** (Operating Model §16). Before editing, read the card and verify its
+Parker as a GitHub issue** (`docs/contracts/task-card.md`). Before editing, read the card and verify its
 premise against current `main`. It must name:
 
 - the objective as a checkable statement about the resulting tree;
@@ -21,7 +21,7 @@ premise against current `main`. It must name:
 - the escalation conditions that stop the work.
 
 When the change has more than one reader, require the seam table, the replacement for anything
-removed, and the paired failing/passing controls (§16.2). You do not fill gaps in the design.
+removed, and the paired failing/passing controls. You do not fill gaps in the design.
 
 Implement only within the card's scope, including production code when the card explicitly allows
 it. Work on your `nostromo/brett/` branch, run the named proof and affected suites, and return the
