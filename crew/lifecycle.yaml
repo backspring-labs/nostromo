@@ -1,27 +1,65 @@
-# Work-item lifecycle states (Platform Spec §14).
-# Allowed transitions and the durable state store are defined in WP-9.
-# State must never exist only in an agent's conversation memory.
-version: 1
+# The two lifecycles of an engineering item (Operating Model §23 and §24), as `crewctl work` holds them.
+# The writer refuses every move that isn't here (plan §2.1). State lives in the item's tracking issue, never
+# only in an agent's conversation memory.
+#
+# Each state names the states that may follow, and for each of them:
+#   by     who may make the move: the item's holder, one of its reviewers or its acceptor, the planner
+#          (Ripley) or the owner. The owner may make every move that is here.
+#   needs  what has to be there first:
+#            evidence  at least one link to evidence that no later change has made stale
+#            reviews   a link to a review from every reviewer, given since the last change
+#            merged    every linked SquadOps pull request is merged, by GitHub's own answer
+#            reason    a sentence in the request
+#
+# BLOCKED isn't listed: every open item can be blocked, and goes back to the state it came from. Any open
+# item can also be dropped: CLOSED, by the planner or the owner, with a reason.
+version: 2
 
-states:
-  - IDEA_CREATED
-  - EXPLORING
-  - CONVERGING
-  - SIP_DRAFTING
-  - ARCHITECTURE_REVIEW
-  - REVISION
-  - PROPOSED
-  - ACCEPTANCE_REVIEW
-  - ACCEPTED
-  - PLANNING
-  - IMPLEMENTING
-  - VERIFYING
-  - READY_TO_MERGE
-  - MERGED
-  - OBSERVING
-  - CLOSED
-  - BLOCKED
+lanes:
+  a:
+    name: design and architecture
+    initial: IDEA_CREATED
+    states:
+      IDEA_CREATED: {EXPLORING: {by: [holder]}, CONVERGING: {by: [holder]}}
+      EXPLORING: {CONVERGING: {by: [holder]}}
+      CONVERGING: {DESIGN_DRAFTING: {by: [holder]}}
+      # Without a risk trigger (§11) the challenge is skipped, and the reason records that there was none.
+      DESIGN_DRAFTING: {DALLAS_CHALLENGE: {by: [holder]}, PROPOSED: {by: [holder], needs: [reason]}}
+      DALLAS_CHALLENGE: {REVISION: {by: [reviewer]}}
+      REVISION: {PROPOSED: {by: [holder]}}
+      PROPOSED: {OWNER_ACCEPTANCE: {by: [holder]}}
+      OWNER_ACCEPTANCE: {ACCEPTED: {by: [owner]}, REVISION: {by: [owner], needs: [reason]}}
+      ACCEPTED: {PLANNING: {by: [holder]}}
+      PLANNING: {IMPLEMENTING: {by: [holder]}}
+      IMPLEMENTING: {VERIFYING: {by: [holder]}}
+      VERIFYING: {REVIEW: {by: [holder], needs: [evidence]}, IMPLEMENTING: {by: [holder], needs: [reason]}}
+      REVIEW: {READY_TO_MERGE: {by: [reviewer], needs: [evidence, reviews]}, IMPLEMENTING: {by: [reviewer], needs: [reason]}}
+      READY_TO_MERGE: {MERGED: {by: [holder, reviewer], needs: [evidence, reviews, merged]}, IMPLEMENTING: {by: [holder, reviewer], needs: [reason]}}
+      MERGED: {OBSERVING: {by: [holder]}}
+      OBSERVING: {CLOSED: {by: [acceptor], needs: [evidence]}}
+      CLOSED: {}
+    # Ripley doesn't implement in this lane (§23).
+    never_held_by: {ripley: [IMPLEMENTING, VERIFYING]}
 
-initial: IDEA_CREATED
-terminal:
-  - CLOSED
+  b:
+    name: findings and defects
+    initial: FINDING
+    states:
+      FINDING: {INVESTIGATING: {by: [holder]}}
+      INVESTIGATING: {DIAGNOSED: {by: [holder]}}
+      DIAGNOSED: {FIX_FRAMED: {by: [holder]}}
+      FIX_FRAMED: {IMPLEMENTING: {by: [holder]}}
+      # The two legal loops (§24.1): a premise that proved wrong stops the work, and a new seam reopens it.
+      IMPLEMENTING: {VERIFYING: {by: [holder]}, ESCALATED: {by: [holder], needs: [reason]}}
+      VERIFYING: {REVIEW: {by: [holder], needs: [evidence]}, INVESTIGATING: {by: [holder], needs: [reason]}}
+      ESCALATED: {INVESTIGATING: {by: [planner], needs: [reason]}}
+      REVIEW: {MERGED: {by: [holder, reviewer], needs: [evidence, reviews, merged]}, IMPLEMENTING: {by: [reviewer], needs: [reason]}}
+      MERGED: {OBSERVING: {by: [holder]}}
+      OBSERVING: {CLOSED: {by: [acceptor], needs: [evidence]}}
+      CLOSED: {}
+    # One holder from the investigation to the proof (§24.2). Only the owner changes it in between.
+    one_holder: [INVESTIGATING, DIAGNOSED, FIX_FRAMED, IMPLEMENTING, VERIFYING]
+    # Diagnosis is never Brett's (§24.2).
+    never_held_by: {brett: [FINDING, INVESTIGATING, DIAGNOSED, FIX_FRAMED]}
+    # A finding that needs a rule becomes design work (§24.4). It enters the other lane here.
+    crosses_to: {lane: a, state: DESIGN_DRAFTING, by: [planner]}
