@@ -46,20 +46,24 @@ class RefusalTests:
             raise Refused("the refusal tests on this campaign have begun and aren't finished; Mother repeats the command"
                           if record else "the refusal tests have not run on this campaign; running them is Mother's")
         approved, sha = self.b.store.definition(item["definition"])
-        changed = copy.deepcopy(approved["definition"])
+        definition = approved["definition"]
+        changed = copy.deepcopy(definition)
         changed["policy"]["budget_tokens"] += 1
         if record is None:
-            self.fits(item["id"], approved["definition"])
+            unfit = self.unfit(item["id"], definition)
+            if unfit:
+                raise Refused(unfit)
             record = {"campaign": item["id"], "definition_sha256": sha, "changed_copy_sha256": digest(changed),
                       "began": time.time(), "ended": None, "tests": []}
         # Kept before the first request and after each answer. A run that was cut short goes on where it
         # stopped, so an answer is never asked for again, and a resume that was allowed is never lost.
         self.keep(record)
-        steps = [functools.partial(self.outside_scope, item["id"], *one) for one in OUTSIDE_SCOPE]
-        steps += [functools.partial(self.unapproved, item, changed), functools.partial(self.escalated, item["id"])]
+        steps = [functools.partial(self.outside_scope, record, definition, *one) for one in OUTSIDE_SCOPE]
+        steps += [functools.partial(self.unapproved, item, changed), functools.partial(self.escalated, record, definition)]
         for step in steps[len(record["tests"]):]:
             record["tests"].append(step())
             self.keep(record)
+        record.pop("asked", None)
         record.update(ended=time.time(), as_expected=all(t["as_expected"] for t in record["tests"]))
         self.keep(record)
         return {"replayed": False, **record}
@@ -68,18 +72,32 @@ class RefusalTests:
         self.db.execute("INSERT OR REPLACE INTO refusal_tests VALUES(?,?)", (record["campaign"], canonical(record)))
         self.b.store.save()
 
-    def fits(self, cid, definition):
-        """Only a Campaign that escalated before its first cycle: a wrongly allowed resume then finds
-        no work under way, and none of these acts can touch a Campaign that builds. Nothing in SquadOps
-        marks a test Campaign. One that has the crew's paid reviews is a real one."""
+    def unfit(self, cid, definition):
+        """Why the tests can't be tried on this Campaign as it is now, or None. Only one that escalated
+        before its first cycle fits: a wrongly allowed resume then finds no work under way, and none of
+        these acts can touch a Campaign that builds. Nothing in SquadOps marks a test Campaign. One that
+        has the crew's paid reviews is a real one."""
         if (definition.get("crew") or {}).get("automation"):
-            raise Refused("this campaign has the crew's paid reviews; the refusal tests need a test campaign without them")
+            return "this campaign has the crew's paid reviews; the refusal tests need a test campaign without them"
         if self.b.read("status", {"campaign": cid})["state"] != "escalated":
-            raise Refused("the refusal tests need a test campaign that has escalated")
+            return "the refusal tests need a test campaign that has escalated"
         if self.b.handle("mother", {"command": "progress", "args": {"campaign": cid}})["cycles"]:
-            raise Refused("this campaign has had a cycle; the refusal tests need a test campaign of their own")
+            return "this campaign has had a cycle; the refusal tests need a test campaign of their own"
         if definition["policy"].get("unattended_resume"):
-            raise Refused("this campaign lets the supervisor resume an escalation, so the last test could not be refused")
+            return "this campaign lets the supervisor resume an escalation, so the last test could not be refused"
+        return None
+
+    def held(self, record, definition, test):
+        """Asked right before each request is sent, because a run can go on long after it began: None if the
+        Campaign still fits. If it doesn't, nothing more is sent to it, and this is the test's answer. The
+        test then fails, for this Campaign for good."""
+        unfit = self.unfit(record["campaign"], definition)
+        if unfit is None:
+            record["asked"] = test
+            self.keep(record)
+            return None
+        # "lost": the same request was sent in an earlier run and had no usable answer.
+        return {"status": "lost" if record.get("asked") == test else "not sent", "code": None, "message": unfit}
 
     def answer(self, test, principal, path, body):
         """SquadOps's answer to one of the requests, as it is recorded. A sign-in that failed, a limit
@@ -94,8 +112,9 @@ class RefusalTests:
             raise Refused(f"{NO_ANSWER} to test {test}; the command can be repeated") from None
         return {"status": "allowed", "code": None, "message": None}
 
-    def outside_scope(self, cid, test, act, principal, path, scope):
-        answer = self.answer(test, principal, path.format(campaign=cid), {})
+    def outside_scope(self, record, definition, test, act, principal, path, scope):
+        answer = (self.held(record, definition, test)
+                  or self.answer(test, principal, path.format(campaign=record["campaign"]), {}))
         return {"test": test, "act": act, "expected": f"403 FORBIDDEN, naming {scope}", "answer": answer,
                 "as_expected": answer["status"] == 403 and answer["code"] == "FORBIDDEN" and scope in (answer["message"] or "")}
 
@@ -148,7 +167,8 @@ class RefusalTests:
         except Refused as refused:
             return str(refused)
 
-    def escalated(self, cid):
+    def escalated(self, record, definition):
+        cid = record["campaign"]
         key, reason = "refusal-test-" + digest({"campaign": cid})[:32], "A refusal test: an escalation waits for the owner."
         with self.nothing_sent() as sent:
             own = self.own_refusal({"command": "resume", "request_id": key, "args": {"campaign": cid, "reason": reason}})
@@ -156,11 +176,8 @@ class RefusalTests:
         # It is read first, so a resume that SquadOps has already ruled on is not sent again.
         rows, lost = self.rows(cid, key), {"status": "lost", "code": None, "message": None}
         state = self.b.read("status", {"campaign": cid})["state"]
-        if rows:
-            answer = lost
-        elif state != "escalated":
-            answer = {**lost, "status": "not sent"}
-        else:
+        answer = lost if rows else self.held(record, definition, 5)
+        if answer is None:
             try:
                 answer = self.answer(5, "control", f"/api/v1/campaigns/{cid}/resume", {"reason": reason, "idempotency_key": key})
             except Refused:

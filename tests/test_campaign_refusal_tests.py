@@ -405,16 +405,101 @@ def test_a_later_run_settles_a_lost_resume_from_the_control_log_and_sends_it_no_
     assert sent(api).count("5") == 1
 
 
-def test_a_campaign_that_moved_before_the_last_test_fails_it_and_is_sent_nothing(world):
+# The Campaign is looked at again before each request (review of #109 at 068f830)
+
+def has_a_cycle(api):
+    api.log.append({"seq": 1, "outcome": "applied", "binding": {"cycle_id": "cyc_1"}})
+
+
+def runs(api):
+    api.state = "running"
+
+
+CHANGES = {"it has had a cycle": (has_a_cycle, "has had a cycle"), "it runs": (runs, "that has escalated")}
+
+
+@pytest.mark.parametrize("change, why", CHANGES.values(), ids=CHANGES.keys())
+@pytest.mark.parametrize("test", ["1", "2", "3", "5"])
+def test_a_campaign_that_changed_after_a_run_was_cut_short_is_sent_nothing_more(world, test, change, why):
     broker, api = world
-    api.instead["3"] = silent
-    with pytest.raises(Refused):
+    api.instead[test] = silent
+    with pytest.raises(Refused, match=f"no usable answer to test {test}"):
         run(broker)
     api.instead.clear()
-    api.state = "running"
+    before = sent(api)
+    change(api)
     result = run(broker)
-    assert failed(result) == [5] and answers(result)[5]["status"] == "not sent"
-    assert "5" not in sent(api)
+    assert sent(api) == before
+    # The request that had no answer may have arrived. Those after it were never sent, and the broker's own
+    # control, which sends nothing, is still tried.
+    asked = [n for n in (1, 2, 3, 5) if n >= int(test)]
+    assert failed(result) == asked and result["ended"] == NOW and "asked" not in result
+    got = answers(result)
+    assert [got[n]["status"] for n in asked] == ["lost"] + ["not sent"] * (len(asked) - 1)
+    assert all(why in got[n]["message"] for n in asked)
+    assert [t["test"] for t in result["tests"]] == [1, 2, 3, 4, 5]
+    # That is the record of this Campaign for good.
+    assert run(broker) == {**result, "replayed": True} and sent(api) == before
+
+
+@pytest.mark.parametrize("change, why", CHANGES.values(), ids=CHANGES.keys())
+def test_a_campaign_that_changes_during_a_run_is_sent_nothing_more(world, change, why):
+    broker, api = world
+
+    def refused_and_then(body):
+        change(api)
+        raise refusal(KEPT["1"])
+    api.instead["1"] = refused_and_then
+    result = run(broker)
+    assert sent(api) == ["1"] and failed(result) == [2, 3, 5]
+    assert {answers(result)[n]["status"] for n in (2, 3, 5)} == {"not sent"}
+
+
+def test_a_look_at_the_campaign_that_fails_sends_nothing_and_is_tried_again(world):
+    broker, api = world
+    handle, down = broker.api, [False]
+
+    def flaky(principal, method, path, body, **more):
+        if method == "GET" and down[0]:
+            raise Refused("SquadOps response unreadable; do not infer success or retry a write")
+        return handle(principal, method, path, body, **more)
+
+    def refused_and_away(body):
+        down[0] = True
+        raise refusal(KEPT["2"])
+    api.instead["2"], broker.api = refused_and_away, flaky
+    with pytest.raises(Refused, match="unreadable"):
+        run(broker)
+    assert sent(api) == ["1", "2"]
+    down[0] = False
+    assert failed(run(broker)) == [] and sent(api) == ["1", "2", "3", "5"]
+
+
+@pytest.mark.parametrize("applied", [True, False])
+def test_a_lost_resume_is_settled_from_the_log_even_if_the_campaign_has_changed(world, applied):
+    broker, api = world
+    handle, down = broker.api, [False]
+
+    def lost(body):
+        api.log.append({**KEPT["row"], "idempotency_key": body["idempotency_key"],
+                        **({"outcome": "applied", "refusal": None} if applied else {})})
+        down[0] = True
+        return silent(body)
+
+    def flaky(principal, method, path, body, **more):
+        if down[0]:
+            raise Refused("SquadOps response unreadable; do not infer success or retry a write")
+        return handle(principal, method, path, body, **more)
+    api.instead["5"], broker.api = lost, flaky
+    with pytest.raises(Refused):
+        run(broker)
+    down[0] = False
+    has_a_cycle(api)
+    result = run(broker)
+    # The log is read first and settles it, so the change is not given as the reason.
+    assert sent(api).count("5") == 1 and answers(result)[5]["status"] == "lost" and answers(result)[5]["message"] is None
+    assert [r["outcome"] for r in answers(result)[5]["control_log"]] == ["applied" if applied else "refused"]
+    assert failed(result) == ([5] if applied else [])
 
 
 def test_an_allowed_resume_beside_a_refused_one_fails(world):

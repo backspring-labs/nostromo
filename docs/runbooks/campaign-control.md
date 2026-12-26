@@ -203,6 +203,10 @@ without paid reviews whose first launch failed would be taken too, and get one r
 - **Each answer is kept as it comes.** If SquadOps gives none, or its answer is a failed sign-in, a
   limit or a fault of its own, the command says so and can be repeated: it goes on where it stopped,
   and asks for no answer again. A resume whose answer was lost is settled from the control log.
+- **The Campaign is looked at again right before each request.** If it no longer fits, because it has
+  had a cycle or isn't `escalated` any more, nothing more is sent to it. Those tests are recorded as
+  `not sent`, with the reason, or as `lost` if an earlier run sent the request and got no answer. The
+  exercise then fails for this Campaign for good, and needs a new test Campaign.
 - **Once the last test has its answer,** any role can read the record with the same command, and
   nothing is sent again.
 
