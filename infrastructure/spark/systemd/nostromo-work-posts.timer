@@ -1,0 +1,10 @@
+[Unit]
+Description=Post what is new in the crew's work record, every minute
+
+[Timer]
+OnBootSec=120
+OnUnitInactiveSec=60
+AccuracySec=5
+
+[Install]
+WantedBy=timers.target
