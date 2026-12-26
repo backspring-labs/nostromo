@@ -233,6 +233,31 @@ by another launch, and manual create/start cannot bypass its workflow. Do not mi
 IDs to recover a blocked intent. Legacy manual operations remain available for definitions
 that have no durable launch reservation.
 
+After the creation, and whenever it reads the Campaign back to settle a write whose answer was
+lost, the workflow compares the Campaign that SquadOps holds with the approved definition:
+- Its id and its project must be the approved ones.
+- Every field of the objective and of the policy that the approval names must come back with
+  the approved value.
+- A field the approval doesn't name may come back only as null or as an empty list. That is how
+  SquadOps renders a field the request left out. Anything else there is a setting nobody
+  approved, for example a delegation in `unattended_resume`.
+- The same two rules hold inside an object the approval names, such as `work_class`.
+
+A Campaign that fails this at its creation isn't started, and its draft stays in SquadOps:
+- Until the launch's deadline, `launch-status` gives the reason
+  `runtime campaign does not match the approved launch`.
+- At the deadline the intent is blocked. The reason is then the deadline's, the mismatch is under
+  `previous`, and the owner's notice names only the deadline.
+- Another attempt needs a new approval, under a new name and in a new thread, as after any
+  blocked launch.
+
+A Campaign that fails it when the lost answer was the start's has been started already. The
+launch is blocked in the same way. That doesn't stop the Campaign, which takes an abort.
+
+A definition that names a field of the objective or of the policy that SquadOps doesn't know
+fails the check on SquadOps 2.10.0, which drops such a field without saying so. Its `main`
+refuses the creation instead (squad-ops #3704).
+
 Install the tested source with the existing root installer and the existing
 `$HOME/.config/nostromo/campaign-provision` staging directory; an upgrade does not require
 rerunning auth preparation, once that directory's `config.json` records its keys (above). Verify `nostromo-campaign-launch.timer` is active and inspect

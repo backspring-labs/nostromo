@@ -1,0 +1,87 @@
+{
+ "campaign": {
+  "accepted": null,
+  "campaign_id": "cmp_api000000001",
+  "created_at": "2026-12-24T16:05:19.943549Z",
+  "created_by": "service-account-campaign-operations",
+  "objective": {
+   "allowed_scope": [
+    "backend",
+    "frontend"
+   ],
+   "goals": null,
+   "measurement": "two accepted increments",
+   "requirements": null,
+   "statement": "evolve group_run toward its PRD's expansion scope",
+   "stop_when": null,
+   "target_accepted_increments": 2,
+   "work_class": {
+    "attendance": "unattended",
+    "prd_tier": "tier-1"
+   }
+  },
+  "outcome": null,
+  "policy": {
+   "budget_tokens": 2000000,
+   "calibration_profile": "validated-fullstack",
+   "development_profile": null,
+   "launch_blocked_attempts": 6,
+   "launch_blocked_interval_s": 300,
+   "lease_expiry_s": 3600,
+   "llm_scripts": [],
+   "max_cycles": 6,
+   "max_elapsed_s": 43200,
+   "max_proposal_revisions": 2,
+   "max_proposal_run_retries": 1,
+   "max_rejected_proposals_in_row": 2,
+   "max_repair_cycles_per_increment": 1,
+   "max_retry_cycles_per_increment": 1,
+   "max_unaccepted_increments": 2,
+   "plan_gate": "supervised",
+   "proposal_profile": "campaign-increment",
+   "ruling_bound_s": 1800,
+   "squad_profile": "full-38",
+   "stack": null,
+   "unattended_resume": []
+  },
+  "project_id": "group_run",
+  "state": "draft",
+  "updated_at": "2026-12-24T16:05:19.943549Z"
+ },
+ "request": {
+  "objective": {
+   "allowed_scope": [
+    "backend",
+    "frontend"
+   ],
+   "measurement": "two accepted increments",
+   "statement": "evolve group_run toward its PRD's expansion scope",
+   "target_accepted_increments": 2,
+   "work_class": {
+    "attendance": "unattended",
+    "prd_tier": "tier-1"
+   }
+  },
+  "policy": {
+   "budget_tokens": 2000000,
+   "calibration_profile": "validated-fullstack",
+   "launch_blocked_attempts": 6,
+   "launch_blocked_interval_s": 300,
+   "lease_expiry_s": 3600,
+   "max_cycles": 6,
+   "max_elapsed_s": 43200,
+   "max_proposal_revisions": 2,
+   "max_proposal_run_retries": 1,
+   "max_rejected_proposals_in_row": 2,
+   "max_repair_cycles_per_increment": 1,
+   "max_retry_cycles_per_increment": 1,
+   "max_unaccepted_increments": 2,
+   "plan_gate": "supervised",
+   "proposal_profile": "campaign-increment",
+   "ruling_bound_s": 1800,
+   "squad_profile": "full-38"
+  },
+  "project_id": "group_run"
+ },
+ "source": "squad-ops at 5e7b0a4ae (2.10.0): the answer of POST /api/v1/campaigns, over its memory registry, to the creation its own tests send (tests/unit/api/test_campaign_routes.py). At aa331c29 the answer is the same but for its two times."
+}
