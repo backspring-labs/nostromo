@@ -320,6 +320,13 @@ The earlier absolute `not_after` or start-intent time plus `policy.max_elapsed_s
 before start. It cannot reset on restart. The no-model Mother timer checks it every thirty
 seconds and requests campaign abort (including active-cycle cancellation) through the existing
 API. API unavailability can delay abort; it is reported as unreadable, never safe completion.
+While SquadOps or its sign-in server can't be reached, or answers 502, 503 or 504 (as when it
+restarts), a read is asked again at the next poll. The Campaign isn't paused for it, and a paid
+review isn't lost. The timer's journal says `automation unreadable` for each poll that failed.
+**This lasts ten minutes at most.** If SquadOps answers, but one of the crew's reads still doesn't,
+the Campaign is paused for the owner. Any other error, a 500 too, pauses it at once, and so does a
+ruling whose answer was lost: it is never sent again. Another Campaign's reviews and rulings don't
+wait for this one's.
 SquadOps' own token bound remains additional protection. The shared TensorFold engine stays up.
 
 Ripley and Dallas have separate timer-driven workers under their actual Unix UIDs. Each claims
@@ -489,6 +496,45 @@ returns its receipt. A request with an ambiguous transport outcome is refused on
 the runtime/control log and reconcile as owner before further action. Never guess success or
 mint a fresh ID to repeat an unresolved write. `resume` accepts no owner action and SquadOps
 rejects attempts to resume somebody else's pause.
+
+A pause that Mother makes with `pause` is hers to lift with `resume`, for fifteen minutes:
+- **While it holds, that campaign's reviews wait.** No review call is started, a call already
+  running is kept, and no ruling is sent. Other campaigns' reviews go on. The watcher's post says
+  that Mother paused the campaign and names her as next, without mentioning the owner. After her
+  `resume` the reviews go on from where they were.
+- **After fifteen minutes the owner is called.** The timer's next look sets the campaign aside like
+  any other hold of the crew's, with the reason `Mother paused it and did not resume it within
+  fifteen minutes`. If the timer is down, the watcher calls the owner two minutes later on its own.
+- **Her `resume` is refused from fifteen minutes on,** whether or not a timer has looked. Until the
+  owner is called, the last post may still say that she resumes it herself.
+- **The fifteen minutes are for each pause.** A second `pause` while the campaign is paused gives no
+  more time. A new pause after a `resume` starts its own fifteen minutes, and nothing adds them up.
+- **The campaign's cutoff still applies** while it is paused, and the watcher gives no warning of it
+  during her own pause.
+- **A campaign without the crew's reviews** has nothing to set it aside. After the fifteen minutes
+  the watcher names the owner as next and the broker refuses `resume`. The owner resumes it in
+  SquadOps.
+
+**A pause that Mother forgets can cost the campaign.** Once it is set aside, the owner's ways on are
+the same as for any other hold, and resuming it in SquadOps isn't one of them: the timer's next look
+pauses it again.
+- A proposal waits at the gate, and Ripley hasn't ruled on it: the card offers approve, without a
+  crew review, or abort.
+- Ripley had approved the proposal, and her ruling wasn't sent yet: the card offers approve or abort.
+- Ripley had returned or rejected the proposal: the card offers only abort.
+- The squad is building: there is no card, and what is left is to abort in SquadOps.
+
+**Any other pause is the owner's from the first look, and the broker refuses `resume` for it:** the
+owner's own, one that a limit of SquadOps's made, one that the reviews made, and one whose answer was
+lost. Two more belong to the owner although Mother paused:
+- **Anyone else's pause on top of hers.** SquadOps records it from `paused` to `paused` and would
+  still take her `resume` (measured on 2026-12-24), so the broker checks this itself.
+- **Her pause of a campaign that had escalated,** which was waiting for the owner already.
+
+Whose pause it is, the broker reads from SquadOps's control log: the row that moved the campaign
+into `paused`, and every pause since, must be the row that SquadOps named in its answer to a request
+of Mother's. The broker reads the log before it sends her `resume`. A pause that the owner makes
+between that read and the `resume` itself is still lifted by it.
 
 Starting an exclusive campaign stops Mother's own local harness. Announce the accepted request and its
 ID before submitting `start`, and make start the last action of that turn. The independent

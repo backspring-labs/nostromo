@@ -3,12 +3,14 @@ import copy
 import hashlib
 import json
 import time
+from datetime import datetime, timezone
 from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 
-from runtime.campaigns.automation import Automation
+from runtime.campaigns.automation import OWN_PAUSE_LEFT, OWN_PAUSE_S, OWN_PAUSE_SLACK_S, Automation
+from runtime.campaigns.watch import fingerprint, notice, progress
 from runtime.campaigns.core import Broker, Refused, Store, canonical
 from runtime.campaigns.decisions import helpers, verifier
 from runtime.campaigns.evidence import Evidence, waiting_gates
@@ -56,12 +58,12 @@ class Runtime:
             if "/gates/" in path:
                 self.cycle["runs"][0]["gate_decisions"].append({"gate_name": "progress_increment_ruling", **payload})
                 self.campaign["state"] = "executing"
-            elif path.endswith("/pause") or path.endswith("/abort"):
-                self.campaign["state"] = "completed" if path.endswith("/abort") else "paused"
+            elif path.endswith(("/pause", "/abort", "/resume")):
+                row = self.move(path.rsplit("/", 1)[-1], payload["idempotency_key"])
                 if path.endswith("/abort"):
                     self.cycle["status"] = "cancelled"
-                self.log.append({"entry_id": "ctl_stop", "operation": path.rsplit("/", 1)[-1], "outcome": "applied",
-                                 "binding": {}, "idempotency_key": payload["idempotency_key"], "prior_state": "awaiting_ruling"})
+                # As SquadOps answers: the campaign, and the row of its control log that this made.
+                return {"campaign": copy.deepcopy(self.campaign), "entry": copy.deepcopy(row), "replayed": False}
             return {"campaign": copy.deepcopy(self.campaign)}
         if path.endswith("/control-log"): return copy.deepcopy(self.log)
         if path.endswith("/ledger"): return copy.deepcopy(self.ledger)
@@ -74,6 +76,20 @@ class Runtime:
         if path.endswith("/lease"): return None
         if path == "/api/v1/campaigns/cmp_test": return copy.deepcopy(self.campaign)
         raise AssertionError(path)
+
+    def move(self, operation, key, role="campaign-supervisor"):
+        """A pause, a resume or an abort, with the control-log row SquadOps writes for it. A resume
+        returns the campaign to the state it was paused from: the one before the row that moved it
+        into ``paused``, whatever was recorded on top of that row since (measured on its routes)."""
+        prior = self.campaign["state"]
+        began = next((e for e in reversed(self.log) if e.get("next_state") == "paused" and e.get("prior_state") != "paused"), {})
+        self.campaign["state"] = {"pause": "paused", "abort": "completed", "resume": began.get("prior_state")}[operation]
+        row = {"entry_id": f"ctl_{len(self.log):04d}", "operation": operation,
+               "outcome": "applied", "binding": {}, "idempotency_key": key, "actor_role": role,
+               "prior_state": prior, "next_state": self.campaign["state"],
+               "committed_at": datetime.fromtimestamp(time.time(), timezone.utc).isoformat()}
+        self.log.append(row)
+        return row
 
     def request(self, principal, method, path, payload, **kwargs):
         if path.endswith("/download"):
@@ -1166,3 +1182,502 @@ def test_a_failed_closing_analysis_never_pauses_a_stopped_campaign(world, monkey
     rpc(broker, "mother", "advance", {"campaign": "cmp_test"})
     Automation(broker).park("cmp_test", "provider or worker failure; no automatic retry; reservation retained")
     assert store.db.execute("SELECT state FROM automation").fetchone()[0] == "expired"
+
+
+# --- a pause Mother made herself (#101, row 2) ----------------------------------------------------
+
+OWNERS = "runtime requires an owner decision"
+
+
+def mother(broker, command, rid, campaign="cmp_test"):
+    return rpc(broker, "mother", command, {"campaign": campaign, "reason": "a planned " + command}, request_id=rid)
+
+
+def reviews(store, campaign="cmp_test"):
+    return tuple(store.db.execute("SELECT state,reason FROM automation WHERE campaign=?", (campaign,)).fetchone())
+
+
+def test_the_bound_is_the_runbooks_fifteen_minutes_and_the_owner_is_called_within_two_more():
+    # The times below are written out in seconds, so that a change of either is a change of a test.
+    assert (OWN_PAUSE_S, OWN_PAUSE_SLACK_S) == (900, 120) and "within fifteen minutes" in OWN_PAUSE_LEFT
+
+
+def sent(api):
+    return [path.rsplit("/", 1)[-1] for _, path, _ in api.posts]
+
+
+def posted(broker):
+    """The watcher's post for the campaign as it stands: what it says of it, whose move it is, and
+    whether it calls the owner."""
+    packet = broker.read("packet", {"campaign": "cmp_test"})
+    text, yours = notice(packet, "It")
+    said, who = text.removeprefix("It: ").removesuffix(".").rsplit(" Next: ", 1)
+    return said.removesuffix(progress(packet)).rstrip().removesuffix("."), who, yours
+
+
+def news(broker):
+    """What the watcher compares to decide whether to post again."""
+    return fingerprint(broker.read("packet", {"campaign": "cmp_test"}))
+
+
+def timers(broker, calls):
+    """One round of the timers: Mother's, each reviewer's worker, then Ripley's submission. A call
+    claimed in one round answers in the next, so a pause can fall while it runs."""
+    happened = []
+    rpc(broker, "mother", "advance", {"campaign": "cmp_test"})
+    for role, result in (("ripley", DECISION), ("dallas", REVIEW)):
+        if role in calls:
+            finish(broker, calls.pop(role), result)
+            happened.append(role + " answered")
+        else:
+            job = rpc(broker, role, "review-claim")
+            if job:
+                calls[role] = job
+                happened.append(role + " called")
+    if rpc(broker, "ripley", "review-submit"):
+        happened.append("ruled")
+    return happened
+
+
+@pytest.mark.parametrize("rounds_before", [0, 1, 2], ids=["before Ripley's call", "during Ripley's call",
+                                                         "during Dallas's call"])
+def test_the_reviews_wait_through_mothers_own_pause_and_go_on_when_she_resumes(world, rounds_before):
+    broker, api, store = world
+    calls, happened = {}, []
+    for _ in range(rounds_before):
+        happened += timers(broker, calls)
+    mother(broker, "pause", "pause-1")
+    for _ in range(3):
+        happened += timers(broker, calls)
+    assert "ruled" not in happened and sent(api) == ["pause"]
+    assert reviews(store) == ("active", None)
+    assert broker.read("packet", {"campaign": "cmp_test"})["own_pause"] is True
+    assert store.db.execute("SELECT count(*) FROM review_jobs WHERE state IN ('cancelled','uncertain')").fetchone()[0] == 0
+    assert store.db.execute("SELECT count(*) FROM decision_cards").fetchone()[0] == 0
+
+    mother(broker, "resume", "resume-1")
+    assert api.campaign["state"] == "awaiting_ruling"
+    assert broker.read("packet", {"campaign": "cmp_test"})["own_pause"] is False
+    assert [state for (state,) in store.db.execute("SELECT state FROM receipts WHERE id IN ('pause-1','resume-1')")] == ["done"] * 2
+    for _ in range(3):
+        happened += timers(broker, calls)
+    # Every call once, and one ruling: nothing was repeated or dropped.
+    assert happened == ["ripley called", "ripley answered", "dallas called", "dallas answered", "ruled"]
+    assert sent(api) == ["pause", "resume", "progress_increment_ruling"]
+
+
+def lost_answer(broker, api):
+    class Lost:
+        def __call__(self, *args):
+            result = api(*args)
+            if args[1] == "POST":
+                raise OSError("lost after commit")
+            return result
+    broker.api = Lost()
+    with pytest.raises(OSError):
+        mother(broker, "pause", "pause-1")
+    broker.api = api
+
+
+def resumed_and(broker, api, then):
+    """Mother's own pause, resumed by her; then something else holds the campaign."""
+    mother(broker, "pause", "pause-1")
+    mother(broker, "resume", "resume-1")
+    then()
+
+
+def escalated_then_paused(broker, api):
+    api.campaign.update(state="escalated")
+    api.log.append({"entry_id": "ctl_escalated", "operation": "escalate", "outcome": "applied",
+                    "prior_state": "awaiting_ruling", "next_state": "escalated", "idempotency_key": "esc-1"})
+    mother(broker, "pause", "pause-1")
+
+
+NOT_MOTHERS = {
+    "the owner's": lambda broker, api: api.move("pause", "owner-1", "admin"),
+    # SquadOps records it from paused to paused, and would still take Mother's resume.
+    "the owner's, on top of Mother's own": lambda broker, api: (
+        mother(broker, "pause", "pause-1"), api.move("pause", "owner-1", "admin")),
+    "the owner's, on top of Mother's own, with hers on top again": lambda broker, api: (
+        mother(broker, "pause", "pause-1"), api.move("pause", "owner-1", "admin"), mother(broker, "pause", "pause-2")),
+    # The campaign was waiting for the owner already. Her pause doesn't take it from them.
+    "Mother's own, of a campaign that had escalated": escalated_then_paused,
+    # The ID alone isn't enough: SquadOps's answer to her request names the row that it made.
+    "the owner's, given the ID of Mother's earlier pause": lambda broker, api: resumed_and(
+        broker, api, lambda: api.move("pause", "pause-1", "admin")),
+    "one under a request of Mother's that made no row": lambda broker, api: (
+        broker.store.db.execute("INSERT INTO receipts VALUES('package-1','mother','hash','done','{\"campaign\":{}}',0)"),
+        api.move("pause", "package-1")),
+    "the owner's, after Mother's own": lambda broker, api: (
+        mother(broker, "pause", "pause-1"), api.move("resume", "owner-1", "admin"), api.move("pause", "owner-2", "admin")),
+    # A limit's pause is a decision's row. Given the ID of Mother's earlier request, it still isn't hers.
+    "a limit's": lambda broker, api: resumed_and(broker, api, lambda: (
+        api.move("pause", "pause-1", "none"), api.log[-1].update(operation="decide", binding={"guard": "paused"}))),
+    "an escalation, after Mother's own pause": lambda broker, api: resumed_and(broker, api, lambda: (
+        api.campaign.update(state="escalated"),
+        api.log.append({"operation": "escalate", "outcome": "applied", "prior_state": "awaiting_ruling",
+                        "next_state": "escalated", "idempotency_key": "esc-1"}))),
+    "one whose answer was lost": lost_answer,
+    "one sent under the reviews' own kind of ID": lambda broker, api: mother(broker, "pause", "auto-mine"),
+    # The receipt names the very row, but the request was another role's.
+    "one under a receipt that isn't Mother's": lambda broker, api: broker.store.db.execute(
+        "INSERT INTO receipts VALUES('ruling-1','ripley','hash','done',?,0)",
+        (json.dumps({"entry": {"entry_id": api.move("pause", "ruling-1")["entry_id"]}}),)),
+    "one whose time can't be read": lambda broker, api: (
+        mother(broker, "pause", "pause-1"), api.log[-1].update(committed_at="yesterday")),
+    "one whose row was refused": lambda broker, api: (
+        mother(broker, "pause", "pause-1"), api.log[-1].update(outcome="refused")),
+}
+
+
+@pytest.mark.parametrize("first", ["the timer", "a worker", "her resume"])
+@pytest.mark.parametrize("hold", NOT_MOTHERS.values(), ids=NOT_MOTHERS.keys())
+def test_a_hold_that_is_not_mothers_own_pause_still_waits_for_the_owner(world, hold, first):
+    broker, api, store = world
+    rpc(broker, "mother", "advance", {"campaign": "cmp_test"})
+    hold(broker, api)
+    assert api.campaign["state"] in {"paused", "escalated"}
+    assert broker.read("packet", {"campaign": "cmp_test"})["own_pause"] is False
+    assert posted(broker)[1:] == ("you", True)
+    if first == "the timer":
+        rpc(broker, "mother", "advance", {"campaign": "cmp_test"})
+        assert reviews(store) == ("parked", OWNERS)
+    if first != "her resume":
+        assert rpc(broker, "ripley", "review-claim") is None
+    if first == "a worker":
+        assert reviews(store) == ("parked", "runtime is held; no new review authorized")
+    before = sent(api)
+    # Before any timer has looked, the broker refuses her resume itself, and nothing is sent or
+    # left unresolved. SquadOps would take it in the first two cases.
+    refusal = "is the owner's to lift|only the supervisor's own pause" if first == "her resume" else "parked or expired|only the supervisor's own pause"
+    with pytest.raises(Refused, match=refusal):
+        mother(broker, "resume", "resume-9")
+    assert sent(api) == before
+    assert store.db.execute("SELECT count(*) FROM receipts WHERE id='resume-9'").fetchone()[0] == 0
+
+
+def test_a_finished_ruling_is_not_sent_into_a_pause_that_is_not_mothers(world):
+    broker, api, store = world
+    rpc(broker, "mother", "advance", {"campaign": "cmp_test"})
+    finish(broker, rpc(broker, "ripley", "review-claim"), DECISION)
+    finish(broker, rpc(broker, "dallas", "review-claim"), REVIEW)
+    api.move("pause", "owner-1", "admin")
+    assert rpc(broker, "ripley", "review-submit") is None
+    assert reviews(store) == ("parked", "runtime moved out of the gate's active authorization")
+    assert sent(api) == []
+
+
+def test_what_the_squad_records_during_mothers_own_pause_does_not_end_it(world):
+    """A proposal submitted while the campaign is paused is a row from paused to paused. SquadOps reads
+    past it to the pause, and so does the broker: Mother can still lift her own pause."""
+    broker, api, store = world
+    mother(broker, "pause", "pause-1")
+    api.log.append({"operation": "submit", "outcome": "applied", "prior_state": "paused", "next_state": "paused",
+                    "idempotency_key": "squad-1", "actor_role": "executor"})
+    rpc(broker, "mother", "advance", {"campaign": "cmp_test"})
+    assert reviews(store) == ("active", None)
+    mother(broker, "resume", "resume-1")
+    # Back to where her pause found it, as SquadOps does: the row to read is the one that began the pause.
+    assert sent(api) == ["pause", "resume"] and api.campaign["state"] == "awaiting_ruling"
+
+
+def test_a_second_pause_of_mothers_neither_ends_her_pause_nor_gives_it_more_time(world, monkeypatch):
+    broker, api, store = world
+    rpc(broker, "mother", "advance", {"campaign": "cmp_test"})
+    mother(broker, "pause", "pause-1")
+    monkeypatch.setattr(time, "time", lambda: NOW + 600)
+    mother(broker, "pause", "pause-2")
+    assert broker.read("packet", {"campaign": "cmp_test"})["own_pause"] is True
+    monkeypatch.setattr(time, "time", lambda: NOW + 899)
+    rpc(broker, "mother", "advance", {"campaign": "cmp_test"})
+    assert reviews(store) == ("active", None)
+    # Fifteen minutes from the pause that began it, not from the one on top.
+    monkeypatch.setattr(time, "time", lambda: NOW + 900)
+    rpc(broker, "mother", "advance", {"campaign": "cmp_test"})
+    assert reviews(store) == ("parked", OWN_PAUSE_LEFT)
+
+
+def test_each_pause_of_mothers_has_its_own_fifteen_minutes(world, monkeypatch):
+    """Counted from the pause that holds the campaign now, not from the first she ever made. Nothing
+    adds them up: only the campaign's cutoff bounds several in a row."""
+    broker, api, store = world
+    rpc(broker, "mother", "advance", {"campaign": "cmp_test"})
+    mother(broker, "pause", "pause-1")
+    monkeypatch.setattr(time, "time", lambda: NOW + 840)
+    mother(broker, "resume", "resume-1")
+    mother(broker, "pause", "pause-2")
+    monkeypatch.setattr(time, "time", lambda: NOW + 840 + 899)
+    rpc(broker, "mother", "advance", {"campaign": "cmp_test"})
+    assert reviews(store) == ("active", None) and posted(broker)[1:] == ("Mother", False)
+    mother(broker, "resume", "resume-2")
+    assert sent(api) == ["pause", "resume", "pause", "resume"]
+
+
+def test_mothers_own_pause_left_for_a_quarter_of_an_hour_goes_to_the_owner(world, monkeypatch):
+    broker, api, store = world
+    rpc(broker, "mother", "advance", {"campaign": "cmp_test"})
+    mother(broker, "pause", "pause-1")
+    monkeypatch.setattr(time, "time", lambda: NOW + 899)
+    rpc(broker, "mother", "advance", {"campaign": "cmp_test"})
+    assert reviews(store) == ("active", None)
+    before, seen = posted(broker), news(broker)
+    assert before == ("Mother has paused it, and resumes it herself", "Mother", False)
+
+    monkeypatch.setattr(time, "time", lambda: NOW + 900)
+    # A worker that looks first only waits, and the watcher has nothing new to post. The timer
+    # decides, so the owner is called once, with the reason.
+    assert rpc(broker, "ripley", "review-claim") is None and reviews(store) == ("active", None)
+    assert posted(broker) == before and news(broker) == seen
+    rpc(broker, "mother", "advance", {"campaign": "cmp_test"})
+    assert reviews(store) == ("parked", OWN_PAUSE_LEFT)
+    assert posted(broker) == ("paused for you. Mother paused it and did not resume it within fifteen minutes", "you", True)
+    assert news(broker) != seen and broker.read("packet", {"campaign": "cmp_test"})["own_pause"] is False
+    with pytest.raises(Refused, match="parked or expired"):
+        mother(broker, "resume", "resume-1")
+    assert sent(api) == ["pause"]
+    # At an open gate the owner gets a card to answer, as for any other hold of the crew's.
+    cards = [json.loads(body) for (body,) in store.db.execute("SELECT body FROM decision_cards")]
+    assert [card["hold"] for card in cards] == [OWN_PAUSE_LEFT]
+    assert "Why it's held: Mother paused it and did not resume it within fifteen minutes." in cards[0]["content"]
+
+
+def test_the_watcher_calls_the_owner_itself_if_the_timer_never_sets_mothers_pause_aside(world, monkeypatch):
+    broker, api, store = world
+    rpc(broker, "mother", "advance", {"campaign": "cmp_test"})
+    mother(broker, "pause", "pause-1")
+    monkeypatch.setattr(time, "time", lambda: NOW + 1019)
+    assert posted(broker) == ("Mother has paused it, and resumes it herself", "Mother", False)
+    monkeypatch.setattr(time, "time", lambda: NOW + 1020)
+    assert reviews(store) == ("active", None)
+    assert posted(broker) == ("it is paused", "you", True)
+    # The broker has refused her resume for two minutes already, with nothing sent.
+    with pytest.raises(Refused, match="inside its fifteen minutes, is hers to resume; any other is the owner's to lift"):
+        mother(broker, "resume", "resume-1")
+    assert sent(api) == ["pause"]
+
+
+@pytest.mark.parametrize("looks", [True, False], ids=["the timer looked before", "no timer ever looked"])
+@pytest.mark.parametrize("after, hers", [(0, True), (899, True), (899.9, True), (900, False), (960, False), (1019, False),
+                                         (1020, False), (90000, False)])
+def test_mothers_resume_ends_at_fifteen_minutes_whatever_the_timer_does(world, monkeypatch, after, hers, looks):
+    """Review of #107 at 8c23e60: with the timer late, her resume went through until seventeen minutes."""
+    broker, api, store = world
+    if looks:
+        rpc(broker, "mother", "advance", {"campaign": "cmp_test"})
+    mother(broker, "pause", "pause-1")
+    store.db.execute("UPDATE automation SET deadline=deadline+200000")
+    monkeypatch.setattr(time, "time", lambda: NOW + after)
+    if hers:
+        mother(broker, "resume", "resume-1")
+        assert sent(api) == ["pause", "resume"] and api.campaign["state"] == "awaiting_ruling"
+        return
+    with pytest.raises(Refused, match="only Mother's own pause, inside its fifteen minutes, is hers to resume"):
+        mother(broker, "resume", "resume-1")
+    assert sent(api) == ["pause"] and api.campaign["state"] == "paused"
+    assert store.db.execute("SELECT count(*) FROM receipts WHERE id='resume-1'").fetchone()[0] == 0
+
+
+def test_the_two_minutes_are_only_the_call_to_the_owner(world, monkeypatch):
+    broker, api, store = world
+    rpc(broker, "mother", "advance", {"campaign": "cmp_test"})
+    mother(broker, "pause", "pause-1")
+    monkeypatch.setattr(time, "time", lambda: NOW + 960)
+    assert posted(broker) == ("Mother has paused it, and resumes it herself", "Mother", False)
+    with pytest.raises(Refused, match="is the owner's to lift"):
+        mother(broker, "resume", "resume-1")
+    # The timer is back, and the owner is called once, with the reason.
+    rpc(broker, "mother", "advance", {"campaign": "cmp_test"})
+    assert reviews(store) == ("parked", OWN_PAUSE_LEFT) and posted(broker)[1:] == ("you", True)
+
+
+def test_a_finished_ruling_is_not_sent_into_mothers_own_pause_however_long_it_lasts(world, monkeypatch):
+    broker, api, store = world
+    rpc(broker, "mother", "advance", {"campaign": "cmp_test"})
+    finish(broker, rpc(broker, "ripley", "review-claim"), DECISION)
+    finish(broker, rpc(broker, "dallas", "review-claim"), REVIEW)
+    mother(broker, "pause", "pause-1")
+    monkeypatch.setattr(time, "time", lambda: NOW + 900)
+    assert rpc(broker, "ripley", "review-submit") is None
+    assert reviews(store) == ("active", None) and sent(api) == ["pause"]
+
+
+def test_mothers_own_pause_does_not_outlast_the_cutoff(world, monkeypatch):
+    broker, api, store = world
+    mother(broker, "pause", "pause-1")
+    deadline = store.db.execute("SELECT deadline FROM automation").fetchone()[0]
+    monkeypatch.setattr(time, "time", lambda: deadline + 1)
+    rpc(broker, "mother", "advance", {"campaign": "cmp_test"})
+    assert sent(api) == ["pause", "abort"] and reviews(store)[0] == "expired"
+
+
+@pytest.mark.parametrize("stopped", ["parked", "expired", "closed"])
+def test_a_pause_is_not_called_mothers_when_her_resume_would_be_refused(world, stopped):
+    """The reviews are set aside or stopped while her pause still holds the campaign, as when the
+    cutoff's abort has not gone through yet. Her resume is refused, so the watcher must not promise it."""
+    broker, api, store = world
+    mother(broker, "pause", "pause-1")
+    assert broker.read("packet", {"campaign": "cmp_test"})["own_pause"] is True
+    store.db.execute("UPDATE automation SET state=?,reason='another reason'", (stopped,))
+    store.save()
+    assert broker.read("packet", {"campaign": "cmp_test"})["own_pause"] is False
+    assert posted(broker)[1:] == ("you", True)
+    with pytest.raises(Refused, match="parked or expired"):
+        mother(broker, "resume", "resume-1")
+
+
+def test_a_pause_the_reviews_made_is_never_mothers_to_lift(world):
+    broker, api, store = world
+    rpc(broker, "mother", "advance", {"campaign": "cmp_test"})
+    finish(broker, rpc(broker, "ripley", "review-claim"), DECISION)
+    finish(broker, rpc(broker, "dallas", "review-claim"), {**REVIEW, "blocking": True})
+    assert sent(api) == ["pause"] and reviews(store)[0] == "parked"
+    with pytest.raises(Refused, match="parked or expired"):
+        mother(broker, "resume", "resume-1")
+    # Even if the reviews' own state were lost, the row that paused it is theirs, not Mother's.
+    store.db.execute("UPDATE automation SET state='active',reason=NULL")
+    store.save()
+    assert broker.read("packet", {"campaign": "cmp_test"})["own_pause"] is False
+    rpc(broker, "mother", "advance", {"campaign": "cmp_test"})
+    assert reviews(store) == ("parked", OWNERS) and sent(api) == ["pause"]
+
+
+def test_without_reviews_mothers_own_pause_is_hers_for_the_same_quarter_of_an_hour(world, monkeypatch):
+    broker, api, store = world
+    store.db.execute("DELETE FROM automation")
+    store.save()
+    mother(broker, "pause", "pause-1")
+    assert broker.read("packet", {"campaign": "cmp_test"})["own_pause"] is True
+    monkeypatch.setattr(time, "time", lambda: NOW + 899)
+    assert posted(broker) == ("Mother has paused it, and resumes it herself", "Mother", False)
+    # No timer sets this campaign aside, so the watcher calls the owner at the bound itself, and
+    # the broker refuses her resume from then on. The owner lifts it in SquadOps.
+    monkeypatch.setattr(time, "time", lambda: NOW + 900)
+    assert broker.read("packet", {"campaign": "cmp_test"})["own_pause"] is False
+    assert posted(broker) == ("it is paused", "you", True)
+    with pytest.raises(Refused, match="is the owner's to lift"):
+        mother(broker, "resume", "resume-1")
+    assert sent(api) == ["pause"] and api.campaign["state"] == "paused"
+
+
+def test_without_reviews_mothers_resume_inside_the_quarter_of_an_hour_goes_through(world, monkeypatch):
+    broker, api, store = world
+    store.db.execute("DELETE FROM automation")
+    store.save()
+    mother(broker, "pause", "pause-1")
+    monkeypatch.setattr(time, "time", lambda: NOW + 899)
+    mother(broker, "resume", "resume-1")
+    assert api.campaign["state"] == "awaiting_ruling"
+    assert broker.read("packet", {"campaign": "cmp_test"})["own_pause"] is False
+
+
+
+class Two:
+    """SquadOps with two campaigns: the fixture's own, and ``cmp_two``, which is made the same way."""
+
+    def __init__(self, first):
+        self.a, self.b = first, Runtime()
+        for name in ("campaign", "log", "ledger", "cycle", "meta"):
+            setattr(self.b, name, json.loads(json.dumps(getattr(self.b, name)).replace("_test", "_two")))
+
+    def pick(self, path):
+        return (self.b, path.replace("_two", "_test")) if "_two" in path else (self.a, path)
+
+    def __call__(self, principal, method, path, payload):
+        runtime, path = self.pick(path)
+        return runtime(principal, method, path, payload)
+
+    def request(self, principal, method, path, payload, **kwargs):
+        runtime, path = self.pick(path)
+        return runtime.request(principal, method, path, payload, **kwargs)
+
+
+def second_campaign(broker, api, store):
+    both = Two(api)
+    spec = json.loads(store.db.execute("SELECT body FROM definitions WHERE name='pilot-test'").fetchone()[0])["definition"]
+    both.b.campaign["policy"] = copy.deepcopy(spec["policy"])
+    both.b.cycle["execution_overrides"] = {"campaign_proposal": {"max_revisions": spec["policy"]["max_proposal_revisions"]}}
+    broker.api = both
+    broker.approve({"name": "pilot-two", "definition": spec, "channel": "channel", "thread": "thread"})
+    store.db.execute("INSERT INTO campaigns VALUES(?,?,?,?,?)", ("cmp_two", "pilot-two", "channel", "thread", "mother"))
+    store.save()
+    Automation(broker).arm("cmp_two")
+    for cid in ("cmp_test", "cmp_two"):
+        rpc(broker, "mother", "advance", {"campaign": cid})
+    return both
+
+
+def queue_of(store, role):
+    return [tuple(row) for row in store.db.execute("SELECT campaign,state FROM review_jobs WHERE role=? ORDER BY rowid", (role,))]
+
+
+def test_mothers_pause_of_one_campaign_does_not_hold_up_anothers_reviews(world):
+    broker, api, store = world
+    second_campaign(broker, api, store)
+    assert queue_of(store, "ripley") == [("cmp_test", "queued"), ("cmp_two", "queued")]
+    mother(broker, "pause", "pause-1")
+    # The paused campaign's job is first in the queue. It waits, and the other campaign's is taken.
+    assert rpc(broker, "ripley", "review-claim")["campaign"] == "cmp_two"
+    assert queue_of(store, "ripley") == [("cmp_test", "queued"), ("cmp_two", "claimed")]
+    assert rpc(broker, "ripley", "review-claim") is None
+    assert reviews(store) == ("active", None) and reviews(store, "cmp_two") == ("active", None)
+    mother(broker, "resume", "resume-1")
+    assert rpc(broker, "ripley", "review-claim")["campaign"] == "cmp_test"
+
+
+def test_a_pause_that_is_not_mothers_still_stops_at_the_first_job_in_the_queue(world):
+    """As before: the held campaign is set aside by the worker that meets its job, and the next
+    look takes the other campaign's."""
+    broker, api, store = world
+    second_campaign(broker, api, store)
+    api.move("pause", "owner-1", "admin")
+    assert rpc(broker, "ripley", "review-claim") is None
+    assert reviews(store) == ("parked", "runtime is held; no new review authorized")
+    assert rpc(broker, "ripley", "review-claim")["campaign"] == "cmp_two"
+
+
+def test_another_campaigns_finished_ruling_is_sent_during_mothers_pause(world):
+    broker, api, store = world
+    both = second_campaign(broker, api, store)
+
+    def fit(job, result):
+        # Each campaign's own evidence, and its own words: one signed post can't prove two reviews.
+        return {**result, "notes": result["notes"] + " For " + job["campaign"] + ".",
+                "evidence": [ref.replace("_test", "_two") if job["campaign"] == "cmp_two" else ref for ref in result["evidence"]]}
+    for role, result in (("ripley", DECISION), ("dallas", REVIEW)):
+        for _ in range(2):
+            job = rpc(broker, role, "review-claim")
+            finish(broker, job, fit(job, result))
+    mother(broker, "pause", "pause-1")
+    assert rpc(broker, "ripley", "review-submit") is not None
+    assert sent(both.b) == ["progress_increment_ruling"] and sent(api) == ["pause"]
+    assert reviews(store) == ("active", None)
+    # Hers goes out after her resume.
+    mother(broker, "resume", "resume-1")
+    assert rpc(broker, "ripley", "review-submit") is not None
+    assert sent(api) == ["pause", "resume", "progress_increment_ruling"]
+
+
+def test_too_near_the_cutoff_for_a_review_is_said_during_mothers_pause_as_at_any_other_time(world, monkeypatch):
+    broker, api, store = world
+    rpc(broker, "mother", "advance", {"campaign": "cmp_test"})
+    deadline = store.db.execute("SELECT deadline FROM automation").fetchone()[0]
+    monkeypatch.setattr(time, "time", lambda: deadline - 600)
+    mother(broker, "pause", "pause-1")
+    assert rpc(broker, "ripley", "review-claim") is None
+    assert reviews(store) == ("parked", "insufficient time for a bounded review")
+
+
+def test_a_call_that_never_answers_is_timed_out_during_mothers_pause_as_at_any_other_time(world, monkeypatch):
+    broker, api, store = world
+    rpc(broker, "mother", "advance", {"campaign": "cmp_test"})
+    assert rpc(broker, "ripley", "review-claim") is not None
+    monkeypatch.setattr(time, "time", lambda: NOW + 60)
+    mother(broker, "pause", "pause-1")
+    monkeypatch.setattr(time, "time", lambda: NOW + 900)
+    rpc(broker, "mother", "advance", {"campaign": "cmp_test"})
+    assert reviews(store) == ("active", None)
+    # Fifteen minutes after the call began, which is fourteen into her pause: the call's own reason.
+    monkeypatch.setattr(time, "time", lambda: NOW + 901)
+    rpc(broker, "mother", "advance", {"campaign": "cmp_test"})
+    assert reviews(store) == ("parked", "review worker timed out; reservation retained")
+    assert queue_of(store, "ripley") == [("cmp_test", "uncertain")]

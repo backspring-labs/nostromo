@@ -138,6 +138,16 @@ TURN_DURATION="${NOSTROMO_TURN_DURATION:-$(yaml_agent max_turn_duration)}"
 : "${TURN_DURATION:=7200}"
 IDLE_TIMEOUT="${NOSTROMO_IDLE_TIMEOUT:-$(yaml_agent idle_timeout)}"
 : "${IDLE_TIMEOUT:=600}"
+# What one turn may cost, in dollars, for a metered role that has a limit. turn-limit then runs the harness and
+# stops the role past it: see there. One worker, because the limit counts everything the role spends as one turn's
+# (it is buzz-acp's default, but BUZZ_ACP_AGENTS could change it).
+MAX_TURN_USD="$(yaml_agent max_turn_usd)"
+TURN_LIMIT=()
+if [[ -n "$MAX_TURN_USD" ]]; then
+  [[ "$MAX_TURN_USD" =~ ^[0-9]+(\.[0-9]+)?$ ]] || die "max_turn_usd '$MAX_TURN_USD' in the manifest is not an amount in dollars"
+  TURN_LIMIT=("$REPO/infrastructure/spark/bin/turn-limit" "$ROLE" "$MAX_TURN_USD")
+  [[ -x "${TURN_LIMIT[0]}" ]] || die "${TURN_LIMIT[0]} is not executable, and $ROLE has a limit per turn"
+fi
 
 # Session rotation. buzz-acp defaults to 0 — never rotate, only on MaxTokens/MaxTurnRequests — so an
 # ACP session accumulates its whole transcript and re-sends it every turn. The 12-message channel
@@ -392,7 +402,7 @@ launch-$ROLE: resolved configuration
   harness         $HARNESS + buzz-dev-mcp (shell, read_file, str_replace, todo, view_image)
   provider        $PROVIDER${PROVIDER_KEY:+  (key: $PROVIDER_KEY, contents never shown)}
   model           ${MODEL_ID}${MODEL_VIA:+  via $MODEL_VIA}
-  turn limits     $([[ "$HARNESS" == "buzz-agent" ]] && echo "${NOSTROMO_MAX_ROUNDS:-$MAX_ROUNDS} rounds, " )${TURN_DURATION}s wall clock, ${IDLE_TIMEOUT}s idle
+  turn limits     $([[ "$HARNESS" == "buzz-agent" ]] && echo "${NOSTROMO_MAX_ROUNDS:-$MAX_ROUNDS} rounds, " )${TURN_DURATION}s wall clock, ${IDLE_TIMEOUT}s idle$([[ -n "$MAX_TURN_USD" ]] && echo ", \$$MAX_TURN_USD")
   session         $([[ "$TURNS_PER_SESSION" == 0 ]] && echo "never rotates" || echo "rotates every $TURNS_PER_SESSION turns")
   effort          ${EFFORT_LEVEL:-adapter default}
   session scope   ${SESSION_POLICY:-channel (one session for every topic)}
@@ -518,6 +528,46 @@ GEMINI
       # 2026-10-03 by token-report.sh, which prints the model the API recorded). ANTHROPIC_MODEL does
       # not depend on the adapter's list.
       if [[ -n "$PINNED" ]]; then export ANTHROPIC_MODEL="$PINNED"; fi
+      # How long the role's session logs are kept. Claude Code deletes them after 30 days unless its settings say
+      # otherwise. Only that one setting is changed. Whatever else the file holds stays, and a file that can't be
+      # understood is left alone and the role doesn't start: its other settings would be lost, or not be in force.
+      KEEP_LOGS_DAYS="$(yaml_agent keep_logs_days)"
+      if [[ -n "$KEEP_LOGS_DAYS" ]]; then
+        [[ "$KEEP_LOGS_DAYS" =~ ^[1-9][0-9]*$ ]] || die "keep_logs_days '$KEEP_LOGS_DAYS' in the manifest is not a number of days"
+        python3 -I - "$HOME/.claude/settings.json" "$KEEP_LOGS_DAYS" <<'PY' || die "Claude Code's settings were left as they are; correct them, then start $ROLE again"
+import json, math, os, shutil, sys
+path, days = os.path.realpath(sys.argv[1]), int(sys.argv[2])
+def once(pairs):  # Python would keep only the last of two entries with one name
+    names = [name for name, _ in pairs]
+    for name in names:
+        if names.count(name) > 1:
+            raise ValueError(f"it has {json.dumps(name)} twice in one place")
+    return dict(pairs)
+def number(text):  # Python would take NaN and Infinity, which JSON doesn't have, and write 1e400 as Infinity
+    if not math.isfinite(float(text)):
+        raise ValueError(f"{text} is not a number that can be kept")
+    return float(text)
+try:
+    try:
+        with open(path, encoding="utf-8") as f:
+            settings = json.load(f, object_pairs_hook=once, parse_float=number, parse_constant=number)
+    except FileNotFoundError:
+        settings = {}
+    if not isinstance(settings, dict):
+        raise ValueError("it is not a JSON object")
+    if settings.get("cleanupPeriodDays") != days:
+        settings["cleanupPeriodDays"] = days
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path + ".new", "w", encoding="utf-8") as f:
+            json.dump(settings, f, indent=2, ensure_ascii=False, allow_nan=False)
+            f.write("\n")
+        if os.path.exists(path):
+            shutil.copymode(path, path + ".new")
+        os.replace(path + ".new", path)
+except (OSError, ValueError) as error:
+    sys.exit(f"{path}: {error}")
+PY
+      fi
     else
       # codex-acp advertises two ACP auth methods — `api-key` and `chat-gpt` — and the key is only
       # "the fallback API key used when the API-key auth method is selected". Setting the key alone
@@ -714,13 +764,14 @@ when you need a decision only the owner can make.
 RESOLVED
 } > "$RESOLVED_PROMPT"
 
-# A local role never expands to multiple workers through an inherited environment override.
-LOCAL_WORKER_ARG=()
-[[ -n "$LOCAL_PROVIDER" ]] && LOCAL_WORKER_ARG=(--agents 1)
+# A local role never expands to multiple workers through an inherited environment override, and neither does one
+# with a limit per turn.
+ONE_WORKER_ARG=()
+[[ -n "$LOCAL_PROVIDER" || -n "$MAX_TURN_USD" ]] && ONE_WORKER_ARG=(--agents 1)
 
 # exec, so the process this script starts is the process a supervisor will later watch and signal.
-exec buzz-acp \
-  ${LOCAL_WORKER_ARG[@]+"${LOCAL_WORKER_ARG[@]}"} \
+exec ${TURN_LIMIT[@]+"${TURN_LIMIT[@]}"} buzz-acp \
+  ${ONE_WORKER_ARG[@]+"${ONE_WORKER_ARG[@]}"} \
   --agent-command "$AGENT_CMD" ${AGENT_ARGS[@]+"${AGENT_ARGS[@]}"} \
   --mcp-command buzz-dev-mcp \
   --agent-owner "$OWNER_PUB" \
