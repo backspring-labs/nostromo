@@ -291,12 +291,22 @@ def test_a_used_up_amount_is_told_once(desk):
     assert desk.said()[0].startswith("**Parker's $9.00 for this item are used up.**")
 
 
-def test_an_amount_used_up_by_the_last_step_does_not_hide_that_the_item_is_dropped(desk):
+def test_an_edit_comes_before_a_used_up_amount(desk):
+    begun(desk)
+    desk.later()
+    desk.spends("parker", 8)
+    EDITS["title"](desk.github.issues[200])
+    desk.writer.reconcile()
+    call, = desk.poll()
+    assert call.mention and "are used up" in call.text and call.text.endswith("\nNext: you.")
+
+
+def test_a_used_up_amount_of_a_dropped_item_is_no_news(desk):
     begun(desk)
     desk.later()
     desk.spends("parker", 8)
     desk.to("ripley", "CLOSED", reason="Too dear.")
-    assert desk.said()[0].endswith("\n**Dropped.**")
+    assert desk.said() == ["**Ripley:** finding → closed. Reason: Too dear.\n**Dropped.**"]  # a closed item's money is released
 
 
 # ---- words that a role wrote ----------------------------------------------------------------------------------------

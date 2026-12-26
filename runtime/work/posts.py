@@ -110,7 +110,7 @@ class Posts:
         if lines or newly:
             outcome = now["item"].get("outcome")
             last = {"accepted": "**Done, and accepted.**", "dropped": "**Dropped.**"}.get(outcome) or f"Next: {names(waits, 'or')}."
-            if spent and not edit and not outcome:
+            if spent and not edit:
                 last = "Next: Ripley or you."
             self.publish(("" if not newly else OWNER) + "\n".join([*lines, last]), thread, newly)
         self.db.execute("UPDATE posted SET revision=?,waits=?,edit=?,used=?,failures=0 WHERE item=?",
