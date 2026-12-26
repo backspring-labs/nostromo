@@ -151,6 +151,10 @@ read the journal. The turn's work is lost, and whoever asked for it isn't told i
   shows the turn call by call. It gives each message a row, so a turn with five messages has five.
 - **A turn isn't over while a helper agent that it started still works,** even if its answer is finished. A message
   that comes meanwhile joins it, and its cost counts on. Cancelling a turn of Ripley's leaves her helper working.
+- **If a role is stopped although its turns were small,** a helper may never have finished: when the harness crashes
+  while one works, that helper's log never says that it ended, and every later turn counts on from it.
+  `token-report.sh ROLE --turns` then shows several small turns that add up to the amount. Starting the role again
+  clears it. After a crash of the harness with a helper at work, restart the role before the next piece of work.
 - **Bring the role back:** `crewctl start ripley`. The lost turn isn't taken up again, and neither is a message
   that was sent while the role was down. Ask again, in smaller parts if the work was too large for one turn.
 - **If it says that the cost can't be read,** the words in brackets say why. For `PermissionError`, correct the

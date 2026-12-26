@@ -7,14 +7,14 @@ A turn is over when the role's own answer is finished and no helper agent works 
 before that belongs to it. Both harnesses let a helper go on after the answer: Claude Code keeps the turn open
 for it, while Codex calls the turn complete, and even a cancelled turn leaves its helper working.
 """
-import heapq
 import os
-from operator import itemgetter
 
 from runtime.budget.calls import LOGS, changed, claude_calls, codex_calls, cost, epoch, lines
 
 # How Claude Code ends an answer. After anything else, such as a tool call, more of the turn is to come.
 ENDS = ("end_turn", "stop_sequence", "refusal")
+# What it writes when a turn or a helper agent is cancelled, as the whole of a record of its own.
+CANCELLED = ("[Request interrupted by user]", "[Request interrupted by user for tool use]")
 WHATEVER_ITS_AGE = 0  # for lines(): a last line in pieces is one call at most, and no reason to stop a role
 
 
@@ -41,16 +41,34 @@ def claude_marks(records):
         if record.get("type") not in ("assistant", "user") or not isinstance(message, dict):
             continue
         at = epoch(record["timestamp"])
-        if message.get("stop_reason") in ENDS or interrupted(message.get("content")):
+        if message.get("stop_reason") in ENDS or cancelled(record):
             yield at, "rests"
         else:
             yield at, "message" if record.get("promptSource") == "sdk" else "works"
 
 
-def interrupted(content):
-    """Whether Claude Code wrote this in the owner's place, when a turn was cancelled."""
-    blocks = content if isinstance(content, list) else [{"text": content}]
-    return any(isinstance(b, dict) and str(b.get("text", "")).startswith("[Request interrupted by user") for b in blocks)
+def cancelled(record):
+    """Whether Claude Code wrote this record itself, in the owner's place, when a turn was cancelled. A message has
+    a source, whatever its words are, and what the model says is no user record."""
+    return (record["type"] == "user" and not record.get("promptSource")
+            and record["message"].get("content") in [[{"type": "text", "text": text}] for text in CANCELLED])
+
+
+def in_order(logs, helpers):
+    """The marks of every log as one story, from (path, marks) pairs. Each log's own order stays.
+
+    Two logs can have marks of the same millisecond, and nothing in them says which came first. Then what ends
+    comes before what begins: a message in the very moment that a helper ends begins a new turn, so nobody's turn
+    is stopped for the cost of the one before. If the message did come first, the count starts again once too
+    early. And a session's marks come before a helper's, so work that begins with a message is that message's."""
+    moments = {}
+    for path, marks in logs:
+        for at, mark in marks:
+            moments.setdefault(at, {}).setdefault(path, []).append(mark)
+    for at in sorted(moments):
+        for path, marks in sorted(moments[at].items(), key=lambda log: (log[1][-1] != "rests", log[0] in helpers)):
+            for mark in marks:
+                yield at, path, mark
 
 
 def is_helper(path, records):
@@ -71,12 +89,12 @@ def open_turn(harness, model, home, since, price):
             helpers.add(path)
         read, found = ((codex_marks, codex_calls(records, os.path.basename(path), model)) if harness == "codex-acp"
                        else (claude_marks, claude_calls(records)))
-        marks.append([(at, path, mark) for at, mark in read(records)])
+        marks.append((path, list(read(records))))
         for key, at, call in found:
             calls[key] = at, call
     began = over = since
     working = set()
-    for at, path, mark in heapq.merge(*marks, key=itemgetter(0)):
+    for at, path, mark in in_order(marks, helpers):
         if mark == "rests":
             working.discard(path)
             if not working:
@@ -88,5 +106,6 @@ def open_turn(harness, model, home, since, price):
             if not working:
                 began = max(began, at)
         working.add(path)
-    turn = [(at, cost(call, price(call["model"]))) for at, call in calls.values() if at >= began]
+    # An answer that came in the very moment that the turn begins is still the one before's.
+    turn = [(at, cost(call, price(call["model"]))) for at, call in calls.values() if at > began]
     return began, sum(usd for _, usd in turn), any(at > over for at, _ in turn)

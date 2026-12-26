@@ -111,9 +111,8 @@ class Claude:
         if not last:
             self.write(at + 0.5, "user", message={"role": "user", "content": [{"type": "tool_result", "content": "ok"}]})
 
-    def cancel(self, at):
-        self.write(at, "user", message={"role": "user", "content": [
-            {"type": "text", "text": "[Request interrupted by user for tool use]"}]})
+    def cancel(self, at, text="[Request interrupted by user for tool use]"):
+        self.write(at, "user", message={"role": "user", "content": [{"type": "text", "text": text}]})
 
     def helper(self, at=T0 + 12.5, name="agent-a0d3"):
         log = Claude(self.path.parents[3], name, f"{self.path.stem}/subagents")
@@ -301,6 +300,106 @@ def test_a_cancelled_claude_turn_ends_its_helper(tmp_path):
     log.begin(T0 + 17)
     log.call(T0 + 18)
     assert turn(log, tmp_path) == (17, 1, True)
+
+
+@pytest.mark.parametrize("text", ["[Request interrupted by user]", "[Request interrupted by user for tool use]"])
+def test_claude_writes_a_cancellation_in_two_ways(tmp_path, text):
+    """Both were written by the pinned version, in a session's log and in a helper's."""
+    log = Claude(tmp_path)
+    log.begin(T0 + 10)
+    log.call(T0 + 12)
+    log.cancel(T0 + 14, text)
+    assert turn(log, tmp_path) == (10, 1, False)
+    log.begin(T0 + 20)
+    log.call(T0 + 22)
+    assert turn(log, tmp_path) == (20, 1, True)
+
+
+QUOTED = [[{"type": "text", "text": "[Request interrupted by user] What does this mean?"}],
+          [{"type": "text", "text": "[Request interrupted by user]"}],
+          [{"type": "text", "text": "[Request interrupted by user for tool use]"}, {"type": "text", "text": "Why?"}]]
+
+
+@pytest.mark.parametrize("content", QUOTED, ids=["with a question", "word for word", "two messages in one"])
+def test_a_message_that_quotes_a_cancellation_is_a_message(tmp_path, content):
+    """Review of #117 at b574571. The pinned version gives every message its source, even with the same words."""
+    log = Claude(tmp_path)
+
+    def quoted(at):
+        log.write(at, "user", promptSource="sdk", message={"role": "user", "content": content})
+    log.begin(T0 + 10)
+    log.call(T0 + 12)
+    quoted(T0 + 14)  # it ends nothing: $5 became $1 with the next message
+    assert turn(log, tmp_path) == (10, 1, True)
+    log.begin(T0 + 15)
+    log.call(T0 + 16, last=True)
+    assert turn(log, tmp_path) == (10, 2, False)
+    quoted(T0 + 20)  # and it begins a turn, which then doesn't bear the cost of the last one
+    log.call(T0 + 22)
+    assert turn(log, tmp_path) == (20, 1, True)
+
+
+WORDS = [{"type": "text", "text": "[Request interrupted by user]"}]
+SAID = {"the agent says it": ("assistant", {"message": {"role": "assistant", "content": WORDS}}),
+        "a tool gives it": ("user", {"message": {"role": "user", "content": [{"type": "tool_result", "content": WORDS}]}}),
+        "beside a tool's answer": ("user", {"message": {"role": "user", "content": [{"type": "tool_result", "content": "ok"}, *WORDS]}}),
+        "a message while a tool runs": ("attachment", {"attachment": {"type": "queued_command", "prompt": WORDS}})}
+
+
+@pytest.mark.parametrize("kind, rest", SAID.values(), ids=SAID.keys())
+def test_what_the_agent_says_or_reads_of_a_cancellation_cancels_nothing(tmp_path, kind, rest):
+    log = Claude(tmp_path)
+    log.begin(T0 + 10)
+    log.call(T0 + 12)
+    log.write(T0 + 14, kind, **rest)
+    log.begin(T0 + 17)
+    log.call(T0 + 18)
+    assert turn(log, tmp_path) == (10, 2, True)
+
+
+@pytest.mark.parametrize("session", [None, "0", "z"], ids=["same session", "a log before the helper's", "a log after it"])
+@pytest.mark.parametrize("ends", ["cancelled", "finished"])
+def test_a_message_in_the_moment_that_the_helper_ends_begins_a_turn(log, tmp_path, ends, session):
+    """Review of #117 at b574571: the order of the files decided, and the new turn was stopped for the last one's cost."""
+    log.begin(T0 + 10)
+    helper = log.helper()
+    helper.call(T0 + 13)
+    log.call(T0 + 14, last=True)
+    if ends == "cancelled":
+        helper.cancel(T0 + 20)
+    else:
+        helper.call(T0 + 20, last=True)
+        helper.write(T0 + 20, *(("event_msg", {"type": "task_complete"}) if log.harness == "codex-acp" else ("system",)))
+    new = type(log)(tmp_path, session) if session else log
+    new.begin(T0 + 20)
+    new.call(T0 + 21)
+    began, usd, running = turn(log, tmp_path)
+    assert (began, usd, running) == (20, 1, True)
+    # turn-limit reads on from the beginning that it was given.
+    assert turn(log, tmp_path, since=T0 + began) == (20, 1, True)
+
+
+@pytest.mark.parametrize("name", ["0", "z"], ids=["a log before the session's", "a log after it"])
+def test_a_helper_that_starts_in_the_moment_of_a_message_is_that_turn_s(tmp_path, name):
+    log = Codex(tmp_path)
+    log.begin(T0 + 10)
+    log.call(T0 + 12, last=True)
+    helper = Codex(tmp_path, name, parent="a")
+    log.begin(T0 + 20)
+    helper.begin(T0 + 20)
+    log.call(T0 + 21, last=True)
+    helper.call(T0 + 22)
+    assert turn(log, tmp_path) == (20, 2, True)
+
+
+def test_the_order_within_one_log_is_the_log_s(log, tmp_path):
+    """A session that ends one turn and begins the next in the same millisecond works on the next."""
+    log.begin(T0 + 10)
+    log.call(T0 + 12)
+    log.cancel(T0 + 20)
+    log.begin(T0 + 20)
+    log.call(T0 + 21)
+    assert turn(log, tmp_path) == (20, 1, True)
 
 
 def test_a_helper_s_own_helper_counts_too(tmp_path):
