@@ -22,6 +22,8 @@ jobs:
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
       - run: uv python install 3.12
       - run: uv run pytest -q
+      # A release is first pending: the version markers agree, and an untagged version has its changelog section.
+      - run: uv run python infrastructure/github/bin/check-release.py pending
 
   secrets:
     runs-on: ubuntu-latest
