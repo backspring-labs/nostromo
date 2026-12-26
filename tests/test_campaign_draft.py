@@ -7,6 +7,7 @@ import pytest
 from runtime.campaigns.core import Broker, Refused, Store
 from runtime.campaigns.decisions import verifier
 from runtime.campaigns.drafting import PRESETS, draft, render_card
+from squadops_standin import CHECK, checked, refuses
 
 NOW = 1793548800.0  # 2026-11-01 16:00 UTC, 11:00 am ET
 THREAD = "a" * 64
@@ -19,6 +20,8 @@ GOALS_FILE = {"path": "docs/goals.md", "commit": GOALS_COMMIT, "content": "# Goa
 def squadops(principal, method, path, body, *, query=None):
     """SquadOps' read of the product's managed clone, at its integrated commit. Like the real client,
     it refuses a query smuggled into the path."""
+    if path == CHECK:
+        return checked(body)
     assert (principal, method, body) == ("read", "GET", None) and "?" not in path
     if path == "/api/v1/projects/prj-shelfnote/source-file" and query == {"path": "docs/goals.md"}:
         return dict(GOALS_FILE)
@@ -48,6 +51,36 @@ def test_a_goal_becomes_a_valid_definition_from_the_registry(broker):
     assert result["allowance"]["cap_microusd"] <= 25000000
     assert result["approval"]["thread"] == THREAD
     assert broker.store.db.execute("SELECT count(*) FROM definitions").fetchone()[0] == 0, "stores nothing"
+
+
+def test_a_draft_is_put_to_squadopss_check_and_stores_nothing(broker, monkeypatch):
+    real, seen = broker.api, []
+
+    def api(principal, method, path, body, **kwargs):
+        if path == CHECK:
+            seen.append((principal, method, body))
+        return real(principal, method, path, body, **kwargs)
+    monkeypatch.setattr(broker, "api", api)
+    result = draft(broker, {"project": "shelfnote", "goal": GOAL, "thread": THREAD, "goals_commit": GOALS_COMMIT}, NOW)
+    [(principal, method, body)] = seen
+    definition = result["approval"]["definition"]
+    assert (principal, method) == ("control", "POST")
+    assert (body["project_id"], body["objective"], body["policy"]) == (
+        definition["project_id"], definition["objective"], definition["policy"]) and "crew" not in body
+    for table in ("definitions", "definition_checks"):
+        assert broker.store.db.execute(f"SELECT count(*) FROM {table}").fetchone()[0] == 0
+
+
+def test_a_draft_that_squadops_would_refuse_gives_no_card_and_says_why(broker, monkeypatch):
+    real = broker.api
+
+    def api(principal, method, path, body, **kwargs):
+        if path == CHECK:
+            raise refuses("policy.calibration_profile: no profile of that name")
+        return real(principal, method, path, body, **kwargs)
+    monkeypatch.setattr(broker, "api", api)
+    with pytest.raises(Refused, match="SquadOps would refuse this definition: policy.calibration_profile: no profile of that name"):
+        draft(broker, {"project": "shelfnote", "goal": GOAL, "thread": THREAD, "goals_commit": GOALS_COMMIT}, NOW)
 
 
 @pytest.mark.parametrize("size", sorted(PRESETS))

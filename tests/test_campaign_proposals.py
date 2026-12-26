@@ -7,6 +7,7 @@ from runtime.campaigns.core import Broker, Refused, Store
 from runtime.campaigns.decisions import helpers, verifier
 from runtime.campaigns.launch_worker import post_card, relay_approvals
 from runtime.campaigns.proposals import unqualified_approval
+from squadops_standin import CHECK, checked, refuses
 
 NOW = 1793548800.0
 CHANNEL = "60cf6624-62d1-4c37-9522-f6dbf884fd25"
@@ -23,6 +24,8 @@ GOALS_FILE = {"path": "docs/goals.md", "commit": GOALS_COMMIT, "content": "# Goa
 def squadops(principal, method, path, body, *, query=None):
     """SquadOps' read of the product's managed clone, at its integrated commit. Like the real client,
     it refuses a query smuggled into the path."""
+    if path == CHECK:
+        return checked(body)
     assert (principal, method, body) == ("read", "GET", None) and "?" not in path
     if path == "/api/v1/projects/prj-shelfnote/source-file" and query == {"path": "docs/goals.md"}:
         return dict(GOALS_FILE)
@@ -75,6 +78,31 @@ def test_the_owners_approve_creates_the_allowance_definition_and_launch(world):
     assert db.execute("SELECT 1 FROM review_budgets WHERE name=?", (proposal,)).fetchone()
     assert db.execute("SELECT 1 FROM definitions WHERE name=?", (proposal,)).fetchone()
     assert db.execute("SELECT state FROM launch_workflows WHERE id=?", ("launch-" + proposal,)).fetchone()[0] == "queued"
+
+
+def test_the_owners_approve_of_a_definition_squadops_now_refuses_stores_nothing(world, monkeypatch):
+    """The card was drafted against a SquadOps that took the definition. At the approval it is asked
+    again, and it refuses: the allowance, the definition and the launch are written together or not at all."""
+    broker, clock = world
+    proposal, card = posted_card(broker, clock)
+    clock[0] = NOW + 120
+    real = broker.api
+
+    def api(principal, method, path, body, **kwargs):
+        if path == CHECK:
+            raise refuses("policy.proposal_profile: no profile of that name")
+        return real(principal, method, path, body, **kwargs)
+    monkeypatch.setattr(broker, "api", api)
+    with pytest.raises(Refused, match="SquadOps would refuse this definition: policy.proposal_profile"):
+        rpc(broker, "mother", "proposal-approve", {"proposal": proposal}, decision_event=approval(reply_to=card["id"]))
+    db = broker.store.db
+    for table in ("review_budgets", "definitions", "definition_checks", "launch_workflows"):
+        assert db.execute(f"SELECT count(*) FROM {table}").fetchone()[0] == 0, table
+    # The proposal is still open. Once SquadOps takes the definition, the same reply approves it.
+    monkeypatch.setattr(broker, "api", real)
+    result = rpc(broker, "mother", "proposal-approve", {"proposal": proposal}, decision_event=approval(reply_to=card["id"]))
+    assert result == {"approved": True, "launch": "launch-" + proposal}
+    assert rpc(broker, "owner", "approval", {"definition": proposal})["squadops_check"]["checked"] is True
 
 
 @pytest.mark.parametrize("text,ok", [("approve", True), ("Approve.", True), ("  APPROVE! ", True), ("approved", True),
@@ -321,3 +349,91 @@ def test_the_thread_reader_asks_for_full_json_so_signatures_survive(monkeypatch)
     monkeypatch.setattr(subprocess, "run", run)
     assert launch_worker.thread_reader()("chan", "t" * 64) == [event]
     assert seen["argv"][1:3] == ["--format", "json"], "the format flag goes before the subcommand"
+
+
+def away_for_a_while(broker, monkeypatch):
+    """SquadOps gives no answer to a check while the first item is true."""
+    api, away = broker.api, [True]
+
+    def answering(principal, method, path, body, **more):
+        if path == CHECK and away[0]:
+            raise Refused("SquadOps response unreadable; do not infer success or retry a write")
+        return api(principal, method, path, body, **more)
+    monkeypatch.setattr(broker, "api", answering)
+    return away
+
+
+def relayed(broker, events):
+    return relay_approvals(lambda request: broker.handle("mother", request), lambda channel, thread: events,
+                           helpers().xonly_pubkey(KEYS["owner"]))
+
+
+def test_an_approval_waits_while_squadops_is_away_for_a_moment(world, monkeypatch):
+    broker, clock = world
+    proposal, card = posted_card(broker, clock)
+    away, events = away_for_a_while(broker, monkeypatch), [approval(reply_to=card["id"])]
+    clock[0] = NOW + 90
+    assert "no usable answer" in relayed(broker, events)[0]["refused"]
+    away[0], clock[0] = False, NOW + 60 + 600  # The last moment that it counts.
+    assert relayed(broker, events) == [{"approved": True, "launch": "launch-" + proposal}]
+
+
+def test_an_approval_that_waited_longer_launches_nothing_and_the_owner_is_told_once(world, monkeypatch, tmp_path):
+    """Hours later, an old "approve" must not start a campaign that the owner has stopped waiting for."""
+    from runtime.campaigns.launch_worker import run
+    broker, clock = world
+    proposal, card = posted_card(broker, clock)
+    away, events, told = away_for_a_while(broker, monkeypatch), [approval(reply_to=card["id"])], []
+    owner = helpers().xonly_pubkey(KEYS["owner"])
+
+    class Outbox:
+        def saved(self, job):
+            return job["id"] in [j["id"] for j in told]
+
+        def __call__(self, job):
+            told.append(job)
+
+    def timer():
+        run(lambda request: broker.handle("mother", request), Outbox(), lambda channel, thread: events, owner)
+    clock[0] = NOW + 90
+    timer()
+    assert told == []
+    away[0], clock[0] = False, NOW + 60 + 601
+    timer()
+    timer()
+    assert len(told) == 1 and told[0]["id"] == "expired-" + events[0]["id"] and told[0]["mention_owner"] is True
+    assert "no longer counts. Nothing was launched." in told[0]["content"]
+    for table in ("review_budgets", "definitions", "launch_workflows"):
+        assert not broker.store.db.execute(f"SELECT 1 FROM {table}").fetchone()
+    # A fresh one counts, and the old one is still beside it in the thread.
+    events.append(approval(reply_to=card["id"], created_at=NOW + 700))
+    clock[0] = NOW + 720
+    assert {"approved": True, "launch": "launch-" + proposal} in relayed(broker, events)
+
+
+@pytest.mark.parametrize("words", ["stop", "don't launch this now", "approve, but skip ratings"])
+@pytest.mark.parametrize("after", [1, 30])
+def test_an_approval_that_waits_is_taken_back_by_a_later_reply_to_the_card(world, monkeypatch, words, after):
+    broker, clock = world
+    proposal, card = posted_card(broker, clock)
+    away = away_for_a_while(broker, monkeypatch)
+    events = [approval(reply_to=card["id"])]
+    clock[0] = NOW + 90
+    relayed(broker, events)
+    events.append(approval(words, reply_to=card["id"], created_at=NOW + 60 + after))
+    away[0], clock[0] = False, NOW + 120
+    assert {"proposal": proposal, "refused": "the owner said something else to the card after approving it"} in relayed(broker, events)
+    assert not broker.store.db.execute("SELECT 1 FROM definitions").fetchone()
+    # The owner's last word counts.
+    events.append(approval(reply_to=card["id"], created_at=NOW + 110))
+    assert {"approved": True, "launch": "launch-" + proposal} in relayed(broker, events)
+
+
+def test_only_the_owners_own_reply_to_that_card_takes_an_approval_back(world):
+    broker, clock = world
+    proposal, card = posted_card(broker, clock)
+    clock[0] = NOW + 120
+    events = [approval(reply_to=card["id"]), approval("stop", reply_to=card["id"], created_at=NOW + 70, role="ripley"),
+              approval("how long will it take?", created_at=NOW + 80), approval("stop", reply_to=card["id"], created_at=NOW + 50),
+              approval("go", reply_to=card["id"], created_at=NOW + 90)]
+    assert relayed(broker, events) == [{"approved": True, "launch": "launch-" + proposal}]

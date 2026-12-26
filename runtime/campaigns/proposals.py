@@ -32,6 +32,7 @@ APPROVAL_WINDOW_S = 24 * 3600
 GO_WORDS = {"approve", "approved", "go", "go ahead", "engage", "let's go", "lets go", "launch", "ship it",
             "yes", "\U0001f44d"}
 STOP_WORDS = {"abort", "stop", "cancel"}
+EXPIRED = "the approval wasn't taken within ten minutes, so it no longer counts"
 
 
 def bare(text):
@@ -177,6 +178,11 @@ class Proposals:
             raise Refused("the approval was not given after the live card and by its approve-by time")
         if not unqualified_approval(event["content"]):
             raise Refused("only an unqualified \"approve\" approves; anything more needs a question or a revised card")
+        # Mother relays the reply until it is taken, and it isn't taken while SquadOps is away. It counts
+        # for as long as a launch may take, so that an old word never starts a campaign hours later.
+        from .launch import LAUNCH_SECONDS
+        if self.now - event["created_at"] > LAUNCH_SECONDS:
+            raise Refused(EXPIRED)
         if self.db.execute("SELECT 1 FROM proposals WHERE approval_event=?", (eid,)).fetchone():
             raise Refused("this reply already approved another proposal")
         # The owner's one word: the allowance, the definition, and the launch, in that order. Every

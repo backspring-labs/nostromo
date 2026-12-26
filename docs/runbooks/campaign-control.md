@@ -192,6 +192,31 @@ canonical definition digest is recorded on creation. Approve a new name for any 
 Each approval authorizes one campaign creation, including an unresolved creation attempt;
 Mother cannot multiply the authorization by using fresh request IDs.
 
+Before an approval is stored, the broker puts the definition to SquadOps's own check
+(`POST /api/v1/campaigns/validate`, which stores nothing). It sends the request that the creation
+will send. `draft` and `propose` do the same before they give a card:
+- **A definition that SquadOps would refuse isn't approved.** The refusal gives SquadOps's
+  reason, for example `SquadOps would refuse this definition: objective.work_class is required`.
+- **Neither is one that SquadOps reads as something other than what is written,** such as a
+  bound written as text that it turns into a number. The launch would stop on the same
+  difference later, after the approval was spent.
+- **A SquadOps that has no such check** (2.10.0 answers 405) changes nothing: the approval is
+  stored as before, and its record says that it wasn't checked.
+- **A SquadOps that can't be asked, or whose check fails,** approves nothing either: the
+  refusal says so, nothing is stored, and the same approval can be given again. The owner's
+  "approve" under a card is passed on again at every run of `nostromo-campaign-launch.timer`,
+  so a SquadOps that was away for a moment needs no second reply. **It counts for ten minutes.**
+  After that nothing is launched, and Mother asks the owner in the thread to approve again. A
+  later reply of the owner's to that card, such as "stop", takes a waiting approval back at once.
+- **An approval that is only repeated** asks nothing again.
+
+`approval` reads the record, for any role: `{"definition": NAME}` gives the definition's digest,
+whether and when SquadOps checked it, and, once its Campaign is created, whether the creation
+answered what the check had read (`same_as_checked`). Every other refusal of SquadOps's still
+reads `SquadOps refused the operation (HTTP ...)`, with the status alone. The check is the one
+place where SquadOps's own words are shown: its message can repeat a value of the request, and
+this request holds only the definition. The broker shows at most 400 characters of it, on one line.
+
 ## Durable launch handoff
 
 For an ordinary campaign, create a fresh top-level post in the campaign channel and obtain the

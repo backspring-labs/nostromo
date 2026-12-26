@@ -1,0 +1,157 @@
+{
+ "deployed": {
+  "a check by a client that may not create": {
+   "body": {
+    "detail": "Method Not Allowed"
+   },
+   "status": 405
+  },
+  "a check it passes": {
+   "body": {
+    "detail": "Method Not Allowed"
+   },
+   "status": 405
+  },
+  "a check of a misspelled field": {
+   "body": {
+    "detail": "Method Not Allowed"
+   },
+   "status": 405
+  },
+  "a check with no work class": {
+   "body": {
+    "detail": "Method Not Allowed"
+   },
+   "status": 405
+  },
+  "a creation with a bound of the wrong type": {
+   "body": {
+    "detail": [
+     {
+      "input": "six",
+      "loc": [
+       "body",
+       "policy",
+       "max_cycles"
+      ],
+      "msg": "Input should be a valid integer, unable to parse string as an integer",
+      "type": "int_parsing"
+     }
+    ]
+   },
+   "status": 422
+  }
+ },
+ "main": {
+  "a check by a client that may not create": {
+   "body": {
+    "detail": {
+     "error": {
+      "code": "FORBIDDEN",
+      "details": null,
+      "message": "Missing required scopes: ['campaigns:manage']"
+     }
+    }
+   },
+   "status": 403
+  },
+  "a check it passes": {
+   "body": {
+    "objective": {
+     "allowed_scope": [
+      "backend",
+      "frontend"
+     ],
+     "goals": null,
+     "measurement": "two accepted increments",
+     "requirements": null,
+     "statement": "evolve group_run toward its PRD's expansion scope",
+     "stop_when": null,
+     "target_accepted_increments": 2,
+     "work_class": {
+      "attendance": "unattended",
+      "prd_tier": "tier-1"
+     }
+    },
+    "policy": {
+     "budget_tokens": 2000000,
+     "calibration_profile": "validated-fullstack",
+     "development_profile": null,
+     "launch_blocked_attempts": 6,
+     "launch_blocked_interval_s": 300,
+     "lease_expiry_s": 3600,
+     "llm_scripts": [],
+     "max_cycles": 6,
+     "max_elapsed_s": 43200,
+     "max_proposal_revisions": 2,
+     "max_proposal_run_retries": 1,
+     "max_rejected_proposals_in_row": 2,
+     "max_repair_cycles_per_increment": 1,
+     "max_retry_cycles_per_increment": 1,
+     "max_unaccepted_increments": 2,
+     "plan_gate": "supervised",
+     "proposal_profile": "campaign-increment",
+     "ruling_bound_s": 1800,
+     "squad_profile": "full-38",
+     "stack": null,
+     "unattended_resume": []
+    },
+    "project_id": "group_run"
+   },
+   "status": 200
+  },
+  "a check of a misspelled field": {
+   "body": {
+    "detail": {
+     "error": {
+      "code": "VALIDATION_ERROR",
+      "details": {
+       "fields": [
+        {
+         "field": "policy.unattended_resum",
+         "in": "body",
+         "problem": "Extra inputs are not permitted"
+        }
+       ]
+      },
+      "message": "policy.unattended_resum: Extra inputs are not permitted"
+     }
+    }
+   },
+   "status": 422
+  },
+  "a check with no work class": {
+   "body": {
+    "detail": {
+     "error": {
+      "code": "VALIDATION_ERROR",
+      "details": null,
+      "message": "objective.work_class is required: its prd_tier and its attendance, declared (SIP-0113 \u00a74.6)"
+     }
+    }
+   },
+   "status": 422
+  },
+  "a creation with a bound of the wrong type": {
+   "body": {
+    "detail": {
+     "error": {
+      "code": "VALIDATION_ERROR",
+      "details": {
+       "fields": [
+        {
+         "field": "policy.max_cycles",
+         "in": "body",
+         "problem": "Input should be a valid integer, unable to parse string as an integer"
+        }
+       ]
+      },
+      "message": "policy.max_cycles: Input should be a valid integer, unable to parse string as an integer"
+     }
+    }
+   },
+   "status": 422
+  }
+ },
+ "source": "squad-ops's own route code over its memory registries, answering the creation its tests send (tests/unit/api/test_campaign_routes.py) and changes of it. 'main' is aa331c29, 'deployed' is 5e7b0a4ae (2.10.0). Captured on 2026-12-24."
+}

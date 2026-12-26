@@ -15,6 +15,7 @@ from runtime.campaigns.evidence import Evidence, waiting_gates
 from runtime.campaigns.review import RESERVATION_MICROUSD, body, decode, render, reservation_microusd, timestamp
 from runtime.campaigns.worker import WorkerFailure, provider, run
 from runtime.campaigns.usage import observed
+from squadops_standin import CHECK, checked
 
 NOW = timestamp("2026-10-25T00:00:00Z")
 KEYS = {"ripley": "0" * 63 + "1", "dallas": "0" * 63 + "2"}
@@ -48,6 +49,8 @@ class Runtime:
         self.extra = {}  # artifact id -> (metadata, bytes): more artifacts in the gate's run
 
     def __call__(self, principal, method, path, payload):
+        if path == CHECK:
+            return checked(payload)
         if method == "POST":
             self.posts.append((principal, path, copy.deepcopy(payload)))
             if "/gates/" in path:
