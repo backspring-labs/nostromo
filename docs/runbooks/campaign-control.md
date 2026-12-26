@@ -458,18 +458,19 @@ owner's:**
 - **The decision card lists each gap** with what stays unproven and why, as the change request puts
   it. The owner's **approve** accepts exactly the gaps on the card, and SquadOps's control log
   records them. A card for any other hold at the gate lists them too.
-- **Approve is offered only if the owner can read every gap's description.** It has to come from the
-  very change request that the approval binds, with bytes that match the vault's digest. If that
-  change request doesn't describe one of them, the card says so and offers only **abort**.
-- **If the description can't be read or verified,** as while SquadOps restarts, the card waits. Mother's
+- **Approve is offered only if one whole change request says what every gap leaves unproven.** It has
+  to be the one that the approval binds (its id, version, baseline and content hash), with bytes that
+  match the vault's digest, and to describe exactly the gaps that SquadOps names. Descriptions are never
+  put together from several.
+- **Every change request of that run counts.** One that is damaged, incomplete, or says something else
+  about the same proposal takes approve off the card, even beside a good one, because nothing says which
+  is right. The card then offers only **abort**. One that names another proposal is left aside, and the
+  same one stored twice is fine.
+- **If one of them can't be read or verified,** as while SquadOps restarts, the card waits. Mother's
   controller reads again every thirty seconds, for ten minutes. Then the card is posted with only
   **abort**, and stays so. Until then the watcher's post is all that tells the owner of the hold.
-- **Approve is offered only if the owner can read every gap's description.** It has to come from the
-  very change request that the approval binds, with bytes that match the vault's digest. If that
-  change request doesn't describe one of them, the card says so and offers only **abort**.
-- **If the description can't be read or verified,** as while SquadOps restarts, the card waits. Mother's
-  controller reads again every thirty seconds, for ten minutes. Then the card is posted with only
-  **abort**, and stays so. Until then the watcher's post is all that tells the owner of the hold.
+- **A description longer than 400 characters is shortened on the card.** The card then names the command
+  that shows the whole change request.
 - **An answer that doesn't name the gaps of the proposal at the gate is held,** never read as "none",
   and the card then offers only abort.
 

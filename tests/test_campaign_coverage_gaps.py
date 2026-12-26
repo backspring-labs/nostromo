@@ -29,11 +29,16 @@ def artifact(api, aid, filename, kind, content, **metadata):
             "content_hash": hashlib.sha256(raw).hexdigest(), "metadata": metadata}, raw
 
 
+def request(gaps=GAPS, **change):
+    """A change request as SquadOps stores it, as far as the broker reads it."""
+    return yaml.safe_dump({**BINDING, "kind": "add", "gaps": gaps, **change})
+
+
 def declare(api, gaps=GAPS):
     """The proposal at the gate as SquadOps answers it since its pull request 3805, with the change
     request that declares the gaps and the two pages written beside it."""
     api.campaign["proposal"] = {"binding": dict(BINDING), "cycle_id": "cyc_test", "run_id": "run_test", "gaps": [g["id"] for g in gaps]}
-    api.meta, api.raw = artifact(api, "art_test", "change_request.yaml", "change_request", yaml.safe_dump({"content_hash": BINDING["content_hash"], "gaps": gaps}))
+    api.meta, api.raw = artifact(api, "art_test", "change_request.yaml", "change_request", request(gaps))
     for aid, name in (("art_increment", "increment_review.md"), ("art_scenario", "scenario_review.md")):
         api.extra[aid] = artifact(api, aid, name, "document", "# " + name, producing_task_type="strategy.propose_increment")
 
@@ -156,23 +161,22 @@ def test_a_gap_is_described_by_its_own_runs_change_request(gate):
     broker, api, store = gate
     declare(api)
     meta, raw = artifact(api, "art_before", "change_request.yaml", "change_request",
-                         yaml.safe_dump({"content_hash": BINDING["content_hash"], "gaps": [{**GAPS[0], "effect": "An earlier version's words."}]}))
+                         request([{**GAPS[0], "effect": "An earlier version's words."}]))
     api.extra["art_before"] = {**meta, "run_id": "run_before"}, raw
     finish(broker, claimed(broker), NEEDS_OWNER)
     text = card(broker)[0]["content"]
     assert "- **G2:** The list keeps its place after a reload." in text and "An earlier version" not in text
 
 
-@pytest.mark.parametrize("other", [{"content_hash": "c" * 64}, {}], ids=["another proposal", "one without a hash"])
-def test_a_gap_is_described_only_by_the_change_request_that_the_approval_binds(gate, other):
+def test_a_gap_is_described_only_by_the_change_request_that_the_approval_binds(gate):
     """The owner must not read one document's words and approve another's gap."""
     broker, api, store = gate
     declare(api)
-    api.extra["art_zz"] = artifact(api, "art_zz", "change_request.yaml", "change_request",
-                                   yaml.safe_dump({**other, "gaps": [{**GAPS[0], "effect": "A harmless colour."}]}))
+    beside(request([{**GAPS[0], "effect": "A harmless colour."}], content_hash="c" * 64))(api)
     finish(broker, claimed(broker), NEEDS_OWNER)
-    text = card(broker)[0]["content"]
-    assert "- **G2:** The list keeps its place after a reload." in text and "harmless" not in text
+    job, event = card(broker)
+    assert "- **G2:** The list keeps its place after a reload." in job["content"] and "harmless" not in job["content"]
+    assert owner_says(broker, job, event) == {"decided": "approved"}
 
 
 def test_every_failure_that_a_worker_can_report_is_taken(gate):
@@ -235,33 +239,52 @@ def held(broker, api, spoil):
     Automation(broker).park("cmp_test", "review allowance exhausted; no provider call made")
 
 
-def says(document):
+def says(content):
     """The change request has other words, and the vault's digest is of these."""
     def spoil(api):
-        content = document if isinstance(document, str) else yaml.safe_dump({"content_hash": BINDING["content_hash"], **document})
         api.meta, api.raw = artifact(api, "art_test", "change_request.yaml", "change_request", content)
     return spoil
 
 
-def twice(api):
-    other = {"content_hash": BINDING["content_hash"], "gaps": [{**GAPS[0], "effect": "A harmless colour."}, GAPS[1]]}
-    api.extra["art_zz"] = artifact(api, "art_zz", "change_request.yaml", "change_request", yaml.safe_dump(other))
+def beside(content, first=None):
+    """The same run has a second change request, listed after the first."""
+    def spoil(api):
+        if first is not None:
+            says(first)(api)
+        api.extra["art_zz"] = artifact(api, "art_zz", "change_request.yaml", "change_request", content)
+    return spoil
 
 
+ONE = {
+    "no YAML": "gaps: [unreadable",
+    "a list": "- G2\n- G1\n",
+    "nothing": "",
+    "no gaps": yaml.safe_dump(BINDING),
+    "gaps that aren't a list": request("G2, G1"),
+    "one gap missing": request(GAPS[:1]),
+    "one gap more than SquadOps names": request([*GAPS, {**GAPS[0], "id": "G3"}]),
+    "a gap described twice": request([*GAPS, GAPS[0]]),
+    "every gap, and then a broken entry": request([*GAPS, {"id": "G3"}]),
+    "every gap, and then no entry at all": request([*GAPS, None]),
+    "a gap without its effect": request([GAPS[0], {k: v for k, v in GAPS[1].items() if k != "effect"}]),
+    "a gap without its reason": request([GAPS[0], {**GAPS[1], "why": None}]),
+    "a gap without its requirement": request([GAPS[0], {**GAPS[1], "requirement": ""}]),
+    "a gap with a blank effect": request([GAPS[0], {**GAPS[1], "effect": " \n"}]),
+    "a gap whose effect is no text": request([GAPS[0], {**GAPS[1], "effect": 7}]),
+    "no content hash": yaml.safe_dump({"gaps": GAPS}),
+    "an empty content hash": request(content_hash=" "),
+    "another version's, with the same content hash": request(version=2),
+    "another baseline's, with the same content hash": request(baseline_tree="d" * 64),
+}
 WRONG = {
-    "no YAML": says("gaps: [unreadable"),
-    "a list": says("- G2\n- G1\n"),
-    "nothing": says(""),
-    "no gaps": says({}),
-    "gaps that aren't a list": says({"gaps": "G2, G1"}),
-    "one gap missing": says({"gaps": GAPS[:1]}),
-    "a gap without its effect": says({"gaps": [GAPS[0], {k: v for k, v in GAPS[1].items() if k != "effect"}]}),
-    "a gap without its reason": says({"gaps": [GAPS[0], {**GAPS[1], "why": None}]}),
-    "a gap with a blank effect": says({"gaps": [GAPS[0], {**GAPS[1], "effect": " \n"}]}),
-    "a gap whose effect is no text": says({"gaps": [GAPS[0], {**GAPS[1], "effect": 7}]}),
-    "another proposal's": says({"content_hash": "c" * 64, "gaps": GAPS}),
+    **{k: says(v) for k, v in ONE.items()},
+    # Beside a good one, too: nothing says which of the two is right.
+    **{"a good one, and one with " + k: beside(v) for k, v in ONE.items()},
+    "another proposal's": says(request(content_hash="c" * 64)),
     "no change request at all": lambda api: api.meta.update(artifact_type="document"),
-    "two that say different things": twice,
+    "two that describe a gap differently": beside(request([{**GAPS[0], "effect": "A harmless colour."}, GAPS[1]])),
+    "two that differ elsewhere": beside(request(kind="change")),
+    "two halves": beside(request(GAPS[1:]), first=request(GAPS[:1])),
 }
 
 
@@ -269,8 +292,8 @@ def only_abort(broker, api, job, event):
     """What a card without approve says and does."""
     text = job["content"]
     assert "The proposal says that its checks can't prove everything. It names these gaps:\n- **G2:** " in text and "\n- **G1:** " in text
-    assert "what it leaves unproven couldn't be read and verified." in text
-    assert "Approve isn't offered: nobody can accept a gap without knowing what it leaves unproven." in text
+    assert text.count("what it leaves unproven couldn't be read and verified.") == 2  # no word of an uncertain one is shown
+    assert "Approve isn't offered: there isn't one complete change request that can be read" in text
     assert "Reply **abort** to this card to stop the campaign." in text
     assert "Reply **approve**" not in text and "Approving it accepts" not in text
     before = sent(api)
@@ -288,14 +311,6 @@ def test_a_change_request_that_does_not_describe_every_gap_takes_approve_off_the
     declare(api)
     comes(broker, api, spoil)
     only_abort(broker, api, *card(broker))
-
-
-def test_the_gaps_that_are_described_are_still_shown(gate):
-    broker, api, store = gate
-    declare(api)
-    held(broker, api, says({"gaps": GAPS[:1]}))
-    assert ("- **G2:** The list keeps its place after a reload. Why: No check can reload the page.\n"
-            "- **G1:** what it leaves unproven couldn't be read and verified.\n") in card(broker)[0]["content"]
 
 
 def test_the_same_change_request_stored_twice_is_no_contradiction(gate):
@@ -370,12 +385,35 @@ def test_after_ten_minutes_the_owner_gets_a_card_without_approve(gate, monkeypat
     only_abort(broker, api, job, event)
 
 
-def test_another_change_request_that_cannot_be_read_holds_nothing_up(gate):
+OTHERS = {"another proposal's": (request(content_hash="c" * 64), True), "the same one again": (request(), True),
+          "one that contradicts it": (request([{**GAPS[0], "effect": "A harmless colour."}, GAPS[1]]), False), "a broken one": ("gaps: [", False)}
+
+
+@pytest.mark.parametrize("content, approve", OTHERS.values(), ids=OTHERS.keys())
+def test_a_second_change_request_that_cannot_be_read_yet_is_waited_for(gate, content, approve):
+    """Review of #108 at 7db4682: the first one describes every gap, and the second may contradict it."""
     broker, api, store = gate
     declare(api)
-    api.extra["art_zz"] = artifact(api, "art_zz", "change_request.yaml", "change_request", "content_hash: other")
+    beside(content)(api)
     held(broker, api, away("/art_zz", "SquadOps refused the operation (HTTP 503); inspect its control log"))
-    assert owner_says(broker, *card(broker)) == {"decided": "approved"}
+    assert rpc(broker, "mother", "decision-card-claim") is None
+    api.back = True
+    job, event = card(broker)
+    if approve:
+        assert owner_says(broker, job, event) == {"decided": "approved"}
+    else:
+        only_abort(broker, api, job, event)
+
+
+def test_a_second_change_request_that_stays_unreadable_takes_approve_off_the_card(gate, monkeypatch):
+    broker, api, store = gate
+    declare(api)
+    beside(request(content_hash="c" * 64))(api)
+    held(broker, api, away("/art_zz", "SquadOps refused the operation (HTTP 404); inspect its control log"))
+    monkeypatch.setattr(time, "time", lambda: NOW + 599)
+    assert rpc(broker, "mother", "decision-card-claim") is None
+    monkeypatch.setattr(time, "time", lambda: NOW + 600)
+    only_abort(broker, api, *card(broker))
 
 
 def test_the_last_try_still_counts(gate, monkeypatch):
@@ -424,9 +462,21 @@ def test_the_squads_words_on_the_card_are_shown_as_written_and_cut(gate):
     broker, api, store = gate
     declare(api, [{"id": "G*1*", "requirement": "R", "effect": "**all of it** [here](https://example.com)", "why": "w" * 500}])
     finish(broker, claimed(broker), NEEDS_OWNER)
-    line = next(l for l in card(broker)[0]["content"].splitlines() if l.startswith("- **G"))
+    text = card(broker)[0]["content"]
+    line = next(l for l in text.splitlines() if l.startswith("- **G"))
     assert line.startswith(r"- **G\*1\*:** \*\*all of it\*\* \[here\](https://example.com) Why: www") and line.endswith("...")
     assert len(line) < 440
+    assert ('Some of that is shortened. Ask Ripley here for the whole text, or read it with `campaignctl artifact --args -` '
+            'and `{"artifact":"art_test","campaign":"cmp_test"}`.') in text
+    assert "w" * 500 in rpc(broker, "owner", "artifact", {"artifact": "art_test", "campaign": "cmp_test"})["content"]
+
+
+def test_a_card_without_a_shortened_gap_names_no_command(gate):
+    broker, api, store = gate
+    declare(api, [{**GAPS[0], "effect": "e" * 200, "why": "w" * (400 - 200 - len(" Why: "))}])
+    finish(broker, claimed(broker), NEEDS_OWNER)
+    text = card(broker)[0]["content"]
+    assert "w" * 194 in text and "shortened" not in text
 
 
 OTHER = {
