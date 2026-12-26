@@ -57,10 +57,13 @@ Unanswered messages. A turn that ends `ok` may have posted nothing: on 2026-12-2
 message of the owner's, ended with an empty answer, and nothing said so. So once a role is healthy and
 idle, each message of the owner's that mentions it, received after this watch first ran, is looked up in
 its channel with Mother's key. It is answered by a post of the role's own, in its thread or at the top
-of the channel, made during one of the role's turns: programs post with Mother's key too, and theirs
-aren't her answer. After 3 min without one, the owner is told, once for each message, and that is all: it
-is no incident, and no turn is started. A message that the owner then stopped (`!cancel`, `!rotate`,
-`!shutdown`) isn't told of. One that can't be found or read isn't judged. While a role works, it waits.
+of the channel, made in a turn that had the message: one of its conversation, from when it was claimed for
+the message or took it in. Programs post with Mother's key too, and theirs aren't her answer. The turns from
+before the harness's last start aren't known here: until then a post after the message counts, unless it
+reads like a program's. After 3 min without an answer, the owner is told, once for each message, and that is
+all: it is no incident, and no turn is started. A message whose conversation the owner then stopped
+(`!cancel`, `!rotate`; `!shutdown` stops all of the role's) isn't told of. One that can't be found or read
+isn't judged. While a role works, it waits.
 
 Missing evidence. Each read is a source that can fail on its own: the relay, and for each role its
 journal and systemd's record of its unit (its state, start time and invocation). A read that fails or
@@ -148,7 +151,7 @@ OUTBOX_CAP = 200
 PUSH_BACKOFF = (60, 900)   # ntfy retries: the first wait, doubling to this cap
 READ_TIMEOUT = 30          # one journalctl or systemctl call
 ANSWER_BOUND = 180         # a message of the owner's, with its role idle again
-ANSWER_SLACK = 5           # the relay's clock, the Spark's, and a post's whole seconds
+ANSWER_SLACK = 2           # the relay's clock and the Spark's, less than 1 s apart, and a post's whole seconds
 FAILURES = ("unreachable", "not_receiving", "not_consuming")
 WATCH = "comms-watch"
 TICKS = "its own ticks"     # the blindness source for ticks that fail outright
@@ -168,7 +171,10 @@ LOG_LEVEL = re.compile(r"^launch-[a-z]+: log level (\S+)")
 PING = re.compile(r"sent ping to relay")
 LOST = re.compile(r"relay connection lost|relay event stream ended|relay reconnect failed")
 CONNECTED = re.compile(r"connected to relay at")
-ADMITTED = re.compile(r"admitted event.*?channel_id=([0-9a-f-]{36})")
+ADMITTED = re.compile(r"admitted event.*?channel_id=([0-9a-f-]{36})(?: (scope=\S+))?")
+# The owner's stop commands. The harness acts on them itself, so they are never admitted.
+STOPPED = re.compile(r"(?:!cancel received|!rotate received|control signal sent to in-flight task \(scope-exact\)(?=.* mode=Cancel))"
+                     r".*? channel(?:_id)?=([0-9a-f-]{36})")
 CLAIMED = re.compile(r"agent_claimed agent=(\d+)(?: (channel=\S+ scope=\S+))?")
 # Every way a turn ends: "agent_returned", "agent_returned (cancelled)", "agent_returned — respawning", …
 # and a transport error, the one that doesn't say "returned".
@@ -178,6 +184,8 @@ DISPATCH = re.compile(r"dispatch_pending dispatched=(\d+) queue_depth=(\d+)")
 PROGRESS = re.compile(r"idle clock reset|llm: call completed")
 CANCELLED = ("cancelled", "cancel_drain_timeout")
 STOPS = ("!cancel", "!rotate", "!shutdown")  # what the owner can say to a harness (buzz-acp, lib.rs)
+# What the programs that post with a role's key say: this watch, campaign-watch and the launches, the cards, the hints.
+AUTOMATED = re.compile(r"\[[\w-]+, automated\]|(?:@jladd )?\*\*|I couldn't act on your|I didn't take that as|.*\bNext: ", re.S)
 METRIC_REFUSED = re.compile(r"POST /events returned non-retriable HTTP 403|NIP-AM: publish failed")
 
 
@@ -206,7 +214,8 @@ def new_tracker(invocation: str, started: float) -> dict:
             "failing": {},    # conversation -> [where its deadline counts from, how often it has failed]
             "requeued": False,
             "last_admitted": None, "last_returned": None, "metric_refused": 0,
-            "spans": [],      # [when it began, when it ended] of the last turns, however they ended
+            "spans": [],      # [when it began, when it ended, its conversation] of the last turns, however they ended
+            "admissions": [],      # [when a message was admitted, its conversation, since when a turn had it] of the last ones
             "pending": {}, "credits": {}, "known": {}}
 
 
@@ -224,7 +233,7 @@ def feed(t: dict, ts: float, message: str) -> None:
         t["busy"] = [a for a in t["busy"] if a != int(m.group(1))]
         work, began = t["turns"].pop(m.group(1), (None, None))
         t["last_returned"] = ts
-        t["spans"] = [*t.get("spans", []), [began, ts]][-200:]
+        t["spans"] = [*t.get("spans", []), [began, ts, work]][-200:]
         if m.group(2) == "ok":
             t["last_progress"] = ts
             t["failing"].pop(work, None)
@@ -255,11 +264,17 @@ def feed(t: dict, ts: float, message: str) -> None:
     elif (m := ADMITTED.search(message)):
         t["last_admitted"] = ts
         t["credits"].setdefault(m.group(1), []).append(ts)
+        t["admissions"] = [*t.get("admissions", []), [ts, f"channel={m.group(1)} {m.group(2)}", None]][-200:]
         t["undispatched"] = True
+    elif (m := STOPPED.search(message)):
+        t["credits"].setdefault(m.group(1), []).append(ts)
     elif (m := CLAIMED.search(message)):
         if int(m.group(1)) not in t["busy"]:
             t["busy"].append(int(m.group(1)))
         t["turns"][m.group(1)] = [m.group(2), t["replaced"].pop(m.group(2), [ts])[0]]
+        for one in t.get("admissions", []):
+            if one[1] == m.group(2) and one[2] is None:
+                one[2] = ts
         t["undispatched"] = False
     elif (m := DISPATCH.search(message)):
         t["queue_depth"] = int(m.group(2))
@@ -268,6 +283,8 @@ def feed(t: dict, ts: float, message: str) -> None:
             running = [work for work, _ in t["turns"].values()]
             t["failing"] = {work: failed for work, failed in t["failing"].items() if work in running}
             t["replaced"] = {}
+            for one in t.get("admissions", []):  # and what no turn was claimed for went into its conversation's running one
+                one[2] = one[2] or one[0]
     elif PROGRESS.search(message):
         t["last_progress"] = ts
     else:
@@ -409,22 +426,41 @@ def thread_of(event: dict) -> set[str]:
     return {tag[1] for tag in tags(event, "e") if (tag[3] if len(tag) > 3 else "") in ("root", "reply", "")}
 
 
+def root_of(event: dict) -> str:
+    """The message that its thread hangs from, as Buzz reads it (nip10.rs). At the top of the channel, itself."""
+    marked = {tag[3]: tag[1] for tag in tags(event, "e") if len(tag) > 3}
+    return marked.get("root", marked["reply"]) if "reply" in marked else event["id"]
+
+
 def judge_answer(t: dict, key: str, owner: str, row: dict, events: list[dict], now: float) -> str | None:
     """"answered", "stopped" or "unanswered"; None while it can't be said."""
     asked = next((e for e in events if e["id"] == row["id"]), None)
     if asked is None:
         return None
-    thread = {asked["id"]} | thread_of(asked)
+    thread, received = {asked["id"]} | thread_of(asked), row["received"]
+    # The message in the harness's own journal, by its conversation (its thread, or the channel) and its time there.
+    whole = f"channel={row['channel']} scope=conversation"
+    its = (whole, f"channel={row['channel']} scope=thread:{root_of(asked)[:8].lower()}")
+    _, scope, since = min((h for h in t.get("admissions", []) if h[1] in its and h[0] >= received - ANSWER_SLACK),
+                          key=lambda h: abs(h[0] - received), default=(None, None, None))
 
-    def own(at: float) -> bool:  # a turn from before the harness's last start isn't in the tracker
-        return t["started"] > row["received"] or any((began or 0) - ANSWER_SLACK <= at <= ended + ANSWER_SLACK
-                                                     for began, ended in t.get("spans", []))
+    def own(e: dict) -> bool:
+        """Posted in a turn that had the message: its conversation's, from when it was claimed for it or took it in.
+        What was posted before the harness's last start is in no turn known here, so what it says has to do."""
+        at = e["created_at"]
+        if received < t["started"] and received - ANSWER_SLACK <= at <= t["started"]:
+            return not AUTOMATED.match(e["content"])
+        return at >= (since or received - ANSWER_SLACK) and any(
+            (began or 0) - 1 <= at <= ended + 1 and (not scope or work == scope) for began, ended, work in t.get("spans", []))
+
+    def stops(e: dict) -> bool:
+        """Buzz stops the conversation that the command is in, or with `!shutdown` the role."""
+        return (e["content"].strip() in STOPS and key in [tag[1] for tag in tags(e, "p")]
+                and (e["content"].strip() == "!shutdown" or scope == whole or root_of(e) == root_of(asked)))
     for e in events:
-        if (e["pubkey"] == key and e["created_at"] >= row["received"] - ANSWER_SLACK and own(e["created_at"])
-                and (thread & thread_of(e) or not thread_of(e))):
+        if e["pubkey"] == key and (thread & thread_of(e) or not thread_of(e)) and own(e):
             return "answered"
-        if (e["pubkey"] == owner and e["created_at"] >= asked["created_at"] and e["content"].strip() in STOPS
-                and key in [tag[1] for tag in tags(e, "p")]):
+        if e["pubkey"] == owner and e["created_at"] >= asked["created_at"] and stops(e):
             return "stopped"
     return "unanswered" if now - row["received"] > ANSWER_BOUND else None
 

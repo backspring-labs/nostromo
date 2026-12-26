@@ -116,17 +116,24 @@ started ended so, and all nine were real questions.
 
 - **What is judged:** each message of the owner's that mentions a role, once the role is `healthy` and idle. A role
   that works, is stopped or isn't receiving is covered above.
-- **What is an answer:** a post of the role's own in that thread, or at the top of the channel, made during one of its
-  turns. Programs post with Mother's key too, and those posts aren't hers.
+- **What is an answer:** a post of the role's own in that thread, or at the top of the channel, made in a turn that had
+  the message. The harness's journal names the conversation of each message that it admits and of each turn. A message
+  belongs to the next turn that is claimed for its conversation, or, when nothing is left waiting, to the one that is
+  running. An answer to the question before therefore isn't an answer to this one.
+- **After a restart,** the turns from before it aren't known. A post made between the message and the restart counts,
+  unless it reads like one of the programs' that post with a role's key (`AUTOMATED` in the script). After the restart
+  only a post in a turn counts.
+- **What the owner stopped isn't told of.** `!cancel` and `!rotate` stop the conversation that they are written in: the
+  thread, or the whole channel for a role without `session_policy: thread` (Brett). `!shutdown` stops the role. The
+  harness never admits these commands, so its own lines about them account for the mention.
 - **What happens:** 3 min after the message, the owner is told in `#nostromo`, once for each message, with its link.
   It is no incident, it isn't repeated, and it starts no turn.
 - **What it reads:** `buzz messages get` for the channel, with Mother's key, only while such a message isn't settled.
   Unreadable for 10 min, it makes the watch blind, like any other source.
 - **What it can't tell:** whether the post answers the question. A role that only says "picked it up" has answered. So
-  has Mother, if a program posts with her key in that thread while she works. A post that a role makes in answer to
-  something else in the same thread counts too.
-- **What isn't judged:** a message that the owner stopped, one in a channel that Mother isn't in, and those from before
-  the first run.
+  has Mother, if a program posts with her key in that thread while she works on it. Two messages that one turn had are
+  both answered by its post.
+- **What isn't judged:** a message in a channel that Mother isn't in, and those from before the first run.
 
 - **The state** is the first failing one; else `degraded` if any evidence is missing; else `healthy`.
 - **All three need the journal.** An unreadable journal gives `degraded`: nothing fails and nothing
