@@ -204,7 +204,7 @@ def test_the_owner_is_told_why_and_the_campaign_waits(world):
     rpc(broker, "ripley", "review-claim")
     assert api.campaign["state"] == "paused"
     packet = rpc(broker, "mother", "packet", {"campaign": "cmp_test"})
-    assert "this month's money for campaigns is used up: Ripley has $0.10 left" in str(notice(packet))
+    assert "This month's money for campaigns is used up: Ripley has $0.10 left" in str(notice(packet, "ShelfNote campaign 2"))
     card = json.loads(store.db.execute("SELECT body FROM decision_cards").fetchone()[0])
     assert "this month's money for campaigns is used up" in card["content"]
 
