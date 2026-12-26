@@ -136,33 +136,35 @@ def free_name(store, project, now):
     raise Refused("no free campaign name today")
 
 
-def unmerged_work(broker, project_id, integrated):
-    """Earlier campaigns of this product whose accepted work can't be in its integrated tree: they
-    accepted at least one increment, and the product hasn't moved off the commit they started from.
-    Twice (campaigns 5 and 7) a draft assumed accepted work that was still only on a campaign's
-    branch. A stand-in until SquadOps can say which accepted work is uncontributed."""
-    import json
-    found, number = [], 0
-    rows = broker.store.db.execute("SELECT c.id, d.body FROM campaigns c JOIN definitions d ON d.name=c.definition "
-                                   "ORDER BY c.rowid").fetchall()
-    for cid, body in rows:
-        if json.loads(body)["definition"].get("project_id") != project_id:
-            continue
-        number += 1
-        try:
-            log = broker.read("log", {"campaign": cid}) or []
-            ledger = broker.read("ledger", {"campaign": cid}) or []
-        except Exception:
-            continue
-        accepted = sum(1 for r in ledger if isinstance(r, dict) and isinstance(r.get("outcome"), dict)
-                       and str(r["outcome"].get("verdict", "")).startswith("accept"))
-        # The commit it started from: its start entry's calibration record (status's "accepted" moves
-        # with each accepted increment, so it can't say where the campaign began).
-        started = next((str(((e.get("binding") or {}).get("calibration_record") or {}).get("commit") or "")
-                        for e in log if isinstance(e, dict) and e.get("operation") == "start"), "")
-        if accepted and started and integrated.startswith(started[:12]) and started.startswith(integrated[:12]):
-            found.append((number, accepted))
-    return found
+# Where accepted work stands when the product doesn't have it, in SquadOps's words (squad-ops #2863), and in ours.
+STANDINGS = {
+    "not_contributed": "still only on that campaign's branch",
+    "contribution_pending": "in a pull request that isn't merged",
+    "merged_not_synced": "merged, and SquadOps hasn't synced it yet",
+    "contribution_closed": "in a pull request that was closed without a merge",
+}
+
+
+def unmerged_work(broker, project_id):
+    """The accepted increments that the product's integrated commit doesn't have, as SquadOps lists them:
+    one line for each campaign and standing. Twice (campaigns 5 and 7) a draft assumed accepted work that
+    was still only on a campaign's branch. An answer that can't be read says nothing about it, so it
+    refuses the draft."""
+    unknown = "SquadOps doesn't say whether earlier accepted work is in the product, so nothing is drafted"
+    try:
+        rows = broker.api("read", "GET", f"/api/v1/projects/{identifier(project_id)}/unintegrated-increments", None)
+        counted = {}
+        for row in rows if isinstance(rows, list) else [None]:
+            link = row["review_url"]
+            key = (identifier(row["campaign_id"]), str(row["standing"]),
+                   link if re.fullmatch(r"https://[\w./-]{1,200}", link or "") else None)
+            counted[key] = counted.get(key, 0) + 1
+    except Refused as error:
+        raise Refused(f"{unknown} ({error})") from None
+    except Exception:
+        raise Refused(unknown) from None
+    return [f"{campaign} accepted {n} increment{'s' if n != 1 else ''}, {STANDINGS.get(standing, 'not in the product')}"
+            + (f": {link}" if link else "") for (campaign, standing, link), n in counted.items()]
 
 
 def campaign_number(store, project_id):
@@ -188,13 +190,11 @@ def draft(broker, args, now=None):
         raise Refused(f"{source['path']} has changed since it was read (now at {source['commit'][:7]}); read it again")
     # Never draft past accepted work that isn't in the product yet: the next campaign would build on
     # code without it.
-    pending = unmerged_work(broker, registered["project_id"], source["commit"])
+    pending = unmerged_work(broker, registered["project_id"])
     if pending:
         name = registered.get("display_name", registered["project_id"])
-        said = "; ".join(f"campaign {n} accepted {k} increment{'s' if k != 1 else ''}" for n, k in pending)
-        raise Refused(f"{name} doesn't have earlier campaign work yet ({said}, still only on that campaign's branch, "
-                      f"not in {source['commit'][:7]}). Tell the owner it needs merging into {name} and syncing "
-                      "before the next campaign is drafted.")
+        raise Refused(f"{name} at {source['commit'][:7]} doesn't have earlier campaign work yet. {'; '.join(pending)}. "
+                      f"Tell the owner it has to be in {name}, and synced, before the next campaign is drafted.")
     goal = args["goal"]
     exact(goal, {"title", "statement"}, {"items", "measurement"})
     for field in ("title", "statement"):
