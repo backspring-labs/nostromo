@@ -279,6 +279,9 @@ agents:
     session_policy: thread
     idle_pool_sleep_s: 7200
     max_turn_duration: 5400
+    # See Ripley's. The owner set $10 on 2026-12-26: the largest of Parker's seven turns so far came to $1.86, but
+    # none of them was a real piece of implementation.
+    max_turn_usd: 10
     effort_level: medium
     # Codex context controls; launch-role.sh writes ~/.codex/config.toml from these at every start.
     # Every model call re-sends the session so far: on 2026-10-01 one Ripley review made 93 calls

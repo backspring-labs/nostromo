@@ -61,7 +61,7 @@ class Ledger:
         self.state, self.now = Path(state or STATE), now
         read = {f: yaml.safe_load((crew / f"{f}.yaml").read_text()) for f in ("manifest", "budgets", "work", "lifecycle")}
         self.rules, self.lanes = read["work"], read["lifecycle"]["lanes"]
-        self.roles = {role: {**read["budgets"]["profiles"][agent["budget_profile"]], **({"turn_usd": agent["max_turn_usd"]} if "max_turn_usd" in agent else {})}
+        self.roles = {role: {**read["budgets"]["profiles"][agent["budget_profile"]], "turn_usd": agent.get("max_turn_usd")}
                       for role, agent in metered(read["manifest"]).items()}
         self.db = sqlite3.connect(path, isolation_level=None)
         self.db.row_factory = sqlite3.Row
@@ -220,7 +220,7 @@ class Ledger:
     def month(self, role, used):
         """The role's month, in cents."""
         its, start, end = self.roles[role], month_start(self.now()), math.inf
-        if "turn_usd" not in its:
+        if its["turn_usd"] is None:
             raise Refused(f"nothing says what one turn of {name(role)}'s can cost at most (max_turn_usd in crew/manifest.yaml)")
         month = {"budget": cents(its["amount_usd"]), "spent": cents(self.calls(role)(start, end)), "reviews": cents(self.calls(role, "review")(start, end)),
                  "turn": cents(its["turn_usd"])}

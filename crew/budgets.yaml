@@ -5,8 +5,7 @@ version: 1
 # What the budget ledger (runtime/budget/ledger.py) keeps out of the reach of engineering items, each month:
 #   protected_usd  for the rulings, reviews and closing analyses of Campaigns
 #   recovery_usd   the one allowance for supervision, a safe stop and recovery
-#   turn_usd       the most that one turn can cost, for a role without max_turn_usd in manifest.yaml. Parker's is
-#                  the dearest rate seen for the 90 minutes that the clock allows (issue #115)
+# It also keeps one whole turn free for each role: max_turn_usd in manifest.yaml.
 
 monthly_incremental_ceiling_usd: 150
 
@@ -21,7 +20,6 @@ profiles:
     provider: openai
     boundary: nostromo-parker
     amount_usd: 70
-    turn_usd: 55
 
   ripley:
     type: provider_hard_limit

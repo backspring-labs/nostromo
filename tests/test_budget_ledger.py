@@ -5,6 +5,7 @@ import datetime
 import importlib.machinery
 import importlib.util
 import re
+import shutil
 import sqlite3
 from pathlib import Path
 
@@ -94,12 +95,26 @@ def test_the_owners_figures_are_the_ones_in_the_files(work):
     profiles = yaml.safe_load((ROOT / "crew/budgets.yaml").read_text())["profiles"]
     agents = yaml.safe_load((ROOT / "crew/manifest.yaml").read_text())["agents"]
     for role in PAID:
-        its = profiles[role]
-        turn = agents[role].get("max_turn_usd", its.get("turn_usd"))
+        its, turn = profiles[role], agents[role]["max_turn_usd"]
         kept = its.get("protected_usd", 0) + its.get("recovery_usd", 0)
         assert work.month(role)["free"] == 100 * (its["amount_usd"] - kept - turn) > 0, role
-    # A role with a limit for its turns is bounded by that and by no second figure.
-    assert all(("turn_usd" in profiles[r]) != ("max_turn_usd" in agents[r]) for r in PAID)
+    assert work.month("parker")["free"] == 6000
+
+
+def test_a_paid_role_without_a_limit_for_its_turns_gets_nothing(tmp_path):
+    crew = tmp_path / "crew"
+    shutil.copytree(ROOT / "crew", crew)
+    manifest = yaml.safe_load((crew / "manifest.yaml").read_text())
+    del manifest["agents"]["parker"]["max_turn_usd"]
+    (crew / "manifest.yaml").write_text(yaml.safe_dump(manifest))
+    w = Budget(tmp_path)
+    w.ledger.close()
+    w.writer.ledger = w.ledger = Ledger(w.path, w.spend, now=lambda: w.clock, crew=crew)
+    with refused("nothing says what one turn of Parker's can cost at most"):
+        w.reserve()
+    assert w.reserve(dallas=1) == "NB-1"
+    w.ledger.close()
+    w.writer.close()
 
 
 def test_a_reservation_takes_the_room_and_its_release_gives_it_back(work):
