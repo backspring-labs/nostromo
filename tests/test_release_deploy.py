@@ -388,6 +388,10 @@ def test_polkit_lets_the_supervisor_restart_exactly_the_units_it_deploys():
     rule = (SYSTEMD / '48-nostromo-release.rules').read_text()
     listed = set(re.findall(r'"(nostromo-[^"]+\.(?:service|timer))"', rule))
     assert listed == set(rel.DAEMONS) | set(rel.OPTIONAL) | set(rel.TIMERS)
+    # A deploy only restarts the optional ones, so nobody has to grant that the supervisor stops or starts them.
+    fully = set(re.findall(r'"([^"]+)"', re.search(r'var units = \[(.*?)\];', rule, re.S)[1]))
+    assert re.search(r'var restartOnly = \[(.*?)\];', rule, re.S)[1].replace('"', '').split(', ') == list(rel.OPTIONAL)
+    assert fully == set(rel.DAEMONS) | set(rel.TIMERS) and 'restartOnly.indexOf(unit) >= 0 && verb === "restart"' in rule
     assert all((ROOT / code).is_file() and (SYSTEMD / unit).is_file() for unit, code in rel.OPTIONAL.items())
     assert 'subject.user !== "nostromo"' in rule and 'isInGroup' not in rule
 

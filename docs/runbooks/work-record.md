@@ -58,11 +58,15 @@ Neither ID is a secret. The key is: never paste it anywhere.
    admitted: ash, brett, dallas, lambert, mother, owner, parker, ripley
    right: nostromo-work-record[bot] can write issues in backspring-labs/nostromo, and nothing else
    nostromo-work: active
-   The key is in /etc/nostromo/work/github-app.pem, and /home/.../work-app.pem is deleted. Delete the copy on the Mac as well.
+   The key is in /etc/nostromo/work/app-....pem, and /home/.../work-app.pem is deleted. Delete the copy on the Mac as well.
    ```
 
-   **If it says `WRONG:`,** the App can do more than this, or less, or reaches another repository. Nothing was
-   started. Correct it on GitHub, and run the same command again.
+   **If it says `WRONG:`,** the App can do more than this, or less, or reaches another repository. Correct it on
+   GitHub, and run the same command again. **If it says `NOT CHECKED:`,** GitHub gave no usable answer. Run it
+   again; with a 401, the key or the App ID is wrong.
+
+   Either way nothing was changed. The new key and settings are put in use only once GitHub's answer is right, so
+   what was installed before goes on, also after a restart or a deploy.
 3. **On the Mac,** delete the download: `rm ~/Downloads/*nostromo-work-record.*.private-key.pem`
 
 **To check it,** in your own account on the Spark: `crewctl work list`. **Expect** `no open items`. Without a new
@@ -117,21 +121,25 @@ crewctl work --help                                      # the others
 
 | What you see | What it is, and what to do |
 |---|---|
-| `CHANGED OUTSIDE, waits for the owner` | Somebody edited, closed or relabelled the issue by hand. The record never writes over that. Read the issue. Then the owner runs `crewctl work restore NW-3 --reason "..."`, which puts the record back. If the edit was right, Ripley or the owner makes the same change with `amend` afterwards |
+| `CHANGED OUTSIDE (...), waits for the owner` | Somebody edited, closed or relabelled the issue by hand. The record never writes over that. The owner runs `crewctl work show NW-3`: it says line by line what was changed, and ends with the command that puts the record back over exactly that edit. If the issue is edited again before that, the command is refused, and `show` has the new edit. If the edit was right, Ripley or the owner makes the same change with `amend` afterwards |
 | `CHANGED OUTSIDE`, and the issue was deleted or moved to another repository | A deleted issue can't come back, so `restore` can't help. If it was transferred, transfer it back and restore it. Otherwise the item stays as it is, and the work goes on under a new one |
+| `NOT CONFIRMED`, and `issue 212 was opened by the work record and changed before it was confirmed` | GitHub's answer to an opening was lost, and somebody edited the issue before the record found it again. It doesn't guess, because a second issue for the same item would be one too many. The owner undoes the edit on GitHub (the issue's edit history has the old text), or deletes the issue. The opening is then completed within a minute |
+| `A LINE IS MISSING in the issue's history` | The change is made, and GitHub refused the comment that tells of it. It is tried again every ten minutes. If it stays, the service's journal has GitHub's reason, for example that the issue is locked |
 | `the work record isn't reachable` | `systemctl status nostromo-work` and `journalctl -u nostromo-work -n 50`. The journal names the place of an error, and never what was asked |
 | `GitHub refused the writer's request (HTTP 403)` | The App was suspended, or lost its permission. Ask GitHub what it can do, as below |
 | `another work writer is running on this journal` | A second copy was started by hand. Only the service opens the journal |
 
 **To ask GitHub again what the App can do,** run the installer again without its three arguments, from a new
-root-owned clone. It asks before it changes anything, and prints `right:` or `WRONG:`. It restarts the service.
+root-owned clone. It asks before it changes anything, and prints `right:`, `WRONG:` or `NOT CHECKED:`. Only after
+`right:` does it restart the service.
 
 **If the journal is lost,** every item is still whole in its issue, in a hidden line. Reading them back in isn't
 built, so stop the service and bring it to a session.
 
 ## 5. To stop it
 
-- **At once:** `sudo systemctl disable --now nostromo-work`. Nothing else depends on it, and the issues stay.
+- **At once:** `sudo systemctl disable --now nostromo-work`. Nothing else depends on it, and the issues stay. Only
+  the owner can: the supervisor's account may restart the service for a deploy, and neither stop nor start it.
 - **The App:** the organization's **Settings → Third-party Access → GitHub Apps → Configure**, then **Suspend**.
 - **If the key is lost or leaks:** make a new one as in step 6 of section 1, run section 2 with it, then delete the
   old one on the page where you made it.
@@ -139,4 +147,6 @@ built, so stop the service and bring it to a session.
 ## 6. What has been tried
 
 Sections 1 and 2 haven't been run against GitHub, because the App doesn't exist yet. The installer, the service
-and `crewctl work` were run in a container on 2026-12-25, with real accounts and a stand-in for GitHub.
+and `crewctl work` were run in a container on 2026-12-25 and 2026-12-26, with real accounts, systemd and polkit, and
+a stand-in for GitHub. That included a replacement key that was refused, one that GitHub didn't answer for, one that
+was cut off, and a service that didn't stay up: each time the installation before it stayed in use.

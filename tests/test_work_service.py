@@ -4,6 +4,7 @@ import json
 import os
 import re
 import runpy
+import shlex
 import socket
 import subprocess
 import sys
@@ -16,7 +17,9 @@ from pathlib import Path
 import pytest
 from test_work_record import EDITS, ITEM, PROOF, Work
 
+from runtime.campaigns.core import Refused
 from runtime.work import client, service
+from runtime.work.github import Away
 
 ROOT = Path(__file__).resolve().parents[1]
 SPARK = ROOT / "infrastructure/spark"
@@ -136,14 +139,63 @@ def test_the_same_command_twice_is_one_request(crew):
     assert len(crew.work.github.issues) == 1 and crew.work.agrees()
 
 
-def test_a_second_restore_is_a_request_of_its_own(crew):
+def restoring(crew):
+    """The command that the record gives the owner, as they would type it."""
+    said = crew("owner", "show", "NW-1")[1]
+    return shlex.split(re.search(r"^  crewctl work (restore .*)$", said, re.M)[1].replace('"..."', '"It stays."'))
+
+
+def test_the_same_restore_covers_one_edit_however_often_it_is_sent(crew):
+    """Review of #142 at eaa3bdc: sent again after a lost answer, it was a new request, and took back a new edit."""
     opened(crew)
-    for revision in (2, 3):
-        EDITS["body"](crew.work.issue())
-        crew.work.writer.reconcile()
-        assert "CHANGED OUTSIDE" in crew("parker", "list")[1]
-        assert crew("owner", "restore", "NW-1", "--reason", "It stays.") == (0, f"NW-1 (issue 200): FINDING:{revision}, held by parker")
-    assert crew.work.agrees()
+    EDITS["body"](crew.work.issue())
+    crew.work.writer.reconcile()
+    first = restoring(crew)
+    assert crew("owner", *first) == (0, "NW-1 (issue 200): FINDING:2, held by parker")
+    EDITS["title"](crew.work.issue())
+    crew.work.writer.reconcile()
+    code, said = crew("owner", *first)
+    assert code == 0 and said.startswith("NW-1 (issue 200): FINDING:2, held by parker; it was done before\n") and "CHANGED OUTSIDE (title), waits for the owner" in said
+    assert crew.work.issue()["title"] == "Something else"
+    second = restoring(crew)
+    assert second != first and crew("owner", *second) == (0, "NW-1 (issue 200): FINDING:3, held by parker") and crew.work.agrees()
+
+
+def test_the_owner_sees_what_was_edited_and_the_crew_only_that_it_was(crew):
+    opened(crew)
+    EDITS["body"](crew.work.issue())
+    crew.work.writer.reconcile()
+    owner, parker = crew("owner", "show", "NW-1")[1], crew("parker", "show", "NW-1")[1]
+    assert "  - - A gate of ten minutes keeps its lease.\n  + - A gate of one minute keeps its lease." in owner
+    assert "CHANGED OUTSIDE (body), waits for the owner" in parker and "one minute" not in parker and "restore" not in parker
+
+
+@pytest.mark.parametrize("left_out", ["--at", "--edit", "--reason"])
+def test_a_restore_says_what_it_is_about(crew, left_out):
+    argv = ["--at", "FINDING:1", "--edit", "4f2a9c1b07", "--reason", "r"]
+    i = argv.index(left_out)
+    with pytest.raises(SystemExit) as stopped:
+        crew("owner", "restore", "NW-1", *argv[:i], *argv[i + 2:])
+    assert stopped.value.code == 2
+
+
+def test_an_opening_that_waits_is_in_the_list_with_its_reason(crew):
+    crew.work.github.faults[1] = "after", Away("GitHub answered 502")
+    assert crew("ripley", "open", crew.file(ITEM))[0] == client.WAITS
+    crew.work.issue()["body"] = "Nothing."
+    assert crew("ripley", "open", crew.file(ITEM))[0] == client.WAITS
+    said = crew("mother", "list")[1]
+    assert said.startswith("NW-1    none   FINDING:1") and "NOT CONFIRMED on GitHub yet: issue 200 was opened by the work record and changed" in said
+
+
+def test_a_missing_line_of_history_is_said(crew):
+    opened(crew)
+    crew.work.github.faults[crew.work.github.writes + 2] = "before", Refused("GitHub refused the writer's request (HTTP 403)")
+    code, said = crew("parker", "move", "NW-1", "--at", "FINDING:1", "INVESTIGATING")
+    assert code == 0 and said.startswith("NW-1 (issue 200): INVESTIGATING:2, held by parker\n") and "A LINE IS MISSING in the issue's history" in said
+    assert "A LINE IS MISSING" in crew("mother", "list")[1] and "A LINE IS MISSING" in crew("mother", "show", "NW-1")[1]
+    crew.work.writer.reconcile()
+    assert "MISSING" not in crew("mother", "list")[1]
 
 
 def test_every_command_reaches_the_record_as_it_was_meant(crew):
@@ -289,10 +341,61 @@ def test_an_outage_does_not_hold_the_callers_up(crew, monkeypatch):
         now = crew.work.now(f"NW-{n}")
         crew.work("parker", "move", item=f"NW-{n}", state=now["state"], revision=now["revision"], to="INVESTIGATING")
     monkeypatch.setattr("runtime.work.writer.time.monotonic", lambda: clock[0])
-    tried = []
-    monkeypatch.setattr(crew.work.writer, "settle", lambda row: (tried.append(row["item"]), clock.__setitem__(0, clock[0] + 20)))
-    crew.work.writer.settle_all()
+    tried, writer = [], crew.work.writer
+    monkeypatch.setattr(writer, "settle", lambda row: (writer.turn(row), tried.append(row["item"]), clock.__setitem__(0, clock[0] + 20)))
+    writer.settle_all()
     assert tried == ["NW-1", "NW-2"]
+    # The one that had no turn comes first in the next (review of #142 at eaa3bdc), and so on, also after a restart.
+    writer.settle_all()
+    assert tried[2:] == ["NW-3", "NW-1"]
+
+
+@pytest.mark.parametrize("restart", [False, True])
+def test_a_change_that_can_be_made_is_made_though_earlier_ones_are_slow(crew, monkeypatch, restart):
+    """Six turns, as the review had it: the first two changes take 20 seconds each and stay open."""
+    work, clock = crew.work, [0.0]
+    for n in range(3):
+        work.opened(title=f"Item {n}")
+    work.github.down = True
+    for n in (1, 2, 3):
+        work("parker", "move", f"m{n}", item=f"NW-{n}", state="FINDING", revision=1, to="INVESTIGATING")
+    work.github.down, issue = False, work.github.issue
+
+    def slow(number):
+        if number in (200, 201):
+            clock[0] += 20
+            raise Away("no answer from GitHub (TimeoutError)")
+        return issue(number)
+    monkeypatch.setattr(work.github, "issue", slow)
+    monkeypatch.setattr("runtime.work.writer.time.monotonic", lambda: clock[0])
+    work.writer.settle_all()
+    if restart:
+        work.restart()
+    work.writer.settle_all()
+    assert work.now("NW-3")["confirmed"] and not work.now("NW-1")["confirmed"] and not work.now("NW-2")["confirmed"]
+    monkeypatch.setattr(work.github, "issue", issue)
+    work.writer.settle_all()
+    assert all(work.agrees(f"NW-{n}") and work.now(f"NW-{n}")["state"] == "INVESTIGATING" for n in (1, 2, 3))
+
+
+def test_an_issue_that_never_answers_does_not_keep_the_others_from_being_compared(crew, monkeypatch):
+    work = crew.work
+    for n in range(4):
+        work.opened(title=f"Item {n}")
+    issue, asked = work.github.issue, []
+
+    def stuck(number):
+        asked.append(number)
+        if number == 201:
+            raise Away("no answer from GitHub (TimeoutError)")
+        return issue(number)
+    monkeypatch.setattr(work.github, "issue", stuck)
+    EDITS["title"](work.issue(203))
+    assert work.writer.reconcile() == [{"item": "NW-2", "failed": "no answer from GitHub (TimeoutError)"}] and asked == [200, 201]
+    assert work.edits() == [{"item": "NW-4", "issue": 203, "changed_outside": "title"}, {"item": "NW-2", "failed": "no answer from GitHub (TimeoutError)"}]
+    assert asked[2:] == [202, 203, 200, 201]
+    monkeypatch.setattr(work.github, "issue", issue)
+    assert [one["item"] for one in work.writer.reconcile()] == ["NW-4"] and work.writer.reached == 0
 
 
 # ---- the pieces fit ---------------------------------------------------------------------------------
@@ -308,5 +411,21 @@ def test_the_unit_the_installer_and_the_client_name_the_same_places():
         assert said in unit
     assert f'"socket": "{client.SOCKET}"' in installer and client.SOCKET.startswith("/run/nostromo-work/") and '"journal": "/var/lib/nostromo-work/' in installer
     assert "SVC=nostromo-work\n" in installer and "CONFIG=/etc/nostromo/work.json\n" in installer
-    # GitHub is asked what the App can do before anything is started.
-    assert installer.index("--check \\\n") < installer.index("systemctl")
+    # GitHub is asked what the App can do with the candidate, and only then is anything put in use (review of #142 at
+    # eaa3bdc; tried in a container, docs/runbooks/work-record.md section 6).
+    asked = installer.index('--check --config "$STAGE/work.json"')
+    assert all(asked < installer.index(later) for later in ('mv -f -- "$STAGE/work.json" "$CONFIG"', '"$UNIT"\nmv', "/etc/polkit-1/rules.d/", "\nsystemctl"))
+    assert installer.count('"$CONFIG"\n') == installer.count('mv -f -- "$STAGE/work.json" "$CONFIG"\n')
+
+
+@pytest.mark.parametrize("answer, code, said", [([], 0, "right: "), (["it is sent events: push"], 1, "WRONG: it is sent events: push"),
+                                                (Refused("the work writer's key can't sign"), 1, "WRONG: the work writer's key can't sign"),
+                                                (Away("GitHub answered 503"), 75, "NOT CHECKED: GitHub answered 503")])
+def test_the_check_tells_a_wrong_app_from_a_github_that_does_not_answer(tmp_path, monkeypatch, capsys, answer, code, said):
+    def limits(self):
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+    monkeypatch.setattr(service.GitHub, "limits", limits)
+    (tmp_path / "c.json").write_text('{"repository": "a/b"}')
+    assert service.main(["--check", "--config", str(tmp_path / "c.json")]) == code and capsys.readouterr().out.startswith(said)

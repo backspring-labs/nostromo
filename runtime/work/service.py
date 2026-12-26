@@ -100,7 +100,10 @@ def main(argv=None):
     if args.check:
         try:
             wrong = github.limits()
-        except (Away, Refused) as error:
+        except Away as error:
+            print(f"NOT CHECKED: {error}")
+            return 75
+        except Refused as error:
             wrong = [str(error)]
         print("\n".join("WRONG: " + one for one in wrong) or f"right: {github.login} can write issues in {config['repository']}, and nothing else")
         return 1 if wrong else 0
