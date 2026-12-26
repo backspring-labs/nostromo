@@ -89,15 +89,19 @@ class RefusalTests:
 
     def held(self, record, definition, test):
         """Asked right before each request is sent, because a run can go on long after it began: None if the
-        Campaign still fits. If it doesn't, nothing more is sent to it, and this is the test's answer. The
-        test then fails, for this Campaign for good."""
-        unfit = self.unfit(record["campaign"], definition)
-        if unfit is None:
-            record["asked"] = test
+        Campaign still fits. The first time that it doesn't ends the sending for good, also in a later run
+        and also if the Campaign fits again by then: that is kept, and it is this test's answer and that of
+        every one after it. A look at the Campaign that fails settles nothing, and is made again."""
+        if not record.get("unfit"):
+            unfit = self.unfit(record["campaign"], definition)
+            if unfit is None:
+                record["asked"] = test
+                self.keep(record)
+                return None
+            record["unfit"] = {"before_test": test, "why": unfit}
             self.keep(record)
-            return None
         # "lost": the same request was sent in an earlier run and had no usable answer.
-        return {"status": "lost" if record.get("asked") == test else "not sent", "code": None, "message": unfit}
+        return {"status": "lost" if record.get("asked") == test else "not sent", "code": None, "message": record["unfit"]["why"]}
 
     def answer(self, test, principal, path, body):
         """SquadOps's answer to one of the requests, as it is recorded. A sign-in that failed, a limit

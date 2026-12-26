@@ -10,6 +10,7 @@ import pytest
 from runtime.campaigns.auth import said
 from runtime.campaigns.core import Broker, Refused, RefusedBySquadOps, Store, digest
 from runtime.campaigns.decisions import verifier
+from runtime.campaigns.refusals import RefusalTests
 from squadops_standin import CHECK, checked
 from test_campaign_definition_check import DEFINITION
 
@@ -453,6 +454,93 @@ def test_a_campaign_that_changes_during_a_run_is_sent_nothing_more(world, change
     result = run(broker)
     assert sent(api) == ["1"] and failed(result) == [2, 3, 5]
     assert {answers(result)[n]["status"] for n in (2, 3, 5)} == {"not sent"}
+
+
+def pauses(api):
+    api.state = "paused"
+
+
+def fits_again_after(broker, api, monkeypatch, test):
+    """The Campaign fits again as soon as this test has been told that it doesn't."""
+    held = RefusalTests.held
+
+    def then(self, record, definition, now):
+        answer = held(self, record, definition, now)
+        if now == test:
+            api.state = "escalated"
+        return answer
+    monkeypatch.setattr(RefusalTests, "held", then)
+
+
+def test_a_campaign_that_fits_again_during_the_run_is_still_sent_nothing_more(world, monkeypatch):
+    """Review of #109 at 8586459: paused before test 2 and escalated again before test 3."""
+    broker, api = world
+
+    def refused_and_paused(body):
+        pauses(api)
+        raise refusal(KEPT["1"])
+    api.instead["1"] = refused_and_paused
+    fits_again_after(broker, api, monkeypatch, 2)
+    result = run(broker)
+    assert api.state == "escalated" and sent(api) == ["1"] and failed(result) == [2, 3, 5]
+    assert {answers(result)[n]["status"] for n in (2, 3, 5)} == {"not sent"}
+    assert result["unfit"] == {"before_test": 2, "why": "the refusal tests need a test campaign that has escalated"}
+    assert all(answers(result)[n]["message"] == result["unfit"]["why"] for n in (2, 3, 5))
+
+
+@pytest.mark.parametrize("test", ["1", "2", "3"])
+def test_a_campaign_that_fits_again_after_a_restart_is_still_sent_nothing_more(world, monkeypatch, tmp_path, test):
+    """The loss is kept before anything else is done, so a broker that is killed right after it knows it."""
+    broker, api = world
+    api.instead[test] = silent
+    with pytest.raises(Refused, match=f"no usable answer to test {test}"):
+        run(broker)
+    api.instead.clear()
+    before, held = sent(api), RefusalTests.held
+    pauses(api)
+
+    def killed(self, record, definition, now):
+        assert held(self, record, definition, now)
+        raise KeyboardInterrupt
+    monkeypatch.setattr(RefusalTests, "held", killed)
+    with pytest.raises(KeyboardInterrupt):
+        run(broker)
+    monkeypatch.setattr(RefusalTests, "held", held)
+    api.state = "escalated"
+    again = Broker(Store(tmp_path / "broker.sqlite3"), api, broker.policy, verifier(broker.policy))
+    result = run(again)
+    assert sent(api) == before and result["unfit"]["before_test"] == int(test)
+    asked = [n for n in (1, 2, 3, 5) if n >= int(test)]
+    assert failed(result) == asked and [answers(result)[n]["status"] for n in asked] == ["lost"] + ["not sent"] * (len(asked) - 1)
+
+
+@pytest.mark.parametrize("applied", [True, False])
+def test_a_resume_sent_before_the_loss_is_still_settled_from_the_log(world, applied):
+    broker, api = world
+    handle, down = broker.api, [False]
+
+    def lost(body):
+        down[0] = True
+        return silent(body)
+
+    def flaky(principal, method, path, body, **more):
+        if down[0]:
+            raise Refused("SquadOps response unreadable; do not infer success or retry a write")
+        return handle(principal, method, path, body, **more)
+    api.instead["5"], broker.api = lost, flaky
+    with pytest.raises(Refused):
+        run(broker)
+    # The next run finds nothing in the log, sees that the Campaign no longer fits, and is killed right there.
+    down[0] = False
+    record = json.loads(broker.store.db.execute("SELECT body FROM refusal_tests").fetchone()[0])
+    record["unfit"] = {"before_test": 5, "why": "it was paused"}
+    RefusalTests(broker).keep(record)
+    api.log.append({**KEPT["row"], "idempotency_key": api.writes[-1][2]["idempotency_key"],
+                    **({"outcome": "applied", "refusal": None} if applied else {})})
+    result = run(broker)
+    assert sent(api).count("5") == 1 and answers(result)[5]["status"] == "lost"
+    assert [r["outcome"] for r in answers(result)[5]["control_log"]] == ["applied" if applied else "refused"]
+    assert failed(result) == ([5] if applied else [])
 
 
 def test_a_look_at_the_campaign_that_fails_sends_nothing_and_is_tried_again(world):

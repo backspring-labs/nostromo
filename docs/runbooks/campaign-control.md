@@ -207,6 +207,9 @@ without paid reviews whose first launch failed would be taken too, and get one r
   had a cycle or isn't `escalated` any more, nothing more is sent to it. Those tests are recorded as
   `not sent`, with the reason, or as `lost` if an earlier run sent the request and got no answer. The
   exercise then fails for this Campaign for good, and needs a new test Campaign.
+- **That holds even if the Campaign fits again later,** for example because a pause was lifted, and
+  after a restart. The record names the reason, and the test before which it was found, as `unfit`. If
+  the look itself fails, nothing is sent and the command can be repeated.
 - **Once the last test has its answer,** any role can read the record with the same command, and
   nothing is sent again.
 
