@@ -282,6 +282,9 @@ class Broker:
             self.store.db.execute("INSERT OR REPLACE INTO analyses VALUES(?,?)", (args["campaign"], canonical(body)))
             self.store.save()
             return {"stored_for_buzz_report": True, "sha256": digest(body)}
+        from .closing import COMMANDS as CLOSING_COMMANDS, Closing
+        if command in CLOSING_COMMANDS:
+            return Closing(self).handle(args)
         if command in READS or command == "packet":
             return self.read(command, args)
         if command == "approve-definition":

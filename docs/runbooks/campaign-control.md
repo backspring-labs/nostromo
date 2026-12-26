@@ -551,10 +551,42 @@ waits for the current diagnostic before testing two lanes and restoring the loca
 The watcher polls every five minutes without model calls. It posts state changes in the
 approved campaign thread without agent mentions. After three failed readings it explicitly
 reports UNREADABLE. It upserts a stable Buzz long-form post, `closing-CAMPAIGN_ID`, on closure;
-restarts update the same coordinate. Large runtime records are referenced by campaign ID,
-retrieval command, and canonical digest rather than overflowing the relay message limit.
+restarts update the same coordinate.
 
-Ripley submits `analysis` with `{"campaign":"cmp_...","analysis":"...","evidence":[...]}`.
+**What the closing record holds.** First, in plain words: the outcome, the goal, why it ended and
+Ripley's analysis. Then every number, each copied or counted from a record:
+
+| Part | Read from |
+|---|---|
+| Every proposal version: its ruling, by whom, the reason, how long it waited, and each coverage gap accepted | SquadOps's ledger; the ruling's row for the gaps; the owner's own answer from the broker's cards |
+| Every cycle: its kind, ending and verdict | The control log's decisions. A cancelled cycle has no verdict, though its own record can still read `accepted` for the checks of its proposal |
+| Each assessed build: its own criteria, and the earlier ones run again | The `increment_evaluation` of the cycle's last run. One that SquadOps never decided on, because the Campaign was held when the build ended, is given as that |
+| Every refusal, escalation, pause, overdue ruling and limit | The control log, each with its row number. A limit that ended the Campaign is also named under why it ended |
+| What the squad used, and what the crew's reviews used | SquadOps's `model-use`; the broker's review jobs. What Mother and Brett use on the local model isn't recorded for each campaign |
+| The ids, the definition's digest, both repositories' revisions | The creation row; each cycle's own record of SquadOps's revision; the release that the broker runs |
+
+- `campaignctl closing` gives the same facts for any closed campaign, to any role:
+  `{"campaign":"cmp_..."}`. It only reads.
+- **A part that can't be read is named at the end** ("Not in this report yet"). The watcher looks
+  again at every poll for a day, and publishes again only when the report says something new.
+- **After an abort, SquadOps goes on recording for a while.** For three minutes the report names that
+  as missing, and Ripley isn't asked for her analysis before they are over. They count from the abort,
+  or from the end of the last run if that is later. A run that never stops isn't waited for after ten
+  minutes.
+- **A ruling counts as the owner's** only when the broker holds a card for that very proposal, answered
+  by the message that the ruling names.
+- **If the crew's reviews were on hold when it closed,** or it closed less than 15 minutes before its
+  cutoff, Ripley is asked at the cutoff. The report says so, and says when no analysis is to come.
+- **If the record can't be put together three times in a row,** the thread is told that the Campaign
+  closed and that the record is still to come. The watcher keeps trying.
+- A report over 60 KB gives the first 200 characters of each reason instead of up to 2,000.
+- The definition file's own sha256 isn't in it: the broker never sees that file.
+
+**Two parts are Ripley's.** Her closing analysis has two lists beside its text: what went wrong,
+each with what she recommends and the records she read it in, and what the run doesn't show. An
+analysis asked for before these lists existed is still taken, without them.
+
+By hand, Ripley submits `analysis` with `{"campaign":"cmp_...","analysis":"...","evidence":[...]}`.
 `--explain` prints the exact `campaign-analysis: {...}` line to publish, then pass its event ID
 with `--decision`. The watcher updates the existing Buzz post. Analysis must state what
 improved, what failed, interventions, unknowns, crew cost (or explicitly unavailable), and

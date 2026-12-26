@@ -13,12 +13,13 @@ from runtime.campaigns.watch import Watcher, report, publication_result
 
 
 def test_large_closing_record_keeps_runtime_references_and_bounded_buzz_content():
+    from test_campaign_closing import NOTHING
     packet = {"campaign": {"campaign_id": "cmp_test", "project_id": "group_run", "state": "completed"},
               "ledger": {"large": "x" * 100000}}
-    body = report(packet, {"artifact_digest": "fixture"}, "Group Run campaign 1")
+    body = report(packet, NOTHING, "Group Run campaign 1")
     # A readable summary, bounded whatever the records' size: the records themselves stay with the broker.
     assert len(body.encode()) < 20000 and "x" * 100 not in body
-    assert "Pending" in body and "kept by the broker" in body and "cmp_test" not in body
+    assert "There is none, and none is to come." in body and "cmp_test" not in body.split("## The record")[0]
 
 
 def test_notes_cli_reference_table_is_accepted_but_unaccepted_messages_are_not():
@@ -373,22 +374,23 @@ def test_real_bip340_decision_and_tampering_controls():
 
 
 def test_watcher_posts_once_and_survives_restart_without_paid_dispatch():
+    from test_campaign_closing import NOTHING
     db = sqlite3.connect(":memory:")
     notices, posts, requests = [], [], []
     item = {"id": "cmp_test", "channel": "channel", "thread": "thread"}
     packet = {"campaign": {"campaign_id": "cmp_test", "project_id": "group_run", "state": "completed", "outcome": "exhausted"}, "ledger": [], "escalations": []}
     def rpc(req):
         requests.append(req)
-        return [item] if req["command"] == "tracked" else {"identity": "pkg_test"} if req["command"] == "package" else packet
+        return [item] if req["command"] == "tracked" else NOTHING if req["command"] == "closing" else packet
     def post(cid, text, label):
         posts.append((cid, text))
         return "30023:pubkey:closing-cmp_test"
     for _ in range(2):
         Watcher(db, rpc, lambda item, text, yours: notices.append(text), post).poll()
     assert len(posts) == len(notices) == 1
-    assert "Ripley's closing analysis" in posts[0][1] and "Pending" in posts[0][1]
+    assert "Ripley's closing analysis" in posts[0][1] and "There is none, and none is to come." in posts[0][1]
     assert not any("@" in n for n in notices)
-    assert {r["command"] for r in requests} == {"tracked", "packet", "package"}
+    assert {r["command"] for r in requests} == {"tracked", "packet", "closing"}
 
 
 def test_watcher_calls_an_unreadable_source_unreadable_once():

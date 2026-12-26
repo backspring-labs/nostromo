@@ -316,6 +316,18 @@ def test_closing_analysis_is_separate_signed_buzz_report_input(world):
     packet = rpc(broker, "mother", "packet", {"campaign": "cmp_test"})
     assert packet["analysis"]["decision_event"]
     assert packet["automation"]["control"]["state"] == "closed"
+    assert not {"went_wrong", "not_shown"} & set(packet["analysis"])  # Asked for before the two parts existed.
+
+
+def test_what_went_wrong_and_what_is_not_shown_are_kept_with_the_analysis(world):
+    broker, api, _ = world
+    api.campaign["state"] = "completed"
+    rpc(broker, "mother", "advance", {"campaign": "cmp_test"})
+    parts = {"went_wrong": [{"what": "One launch waited.", "recommendation": "Check the box first.", "evidence": ["ctl_launched"]}],
+             "not_shown": ["Whether two users can share it."]}
+    finish(broker, rpc(broker, "ripley", "review-claim"), {"notes": "Completed, with one late launch.", "evidence": ["ctl_launched"], **parts})
+    kept = rpc(broker, "mother", "packet", {"campaign": "cmp_test"})["analysis"]
+    assert {k: kept[k] for k in parts} == parts and kept["analysis"] == "Completed, with one late launch."
 
 
 def test_abort_row_alone_does_not_prove_cycle_cancellation(world, monkeypatch):
@@ -1127,20 +1139,105 @@ def test_a_campaign_stopped_by_its_cutoff_still_gets_one_closing_analysis(world,
     monkeypatch.setattr(time, "time", lambda: deadline + 60)
     rpc(broker, "mother", "advance", {"campaign": "cmp_test"})
     assert api.posts[-1][1].endswith("/abort") and api.campaign["state"] == "completed"
-    rpc(broker, "mother", "advance", {"campaign": "cmp_test"})  # a later tick keeps it queued
+    # SquadOps goes on recording what the abort stopped, so Ripley is asked when that has settled.
+    monkeypatch.setattr(time, "time", lambda: deadline + 60 + 179)
+    rpc(broker, "mother", "advance", {"campaign": "cmp_test"})
+    assert rpc(broker, "ripley", "review-claim") is None and len(api.posts) == 1
+    api.log.append({"entry_id": "ctl_late", "operation": "reconcile", "outcome": "applied", "binding": {}})
+    monkeypatch.setattr(time, "time", lambda: deadline + 60 + 180)
+    for _ in range(2): rpc(broker, "mother", "advance", {"campaign": "cmp_test"})  # a later tick keeps it queued
+    assert store.db.execute("SELECT count(*) FROM review_jobs").fetchone()[0] == 1
     job = rpc(broker, "ripley", "review-claim")
+    assert "ctl_late" in job["payload"]["packet"]["references"]
     assert job["kind"] == "analysis"
     result = {"notes": "Stopped at its cutoff with two of three increments accepted.", "evidence": ["ctl_launched"]}
     event = helpers().sign_event(KEYS["ripley"], 9, render(job, result), [["h", "channel"], ["e", "thread", "", "reply"]],
-                                 created_at=int(deadline + 90))
+                                 created_at=int(deadline + 270))
     finish(broker, job, result, event)
     assert rpc(broker, "mother", "packet", {"campaign": "cmp_test"})["analysis"]
+
+
+@pytest.mark.parametrize("minutes", [1, 4, 10, 14, 16, 17, 25])
+def test_an_abort_near_the_cutoff_still_gets_its_closing_analysis(world, monkeypatch, minutes):
+    # Under a quarter of an hour before the cutoff there's no time for a whole review, so it waits for the grace.
+    broker, api, store = world
+    deadline = store.db.execute("SELECT deadline FROM automation").fetchone()[0]
+    now = [deadline - 60 * minutes]
+    monkeypatch.setattr(time, "time", lambda: now[0])
+    api.move("abort", "k")
+    api.log[-1]["committed_at"] = datetime.fromtimestamp(now[0], timezone.utc).isoformat()
+    from runtime.campaigns.watch import analysis_to_come
+    jobs = []
+    while now[0] < deadline + 1800 and not jobs:
+        rpc(broker, "mother", "advance", {"campaign": "cmp_test"})
+        assert analysis_to_come(rpc(broker, "mother", "packet", {"campaign": "cmp_test"})) is True, "the report promises it all along"
+        jobs += filter(None, [rpc(broker, "ripley", "review-claim")])
+        now[0] += 30
+    assert [j["kind"] for j in jobs] == ["analysis"] and jobs[0]["deadline"] - now[0] > 600
+    assert store.db.execute("SELECT state FROM automation").fetchone()[0] == ("active" if minutes > 18 else "expired")
+
+
+def test_an_analysis_that_waits_for_the_grace_holds_up_nothing_else(world, monkeypatch):
+    broker, api, store = world
+    deadline = store.db.execute("SELECT deadline FROM automation").fetchone()[0]
+    api.campaign["state"] = "completed"
+    rpc(broker, "mother", "advance", {"campaign": "cmp_test"})
+    asked, one = [], Automation.claim_job
+    monkeypatch.setattr(Automation, "claim_job", lambda self, role, row: asked.append(row["id"]) or one(self, role, row))
+    store.db.execute("INSERT INTO review_jobs(id,campaign,role,kind,state,payload) SELECT 'job_next',campaign,role,kind,state,payload FROM review_jobs")
+    monkeypatch.setattr(time, "time", lambda: deadline - 600)
+    assert rpc(broker, "ripley", "review-claim") is None and asked[-1] == "job_next"
+    assert store.db.execute("SELECT state FROM automation").fetchone()[0] == "active"
+
+
+def test_a_closing_analysis_that_never_came_back_is_over_after_a_quarter_of_an_hour(world, monkeypatch):
+    broker, api, store = world
+    deadline = store.db.execute("SELECT deadline FROM automation").fetchone()[0]
+    for now in (deadline + 60, deadline + 240):
+        monkeypatch.setattr(time, "time", lambda now=now: now)
+        rpc(broker, "mother", "advance", {"campaign": "cmp_test"})
+    assert rpc(broker, "ripley", "review-claim")["kind"] == "analysis"
+    for later, state in ((900, "claimed"), (901, "uncertain")):
+        monkeypatch.setattr(time, "time", lambda: deadline + 240 + later)
+        rpc(broker, "mother", "advance", {"campaign": "cmp_test"})
+        assert store.db.execute("SELECT state FROM review_jobs").fetchone()[0] == state
+
+
+def test_the_closing_analysis_waits_for_the_runs_that_the_abort_stops(world, monkeypatch):
+    broker, api, store = world
+    start = time.time()
+    api.move("abort", "k")
+    api.log[-1]["committed_at"] = datetime.fromtimestamp(start, timezone.utc).isoformat()
+    api.cycle["runs"][0].update(status="running", finished_at=None)
+    for after, asked in ((200, 0), (599, 0), (600, 1)):  # It never stops: ten minutes, and then she's asked all the same.
+        monkeypatch.setattr(time, "time", lambda: start + after)
+        rpc(broker, "mother", "advance", {"campaign": "cmp_test"})
+        assert store.db.execute("SELECT count(*) FROM review_jobs").fetchone()[0] == asked, after
+
+
+def test_a_campaign_that_closed_on_hold_gets_its_analysis_at_the_cutoff(world, monkeypatch):
+    # What the closing report promises of one.
+    from runtime.campaigns.watch import analysis_to_come
+    broker, api, store = world
+    deadline = store.db.execute("SELECT deadline FROM automation").fetchone()[0]
+    Automation(broker).park("cmp_test", "Ripley requires an owner decision")
+    api.campaign["state"] = "completed"
+    for now in (deadline - 3600, deadline - 1):
+        monkeypatch.setattr(time, "time", lambda now=now: now)
+        rpc(broker, "mother", "advance", {"campaign": "cmp_test"})
+        assert rpc(broker, "ripley", "review-claim") is None
+        assert analysis_to_come(rpc(broker, "mother", "packet", {"campaign": "cmp_test"})) is True
+    monkeypatch.setattr(time, "time", lambda: deadline + 1)
+    rpc(broker, "mother", "advance", {"campaign": "cmp_test"})
+    assert rpc(broker, "ripley", "review-claim")["kind"] == "analysis"
 
 
 def test_the_closing_grace_ends_half_an_hour_after_the_cutoff(world, monkeypatch):
     broker, api, store = world
     deadline = store.db.execute("SELECT deadline FROM automation").fetchone()[0]
     monkeypatch.setattr(time, "time", lambda: deadline + 60)
+    rpc(broker, "mother", "advance", {"campaign": "cmp_test"})
+    monkeypatch.setattr(time, "time", lambda: deadline + 240)
     rpc(broker, "mother", "advance", {"campaign": "cmp_test"})
     monkeypatch.setattr(time, "time", lambda: deadline + 1800 - 600)  # under 15 minutes of grace left
     assert rpc(broker, "ripley", "review-claim") is None
@@ -1154,8 +1251,49 @@ def test_the_closing_analysis_job_carries_a_deadline_the_worker_accepts(world, m
     deadline = store.db.execute("SELECT deadline FROM automation").fetchone()[0]
     monkeypatch.setattr(time, "time", lambda: deadline + 60)
     rpc(broker, "mother", "advance", {"campaign": "cmp_test"})
+    monkeypatch.setattr(time, "time", lambda: deadline + 240)
+    rpc(broker, "mother", "advance", {"campaign": "cmp_test"})
     job = rpc(broker, "ripley", "review-claim")
     assert job["deadline"] - time.time() >= 30, "the worker's preflight needs 30 s"
+
+
+@pytest.mark.parametrize("operation,waits", [("abort", True), ("complete", False)])
+def test_only_an_abort_makes_the_closing_analysis_wait(world, operation, waits):
+    # The owner's abort, before the cutoff. A campaign that ran to its end has nothing left to record.
+    broker, api, store = world
+    api.move("abort", "k")["operation"] = operation
+    rpc(broker, "mother", "advance", {"campaign": "cmp_test"})
+    assert (rpc(broker, "ripley", "review-claim") is None) == waits
+
+
+def test_the_closing_analysis_records_are_taken_once(world, monkeypatch):
+    broker, api, store = world
+    taken, packet = [], Automation.packet
+    monkeypatch.setattr(Automation, "packet", lambda self, *args: taken.append(args) or packet(self, *args))
+    api.campaign["state"] = "completed"
+    for _ in range(3): rpc(broker, "mother", "advance", {"campaign": "cmp_test"})
+    assert taken == [("cmp_test",)] and store.db.execute("SELECT count(*) FROM review_jobs").fetchone()[0] == 1
+
+
+def test_the_closing_analysis_reads_squadops_own_decision_on_each_cycle(world):
+    # A cancelled cycle's own record still says "accepted", for the checks of its proposal.
+    broker, api, store = world
+    api.cycle["cycle_outcome"] = {"verdict": "accepted"}
+    api.campaign["state"] = "completed"
+    packets = []
+    for binding in ({"cycle_id": "cyc_test"}, {"cycle_id": "cyc_test", "ending": "assessed", "verdict": "rejected"}):
+        api.log.append({"entry_id": f"ctl_{len(api.log)}", "operation": "decide", "outcome": "applied", "binding": binding})
+        packets.append(Automation(broker).packet("cmp_test")["cycles"][0])
+    assert "cycle_outcome" not in packets[0] and packets[0]["squadops_decision"].startswith("none")
+    assert packets[1]["squadops_decision"] == {"ending": "assessed", "verdict": "rejected"} and "cycle_outcome" in packets[1]
+
+
+def test_a_gates_packet_is_as_it_was(world):
+    broker, api, store = world
+    api.cycle["cycle_outcome"] = {"verdict": "accepted"}
+    rpc(broker, "mother", "advance", {"campaign": "cmp_test"})
+    cycle = rpc(broker, "ripley", "review-claim")["payload"]["packet"]["cycles"][0]
+    assert cycle["cycle_outcome"] == {"verdict": "accepted"} and "squadops_decision" not in cycle
 
 
 def test_a_failed_closing_analysis_never_pauses_a_stopped_campaign(world, monkeypatch):
