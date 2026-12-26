@@ -137,6 +137,81 @@ def test_the_crew_can_read_which_squadops_revision_is_live(broker):
     assert "runtime-API-only change isn't visible" in result["covers"]
 
 
+HOST = {"host": {"load_one_minute": 0.4, "gpu_utilization_percent": 0.0, "gpu_power_watts": 12.5},
+        "engines": [{"engine": "tensorfold", "loaded": ["qwen3.8-27b-tf-nvfp4"]}],
+        "box": {"quiet": True, "lease": {"holder": "squad", "expires_at": None}}}
+
+
+def ready(broker, agents=("online", "online"), **host):
+    from types import SimpleNamespace
+    broker.api = SimpleNamespace(host=lambda: {**HOST, **host}, agents=lambda: [
+        {"agent_id": f"agent-{n}", "runtime_status": status, "lifecycle_state": seen, "revision": "1068c094"}
+        for n, (status, seen) in enumerate(a if isinstance(a, tuple) else (a, "READY") for a in agents)])
+    return broker.handle("mother", {"command": "squadops-ready", "args": {}})
+
+
+def test_a_ready_squadops_reads_so_in_one_short_answer(broker):
+    result = ready(broker)
+    del result["covers"]
+    assert result == {"agents": 2, "agents_not_online": [], "every_agent_online": True, "box_quiet": True, "box_held_by": "squad",
+                      "box_held_until": None, "models_loaded": [{"engine": "tensorfold", "model": "qwen3.8-27b-tf-nvfp4"}], "engine_loaded": True, "load_one_minute": 0.4, "gpu_utilization_percent": 0.0}
+
+
+@pytest.mark.parametrize("status,seen", [("degraded", "READY"), ("recovering", "READY"), ("offline", "UNKNOWN"), (None, "READY"),
+                                         ("online", "UNKNOWN"), ("online", None),
+                                         # The two contradict each other: the first is the outside review's case.
+                                         ("online", "CRASHED"), ("online", "BLOCKED"), ("online", "STARTING"), ("online", "STOPPING"),
+                                         ("offline", "WORKING"), ("recovering", "WORKING"),
+                                         # A state that this doesn't know is never taken for a good one.
+                                         ("online", "A_LATER_STATE"), ("online", "ready"), ("online", ""), ("online", ["READY"])])
+def test_an_agent_that_takes_no_tasks_is_named(broker, status, seen):
+    """After a restart SquadOps's stored "online" outlives a dead agent; its last heartbeat's age does not."""
+    result = ready(broker, agents=("online", (status, seen)))
+    assert result["every_agent_online"] is False
+    assert result["agents_not_online"] == [{"agent_id": "agent-1", "runtime_status": status, "lifecycle_state": seen}]
+
+
+@pytest.mark.parametrize("seen", ["READY", "WORKING"])
+def test_an_agent_is_online_in_the_two_states_that_squadops_calls_so(broker, seen):
+    result = ready(broker, agents=("online", ("online", seen)))
+    assert result["every_agent_online"] is True and result["agents_not_online"] == []
+
+
+def test_an_agent_without_a_lifecycle_state_is_named(broker):
+    from types import SimpleNamespace
+    broker.api = SimpleNamespace(host=lambda: HOST, agents=lambda: [{"agent_id": "agent-0", "runtime_status": "online"}])
+    result = broker.handle("mother", {"command": "squadops-ready", "args": {}})
+    assert result["every_agent_online"] is False
+    assert result["agents_not_online"] == [{"agent_id": "agent-0", "runtime_status": "online", "lifecycle_state": None}]
+
+
+def test_no_agent_at_all_is_not_ready(broker):
+    assert ready(broker, agents=())["every_agent_online"] is False
+
+
+@pytest.mark.parametrize("engines,loaded", [
+    (None, None), ([], []), ([("tensorfold", [])], []), ([("tensorfold", None)], None),
+    ([("tensorfold", ["another-model"])], [("tensorfold", "another-model")]),
+    ([("ollama", ["qwen3.8-27b-tf-nvfp4"])], [("ollama", "qwen3.8-27b-tf-nvfp4")]),
+    ([("tensorfold", ["qwen3.8-27b-tf-nvfp4"]), ("ollama", ["another-model"])],
+     [("tensorfold", "qwen3.8-27b-tf-nvfp4"), ("ollama", "another-model")])])
+def test_the_engine_is_ready_only_with_the_crews_model_and_no_other(broker, engines, loaded):
+    result = ready(broker, engines=engines and [{"engine": e, "loaded": models} for e, models in engines])
+    assert result["engine_loaded"] is False
+    assert result["models_loaded"] == (loaded and [{"engine": e, "model": m} for e, m in loaded])
+
+
+def test_a_lease_is_given_with_its_end(broker):
+    """SquadOps still lists a lease that has ended."""
+    result = ready(broker, box={"quiet": True, "lease": {"holder": "supervisor", "expires_at": "2026-12-24T01:00:00Z"}})
+    assert (result["box_held_by"], result["box_held_until"]) == ("supervisor", "2026-12-24T01:00:00Z")
+
+
+def test_what_squadops_does_not_know_is_null_and_never_quiet(broker):
+    result = ready(broker, host={"load_one_minute": None}, box=None)
+    assert (result["box_quiet"], result["box_held_by"], result["load_one_minute"], result["gpu_utilization_percent"]) == (None,) * 4
+
+
 def earlier_campaign(broker, monkeypatch, started, verdicts):
     """An earlier ShelfNote campaign that started from `started` and reached these ledger verdicts."""
     import json as _json

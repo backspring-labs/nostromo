@@ -206,6 +206,33 @@ class Broker:
                     "revision": revisions[0] if len(revisions) == 1 else None,
                     "all_match_deploy": bool(agents) and all(a.get("revision_matches_deploy") is True for a in agents),
                     "covers": "the squad agents' images; a runtime-API-only change isn't visible here"}
+        if command == "squadops-ready":
+            # Read-only: what an exercise's opening checks ask of the box before a campaign starts. No
+            # role could see whether a squad agent takes tasks (#102, row 5). What SquadOps doesn't say
+            # reads as null here and never as ready.
+            exact(args, set())
+            agents = [a for a in (self.api.agents() or []) if isinstance(a, dict)]
+            # Both of its words on an agent. The stored status is only put right by a sweep, which runs after a
+            # restart's first wait; the lifecycle state is what the agent's last heartbeat said, or UNKNOWN once that
+            # is old. The two can contradict each other, because SquadOps writes them apart. These two states are the
+            # ones that its own table (lifecycle_status.py) calls online: any other, a new one included, is not.
+            away = [{k: a.get(k) for k in ("agent_id", "runtime_status", "lifecycle_state")} for a in agents
+                    if a.get("runtime_status") != "online" or a.get("lifecycle_state") not in ("READY", "WORKING")]
+            told = self.api.host()
+            told = told if isinstance(told, dict) else {}
+            host, box, engines = told.get("host") or {}, told.get("box") or {}, told.get("engines")
+            unread = engines is None or any(e.get("loaded") is None for e in engines)
+            loaded = None if unread else [{"engine": e.get("engine"), "model": m} for e in engines for m in e["loaded"]]
+            model = self.policy.get("shared_model", "qwen3.8-27b-tf-nvfp4")
+            lease = box.get("lease") or {}
+            return {"agents": len(agents), "agents_not_online": away, "every_agent_online": bool(agents) and not away,
+                    "models_loaded": loaded, "engine_loaded": loaded == [{"engine": "tensorfold", "model": model}],
+                    "box_quiet": box.get("quiet"), "box_held_by": lease.get("holder"), "box_held_until": lease.get("expires_at"),
+                    "load_one_minute": host.get("load_one_minute"),
+                    "gpu_utilization_percent": host.get("gpu_utilization_percent"),
+                    "covers": "this moment only. An agent that never reported to SquadOps isn't listed, so check the count. "
+                              "A lease stays listed after its end. box_quiet says which models are loaded, not whether "
+                              "the box is idle: read the load and the GPU for that"}
         if command == "goals":
             # Read-only: the product's current goals from SquadOps, with the commit they were read at.
             if caller not in {"mother", "ripley", "dallas", "owner"}:

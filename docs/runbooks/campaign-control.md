@@ -392,6 +392,17 @@ file of the product at its integrated commit, for drafting and challenging again
 and whether they match. A commit is live for the agents when all match and it is an ancestor of their
 revision. A runtime-API-only change isn't visible there; ask the owner.
 
+**Is SquadOps ready for a Campaign?** `campaignctl squadops-ready` (`{}`) reads `/health/agents` and
+`/health/host` once, for an exercise's opening checks. It gives the squad agents that aren't online,
+whether the shared engine holds the crew's model and no other, who holds the box and until when, and the
+box's load and GPU use. An agent counts as online only if its status is `online` and a recent heartbeat
+said `READY` or `WORKING`. It judges only the agents and the engine. **Check two things yourself:**
+- **the number of agents:** one that never reported to SquadOps isn't listed;
+- **whether the box is idle enough:** in SquadOps's reading of 14 days, a load under 1.8 and the GPU at
+  0 was the usual idle state.
+
+What SquadOps doesn't say is `null`, never ready.
+
 **Decision cards.** When Ripley's ruling at an increment gate is `needs_owner`, the automation parks
 the campaign and Mother's controller posts a decision card in its thread, mentioning the owner. The
 owner replies **approve** or **abort** to the card itself (a thread-only reply decides nothing). On
