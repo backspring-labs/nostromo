@@ -10,6 +10,7 @@ The issue is the record that everyone reads. The journal is what the writer comp
 anything else was changed outside, and its item waits for the owner.
 """
 import copy
+import difflib
 import fcntl
 import json
 import re
@@ -60,10 +61,10 @@ class Writer:
         self.db.executescript("""
             PRAGMA journal_mode=WAL;
             PRAGMA synchronous=FULL;
-            CREATE TABLE IF NOT EXISTS items(id TEXT PRIMARY KEY, number INTEGER UNIQUE, body TEXT NOT NULL, blocked TEXT);
+            CREATE TABLE IF NOT EXISTS items(id TEXT PRIMARY KEY, number INTEGER UNIQUE, body TEXT NOT NULL, blocked TEXT, found TEXT);
             CREATE TABLE IF NOT EXISTS journal(seq INTEGER PRIMARY KEY, request TEXT NOT NULL UNIQUE, caller TEXT NOT NULL,
                 hash TEXT NOT NULL, item TEXT NOT NULL, before TEXT, after TEXT NOT NULL, note TEXT NOT NULL,
-                state TEXT NOT NULL, created REAL NOT NULL, tried REAL, settled REAL, result TEXT, found TEXT);
+                state TEXT NOT NULL, created REAL NOT NULL, tried REAL, settled REAL, result TEXT);
         """)
 
     def close(self):
@@ -75,7 +76,7 @@ class Writer:
         exact(request, {"command", "args"}, {"request_id"})
         command, args = request["command"], request["args"]
         if command in READS:
-            return self.show(args) if command == "show" else self.list(args)
+            return self.show(caller, args) if command == "show" else self.list(args)
         if command not in WRITES:
             raise Refused("unknown command; the work record takes " + ", ".join(sorted(READS | WRITES)))
         rid, fingerprint = identifier(request.get("request_id")), digest([caller, command, args])
@@ -105,33 +106,55 @@ class Writer:
         if row["state"] == "refused":
             raise Refused(row["result"])
         after = json.loads(row["after"])
-        number = self.db.execute("SELECT number FROM items WHERE id=?", (row["item"],)).fetchone()
-        answer = {"item": row["item"], "issue": number["number"] if number else None, "state": after["state"], "holder": after["holder"],
-                  "revision": after["revision"], "confirmed": row["state"] == "done", "replayed": replayed}
+        item = self.db.execute("SELECT number,blocked FROM items WHERE id=?", (row["item"],)).fetchone()
+        answer = {"item": row["item"], "issue": item and item["number"], "state": after["state"], "holder": after["holder"],
+                  "revision": after["revision"], "confirmed": row["state"] == "done", "replayed": replayed,
+                  "blocked_by_an_edit": item and item["blocked"]}
         if row["state"] == "pending":
             answer["waiting"] = row["result"] + "; it is in the journal and will be completed. Nothing else about this item is taken until then"
+        elif row["result"]:
+            answer["history_missing"] = row["result"]
         return answer
 
     # ---- reads -----------------------------------------------------------------------------------
-    def show(self, args):
+    def show(self, caller, args):
         exact(args, {"item"})
         row = self.db.execute("SELECT * FROM items WHERE id=?", (identifier(args["item"]),)).fetchone()
         if row is None:
-            raise Refused("there is no such item")
+            raise Refused(f"its opening isn't confirmed: {self.waits(args['item'])}" if self.pending(args["item"]) else "there is no such item")
         item = json.loads(row["body"])
-        return {**item, "issue": row["number"], "blocked_by_an_edit": row["blocked"], "confirmed": not self.pending(item["id"]),
-                "next": {to: move["by"] for to, move in self.moves(item).items()}}
+        answer = {**item, "issue": row["number"], **self.standing(item["id"], row["blocked"]),
+                  "next": {to: move["by"] for to, move in self.moves(item).items()}}
+        if row["blocked"]:
+            found = json.loads(row["found"])
+            answer["edit"] = edit(found)
+            if caller == "owner":  # who rules on it. For the crew these are words that nobody has checked
+                answer["edited"] = edited(found, seen(rendered(item)))
+        return answer
 
     def list(self, args):
         exact(args, set(), {"holder", "state"})
-        found = [(json.loads(r["body"]), r) for r in self.db.execute("SELECT * FROM items ORDER BY number")]
-        return [{"item": i["id"], "issue": r["number"], "title": i["title"], "lane": i["lane"], "state": i["state"], "holder": i["holder"],
-                 "revision": i["revision"], "blocked_by_an_edit": bool(r["blocked"]), "confirmed": not self.pending(i["id"])}
-                for i, r in found if i["state"] != "CLOSED" or args.get("state") == "CLOSED"
+        found = [(json.loads(r["body"]), r["number"], r["blocked"]) for r in self.db.execute("SELECT * FROM items ORDER BY number")]
+        # An opening that isn't confirmed has no issue yet that the journal knows of.
+        found += [(json.loads(r["after"]), None, None) for r in self.db.execute(
+            "SELECT after FROM journal WHERE state='pending' AND before IS NULL ORDER BY seq")]
+        return [{"item": i["id"], "issue": number, "title": i["title"], "lane": i["lane"], "state": i["state"], "holder": i["holder"],
+                 "revision": i["revision"], **self.standing(i["id"], blocked)}
+                for i, number, blocked in found if i["state"] != "CLOSED" or args.get("state") == "CLOSED"
                 if all(i[k] == v for k, v in args.items())]
 
     def pending(self, item):
         return self.db.execute("SELECT 1 FROM journal WHERE item=? AND state='pending'", (item,)).fetchone() is not None
+
+    def waits(self, item):
+        """Why the last change isn't confirmed, or None if it is."""
+        row = self.db.execute("SELECT result FROM journal WHERE item=? AND state='pending'", (item,)).fetchone()
+        return row and (row["result"] or "it hasn't been tried yet")
+
+    def standing(self, item, blocked):
+        """What stands between the item and its issue."""
+        missing = self.db.execute("SELECT count(*) FROM journal WHERE item=? AND state='done' AND result IS NOT NULL", (item,)).fetchone()[0]
+        return {"confirmed": not self.pending(item), "waiting": self.waits(item), "blocked_by_an_edit": blocked, "history_missing": missing}
 
     # ---- what each command checks, and what it would change: (the item now, the item after, what to say) ----
     def current(self, args):
@@ -264,7 +287,10 @@ class Writer:
             raise Refused(f"a {kind} is linked by " + " or ".join(sorted(map(name, allowed))))
         if kind == "review" and item["state"] not in {"REVIEW", "READY_TO_MERGE", "DALLAS_CHALLENGE"}:
             raise Refused(f"the item isn't in review (it is in {item['state']})")
+        state = item.get("blocked_from", item["state"])  # being blocked changes nothing about what was reviewed or merged
         if kind == "pull_request":
+            if state in {"MERGED", "OBSERVING"}:
+                raise Refused("the item is merged, and what was merged is what gets accepted. Another pull request is another item's")
             if type(to) is not int or self.read(self.github.merged, to) is None:
                 raise Refused("SquadOps has no such pull request; name it by its number")
         elif kind == "campaign":
@@ -274,22 +300,35 @@ class Writer:
         if any((link["kind"], link["to"]) == (kind, to) and not link.get("earlier") for link in item["links"]):
             raise Refused("it is linked already")
         after = copy.deepcopy(item)
-        if kind == "pull_request" and item["state"] in {"REVIEW", "READY_TO_MERGE"}:
+        if kind == "pull_request" and state in {"REVIEW", "READY_TO_MERGE"}:
             earlier(after)  # what was reviewed isn't all that would be merged any more
         after["links"].append({"kind": kind, "to": to, "by": caller})
         return item, after, {"said": f"linked {kind.replace('_', ' ')}: {address({'kind': kind, 'to': to})}"}
 
     def restore(self, caller, args):
-        """The owner's ruling on an issue that was changed outside: it says again what the journal says."""
-        exact(args, {"item", "reason"})
+        """The owner's ruling on an issue that was changed outside: it says again what the journal says. It is
+        about one edit of one revision, which the owner has read, and it writes over nothing else."""
+        exact(args, {"item", "state", "revision", "edit", "reason"})
         text("reason", args["reason"], 600)
         if caller != "owner":
             raise Refused("only the owner rules on a change that was made outside the writer")
         row = self.db.execute("SELECT * FROM items WHERE id=?", (identifier(args["item"]),)).fetchone()
+        if self.pending(args["item"]):
+            raise Refused("the last change to this item isn't confirmed on GitHub yet; nothing else is taken until it is")
         if row is None or not row["blocked"]:
             raise Refused("this item isn't blocked by an outside change")
-        item = json.loads(row["body"])
-        return item, copy.deepcopy(item), {"said": "restored after a change outside the writer", "reason": args["reason"]}
+        item, now = json.loads(row["body"]), edit(json.loads(row["found"]))
+        if (args["state"], args["revision"]) != (item["state"], item["revision"]) or type(args["revision"]) is not int:
+            raise Refused(f"the item is in {item['state']} at revision {item['revision']} now; read it again")
+        live = self.read(self.github.issue, row["number"])
+        if live is None:
+            raise Refused("the issue is gone, so there is nothing to put the record back on")
+        if not same(live, rendered(item)) and edit(seen(live)) != now:
+            self.changed_outside(item["id"], row["number"], live)
+            now = edit(seen(live))
+        if args["edit"] != now:
+            raise Refused(f"the outside change that waits for the owner is {now}; read what it says before you name it")
+        return item, copy.deepcopy(item), {"said": "restored after a change outside the writer", "reason": args["reason"], "edit": now}
 
     # ---- the rules -------------------------------------------------------------------------------
     def moves(self, item):
@@ -375,16 +414,17 @@ class Writer:
         meant = rendered(after)
         try:
             if before is None:
-                number = self.created(row, meant)
+                number, live = self.created(row, meant)
             else:
                 number, was = self.db.execute("SELECT number,blocked FROM items WHERE id=?", (row["item"],)).fetchone()
                 live = self.found_out(self.github.issue, number)
                 if live is None:
                     return self.changed_outside(row["item"], number, None, row)
                 if not same(live, meant):
-                    if not same(live, rendered(before)) and note["command"] != "restore":
+                    # What the record said last may be written over, and the one edit that the owner has ruled on.
+                    if not same(live, rendered(before)) and note.get("edit") != edit(seen(live)):
                         return self.changed_outside(row["item"], number, live, row)
-                    self.github.update(number, meant)
+                    self.github.update(number, {**meant, "labels": sorted({*meant["labels"], *others(live)})})
         except Away as error:
             self.db.execute("UPDATE journal SET result=? WHERE seq=?", (str(error), row["seq"]))
             return None
@@ -399,12 +439,14 @@ class Writer:
             self.db.execute("UPDATE journal SET result=? WHERE seq=?", (str(error), row["seq"]))
             return None
         except Refused as error:
-            said = f"the change is made, but its history couldn't be written: {error}"
+            said = unsaid(error)
         self.db.execute("BEGIN IMMEDIATE")
-        self.db.execute("INSERT INTO items(id,number,body,blocked) VALUES(?,?,?,NULL) ON CONFLICT(id) DO UPDATE SET body=excluded.body,blocked=NULL",
+        self.db.execute("INSERT INTO items(id,number,body,blocked) VALUES(?,?,?,NULL) ON CONFLICT(id) DO UPDATE SET body=excluded.body,blocked=NULL,found=NULL",
                         (row["item"], number, row["after"]))
         self.db.execute("UPDATE journal SET state='done',result=?,settled=? WHERE seq=?", (said, self.now(), row["seq"]))
         self.db.execute("COMMIT")
+        if before is None and live is not None and not same(live, meant):
+            self.changed_outside(row["item"], number, live)
         return None
 
     @staticmethod
@@ -417,15 +459,31 @@ class Writer:
             raise Away(str(error)) from None
 
     def created(self, row, meant):
-        """The issue's number. A creation without an answer is looked for before it is made again."""
+        """The issue's number, and the issue if it was there already. A creation without an answer is looked for
+        before it is made again, among all that the App has written here and the journal has no item for."""
         if row["tried"] is not None:
-            for found in self.found_out(self.github.items, LABEL):
-                if marker(row["item"], row["request"]) in (found.get("body") or ""):
-                    return found["number"]
+            known = {r["number"] for r in self.db.execute("SELECT number FROM items")}
+            marks = {marker(r["item"], r["request"]): r["seq"] for r in
+                     self.db.execute("SELECT seq,item,request FROM journal WHERE state='pending' AND before IS NULL")}
+            its, unknown = [], []
+            for issue in self.found_out(self.github.written):
+                if issue["number"] not in known:
+                    whose = [seq for mark, seq in marks.items() if mark in (issue.get("body") or "")]
+                    if row["seq"] in whose:
+                        its.append(issue)
+                    elif not whose:
+                        unknown.append(issue["number"])
+            if len(its) == 1:
+                return its[0]["number"], its[0]
+            if its:
+                raise Away("issues " + " and ".join(str(i["number"]) for i in its) + " are both this item's. The owner deletes one of them")
+            if unknown:  # it may be this one, and a second issue for the same item is one too many
+                raise Away(f"issue {min(unknown)} was opened by the work record and changed before it was confirmed, so nothing says whose "
+                           "it is. The owner undoes that change on GitHub, or deletes the issue")
             if self.now() - row["tried"] < CREATE_AGAIN_S:
                 raise Away("GitHub gave no answer to the creation of the issue")
         self.db.execute("UPDATE journal SET tried=? WHERE seq=?", (self.now(), row["seq"]))
-        return self.github.create(meant)
+        return self.github.create(meant), None
 
     def tell(self, number, mark, text_):
         """A line of the issue's history, once."""
@@ -436,40 +494,60 @@ class Writer:
     def changed_outside(self, item, number, live, row=None):
         """Somebody else wrote the issue. What it says is kept, the owner is told, and the item waits."""
         journal = json.loads(self.db.execute("SELECT body FROM items WHERE id=?", (item,)).fetchone()["body"])
+        found = live and seen(live)
         what = "gone" if live is None else ", ".join(differences(live, rendered(journal)))
         self.db.execute("BEGIN IMMEDIATE")
-        self.db.execute("UPDATE items SET blocked=? WHERE id=?", (what, item))
+        self.db.execute("UPDATE items SET blocked=?,found=? WHERE id=?", (what, canonical(found), item))
         if row is not None:
-            self.db.execute("UPDATE journal SET state='refused',result=?,settled=?,found=? WHERE seq=?",
-                            ("the tracking issue was changed outside the writer; the item waits for the owner", self.now(),
-                             canonical(live and seen(live)), row["seq"]))
+            self.db.execute("UPDATE journal SET state='refused',result=?,settled=? WHERE seq=?",
+                            (f"the tracking issue was changed outside the writer ({edit(found)}); the item waits for the owner", self.now(), row["seq"]))
         self.db.execute("COMMIT")
-        return what
 
     def reconcile(self):
         """Complete what is pending, then compare every open item's issue with the journal. For a timer.
 
-        An item that differs is blocked first and told of after, at every run until the owner has been told."""
+        An item that differs is blocked first and told of after, at every run until the owner has been told. One
+        that is blocked is looked at too: the owner rules on what the issue says now."""
         self.settle_all()
-        found = []
+        found = self.write_missing_history()
         for row in self.db.execute("SELECT * FROM items ORDER BY number").fetchall():
             item = json.loads(row["body"])
             if item["state"] == "CLOSED" or self.pending(item["id"]):
                 continue
             try:
-                if not row["blocked"]:
-                    live = self.github.issue(row["number"])
-                    if live is not None and same(live, rendered(item)):
-                        continue
-                    row = {**row, "blocked": self.changed_outside(item["id"], row["number"], live)}
-                if row["blocked"] != "gone":
-                    self.tell(row["number"], f"nostromo-outside: {item['id']} {item['revision']}",
-                              f"**This issue was changed outside the work record** ({row['blocked']}). {name(item['holder'])}'s work on it "
-                              "waits until the owner has ruled. The change isn't taken over: `restore` puts the record back.")
+                live = self.github.issue(row["number"])
+                if live is None or not same(live, rendered(item)):
+                    if not row["blocked"] or edit(json.loads(row["found"])) != edit(live and seen(live)):
+                        self.changed_outside(item["id"], row["number"], live)
+                        row = self.db.execute("SELECT * FROM items WHERE id=?", (item["id"],)).fetchone()
+                elif not row["blocked"]:
+                    continue  # and an edit that was undone still waits for the owner
+                if live is not None:
+                    code = edit(json.loads(row["found"]))
+                    self.tell(row["number"], f"nostromo-outside: {item['id']} {item['revision']} {code}",
+                              f"**This issue was changed outside the work record** ({row['blocked']}; edit `{code}`). {name(item['holder'])}'s work on "
+                              "it waits until the owner has ruled. The change isn't taken over: `restore` puts the record back.")
             except (Away, Refused) as error:
                 found.append({"item": item["id"], "failed": str(error)})
                 continue
-            found.append({"item": item["id"], "issue": row["number"], "changed_outside": row["blocked"]})
+            found.append({"item": item["id"], "issue": row["number"], "changed_outside": row["blocked"], "edit": edit(json.loads(row["found"]))})
+        return found
+
+    def write_missing_history(self):
+        """Changes that were made while GitHub refused the comment that tells of them. The ones it still refuses."""
+        found = []
+        for row in self.db.execute("SELECT j.*,i.number FROM journal j JOIN items i ON i.id=j.item WHERE j.state='done' "
+                                   "AND j.result IS NOT NULL ORDER BY j.seq").fetchall():
+            said = None
+            try:
+                self.tell(row["number"], f"nostromo-request: {row['request']}", history(json.loads(row["note"])))
+            except Refused as error:
+                said = unsaid(error)
+            except Away:
+                break
+            self.db.execute("UPDATE journal SET result=? WHERE seq=?", (said, row["seq"]))
+            if said:
+                found.append({"item": row["item"], "history_missing": said})
         return found
 
 
@@ -573,6 +651,35 @@ def differences(live, meant):
 
 def same(live, meant):
     return not differences(live, meant)
+
+
+def others(live):
+    """The labels that aren't the writer's. It leaves them where they are."""
+    labels = {label["name"] if isinstance(label, dict) else label for label in live.get("labels") or []}
+    return labels - set(seen(live)["labels"])
+
+
+def edit(found):
+    """A short name for exactly what an outside edit left behind, so that a ruling is about that and nothing else."""
+    return "gone" if found is None else digest(found)[:10]
+
+
+def edited(found, meant):
+    """What the edit took out (-) and put in (+), for the owner, with nothing in it that a terminal would act on."""
+    if found is None:
+        return ["the issue is gone"]
+    lines = [f"{sign} {k}: {one[k] if isinstance(one[k], str) else ', '.join(one[k])}"
+             for k in ("title", "state", "labels") if found[k] != meant[k] for sign, one in (("-", meant), ("+", found))]
+    for line in list(difflib.unified_diff(meant["body"].split("\n"), found["body"].split("\n"), n=0, lineterm=""))[2:]:
+        if not line.startswith("@@"):
+            lines.append(line[0] + " " + ("the hidden copy of the item" if line[1:].startswith("<!-- nostromo-work: ") else line[1:]))
+    more = [f"... and {len(lines) - 60} more lines. Read the issue"] if len(lines) > 60 else []
+    lines = [line if len(line) <= 400 else line[:400] + " ... (cut here; read the issue)" for line in lines[:60] + more]
+    return ["".join(c if c.isprintable() else "\ufffd" for c in line) for line in lines]
+
+
+def unsaid(error):
+    return f"the change is made, but its line in the issue's history is missing: {error}"
 
 
 def history(note):

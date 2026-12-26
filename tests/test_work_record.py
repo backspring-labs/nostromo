@@ -51,8 +51,8 @@ class GitHub:
     def issue(self, number):
         return self.read(self.issues.get(number))
 
-    def items(self, label):
-        return self.read([i for i in self.issues.values() if label in [x["name"] for x in i["labels"]]])
+    def written(self):
+        return self.read([i for i in self.issues.values()])
 
     def comments(self, number):
         return self.read([{"body": b} for b in self.said[number]])
@@ -128,8 +128,36 @@ class Work:
         self.to("parker", "REVIEW", item=item)
         self.do("dallas", "link", item, kind="review", to="https://github.com/backspring-labs/squad-ops/pull/9#pullrequestreview-1")
 
+    def ready_to_merge(self):
+        """A design that has come to the end of its review, held by Parker."""
+        self.opened(lane="a", holder="ripley")
+        self.to("ripley", "CONVERGING", "DESIGN_DRAFTING", "DALLAS_CHALLENGE")
+        self.to("dallas", "REVISION")
+        self.to("ripley", "PROPOSED", "OWNER_ACCEPTANCE")
+        self.to("owner", "ACCEPTED")
+        self.to("ripley", "PLANNING")
+        self.do("ripley", "assign", holder="parker", reason="The design is accepted.")
+        self.to("parker", "IMPLEMENTING", "VERIFYING")
+        self.do("parker", "link", kind="evidence", to=PROOF)
+        self.do("parker", "link", kind="pull_request", to=9)
+        self.to("parker", "REVIEW")
+        self.do("dallas", "link", kind="review", to=PROOF + "/review")
+        self.to("dallas", "READY_TO_MERGE")
+
     def issue(self, number=200):
         return self.github.issues[number]
+
+    def ruling(self, item="NW-1"):
+        """What the owner names to put the record back: the revision, and the edit as they have read it."""
+        now = self.now(item)
+        return {"item": item, "state": now["state"], "revision": now["revision"], "edit": now["edit"]}
+
+    def restore(self, item="NW-1", reason="It stays as it was."):
+        return self("owner", "restore", **self.ruling(item), reason=reason)
+
+    def edits(self):
+        """What the comparison finds, without the edits' codes."""
+        return [{k: v for k, v in one.items() if k != "edit"} for one in self.writer.reconcile()]
 
     def agrees(self, item="NW-1"):
         """The issue says what the journal says, and its history has every change once."""
@@ -153,7 +181,7 @@ def work(tmp_path):
 
 def test_a_finding_goes_from_its_opening_to_the_owners_acceptance(work):
     assert work("ripley", "open", **ITEM) == {"item": "NW-1", "issue": 200, "state": "FINDING", "holder": "parker", "revision": 1,
-                                              "confirmed": True, "replayed": False}
+                                              "confirmed": True, "replayed": False, "blocked_by_an_edit": None}
     work.reviewed()
     work.github.pulls[9] = True
     work.to("parker", "MERGED", "OBSERVING")
@@ -308,6 +336,55 @@ def test_nothing_goes_on_without_what_it_needs(work):
         work.to("parker", "MERGED")
     work.github.pulls[9] = True
     assert work.to("parker", "MERGED")["state"] == "MERGED"
+
+
+@pytest.mark.parametrize("lane", "ab")
+@pytest.mark.parametrize("blocked", [False, True])
+def test_a_pull_request_that_was_not_reviewed_takes_the_proof_back_also_while_the_item_is_blocked(work, lane, blocked):
+    """Review of #141 at b9ad8a1: blocked in review, the item kept the review of the first pull request for both."""
+    if lane == "b":
+        work.opened()
+        work.reviewed()
+    else:
+        work.ready_to_merge()
+    back = work.now()["state"]
+    if blocked:
+        work.to("mother", "BLOCKED", reason="The box is taken.")
+    work.do("parker", "link", kind="pull_request", to=10)
+    if blocked:
+        work.to("parker", back, reason="It is free.")
+    work.github.pulls.update({9: True, 10: True})
+    assert [link["kind"] for link in work.now()["links"] if link.get("earlier")] == ["evidence", "review"]
+    with pytest.raises(Refused, match="no evidence linked since the last change"):
+        work.to("parker", "MERGED")
+    work.do("parker", "link", kind="evidence", to=PROOF)
+    with pytest.raises(Refused, match="no review is linked since the last change by Dallas"):
+        work.to("parker", "MERGED")
+    work.do("dallas", "link", kind="review", to=PROOF)
+    assert work.to("parker", "MERGED")["state"] == "MERGED"
+
+
+@pytest.mark.parametrize("state", ["MERGED", "OBSERVING"])
+@pytest.mark.parametrize("blocked", [False, True])
+def test_what_was_merged_is_what_is_accepted(work, state, blocked):
+    """Nobody can add a pull request to it afterwards, the owner included: it would be accepted unreviewed."""
+    work.opened()
+    work.reviewed()
+    work.github.pulls[9] = True
+    work.to("parker", *["MERGED", "OBSERVING"][:1 + (state == "OBSERVING")])
+    if blocked:
+        work.to("mother", "BLOCKED", reason="Waiting for the deploy.")
+    for merged in (False, True):
+        work.github.pulls[10] = merged
+        for caller in ("parker", "mother", "owner"):
+            with pytest.raises(Refused, match="Another pull request is another item's"):
+                work.do(caller, "link", kind="pull_request", to=10)
+    work.do("mother", "link", kind="evidence", to=PROOF + "/observed")
+    if blocked:
+        work.to("parker", state, reason="It is deployed.")
+    if state == "MERGED":
+        work.to("parker", "OBSERVING")
+    assert work.to("owner", "CLOSED")["outcome"] == "accepted" and [link["to"] for link in work.now()["links"] if link["kind"] == "pull_request"] == [9]
 
 
 def test_after_a_change_the_review_and_the_evidence_are_done_again(work):
@@ -504,6 +581,24 @@ def test_a_finding_keeps_its_holder_until_it_is_proved(work):
     assert work.do("owner", "assign", holder="ash", reason="Ruled.")["holder"] == "ash"
 
 
+@pytest.mark.parametrize("blocked", [False, True])
+def test_a_finding_keeps_its_holder_while_a_wrong_premise_has_stopped_it(work, blocked):
+    """Review of #141 at b9ad8a1: Ripley could hand it on from ESCALATED, and send it back to be investigated."""
+    work.opened()
+    work.to("parker", "INVESTIGATING", "DIAGNOSED", "FIX_FRAMED", "IMPLEMENTING")
+    work.to("parker", "ESCALATED", reason="The premise was wrong.")
+    if blocked:
+        work.to("mother", "BLOCKED", reason="Waiting.")
+    with pytest.raises(Refused, match=r"an item keeps its holder \(ESCALATED\)"):
+        work.do("ripley", "assign", holder="ash", reason="Faster.")
+    if blocked:
+        work.to("ripley", "ESCALATED", reason="Going on.")
+    assert work.to("ripley", "INVESTIGATING", reason="Again.")["holder"] == "parker"
+    work.to("parker", "DIAGNOSED", "FIX_FRAMED", "IMPLEMENTING")
+    work.to("parker", "ESCALATED", reason="It is wrong again.")
+    assert work.do("owner", "assign", holder="ash", reason="Ruled.")["holder"] == "ash"
+
+
 # ---- 6. a duplicate or replayed request, and two at once --------------------------------------------
 
 def test_the_same_request_twice_is_done_once(work):
@@ -548,16 +643,16 @@ def test_an_edit_outside_the_writer_stops_the_item_until_the_owner_rules(work, f
     work.opened()
     EDITS[field](work.issue())
     edited = copy.deepcopy(work.issue())
-    assert work.writer.reconcile() == [{"item": "NW-1", "issue": 200, "changed_outside": field}]
-    assert f"changed outside the work record** ({field})" in work.github.said[200][-1] and work.issue() == edited
+    assert work.edits() == [{"item": "NW-1", "issue": 200, "changed_outside": field}]
+    assert f"changed outside the work record** ({field}; edit `{work.now()['edit']}`)" in work.github.said[200][-1] and work.issue() == edited
     said = len(work.github.said[200])
     assert work.writer.reconcile() and len(work.github.said[200]) == said  # told once
     for caller in ("parker", "owner"):
         with pytest.raises(Refused, match="changed outside the writer"):
             work.to(caller, "INVESTIGATING")
     with pytest.raises(Refused, match="only the owner rules"):
-        work("ripley", "restore", item="NW-1", reason="It was me.")
-    work("owner", "restore", item="NW-1", reason="It stays as it was.")
+        work("ripley", "restore", **work.ruling(), reason="It was me.")
+    work.restore()
     assert work.agrees() and work.writer.reconcile() == []
     assert work.to("parker", "INVESTIGATING")["state"] == "INVESTIGATING"
     assert work.to("parker", "INVESTIGATING", item="NW-2")["state"] == "INVESTIGATING"  # the other item never waited
@@ -569,7 +664,7 @@ def test_an_edit_that_the_next_change_finds_is_never_written_over(work):
     with pytest.raises(Refused, match="changed outside the writer"):
         work.to("parker", "INVESTIGATING")
     assert "one minute" in work.issue()["body"] and work.now()["state"] == "FINDING" and work.now()["blocked_by_an_edit"] == "body"
-    assert "one minute" in work.writer.db.execute("SELECT found FROM journal WHERE state='refused'").fetchone()[0]
+    assert "one minute" in work.writer.db.execute("SELECT found FROM items").fetchone()[0]
     assert work.writer.reconcile()[0]["changed_outside"] == "body" and "changed outside" in work.github.said[200][-1]
 
 
@@ -582,16 +677,18 @@ def test_an_edit_that_somebody_undoes_still_waits_for_the_owner(work):
     assert work.writer.reconcile()[0]["changed_outside"] == "body"
     with pytest.raises(Refused, match="changed outside the writer"):
         work.to("parker", "INVESTIGATING")
-    work("owner", "restore", item="NW-1", reason="It is as it was.")
+    work.restore()
     assert work.to("parker", "INVESTIGATING")
 
 
 def test_an_issue_that_is_gone_stops_its_item(work):
     work.opened()
     kept = work.github.issues.pop(200)
-    assert work.writer.reconcile() == [{"item": "NW-1", "issue": 200, "changed_outside": "gone"}]
+    assert work.writer.reconcile() == [{"item": "NW-1", "issue": 200, "changed_outside": "gone", "edit": "gone"}]
+    with pytest.raises(Refused, match="nothing to put the record back on"):
+        work("owner", "restore", "back", **work.ruling(), reason="It is back.")
     work.github.issues[200] = kept
-    work("owner", "restore", item="NW-1", reason="It is back.")
+    assert work("owner", "restore", "back", **work.ruling(), reason="It is back.")["confirmed"]  # the same command, now that it can be done
     assert work.writer.reconcile() == []
 
 
@@ -601,6 +698,109 @@ def test_other_labels_and_comments_are_anybodys(work):
     work.issue()["body"] = work.issue()["body"].replace("\n", "\r\n") + "\n"  # as GitHub's own editor saves it
     work.github.said[200].append("Looks good.")
     assert work.writer.reconcile() == [] and work.to("parker", "INVESTIGATING")
+    EDITS["labels"](work.issue())
+    work.writer.reconcile()
+    work.restore()
+    # The writer changes its own labels, and leaves the other where it is.
+    assert {x["name"] for x in work.issue()["labels"]} == {LABEL, "lane-b", "state:INVESTIGATING", "question"}
+
+
+# ---- a ruling is about the edit that the owner has read (review of #141 at b9ad8a1) -------------------
+
+def test_a_restore_that_waited_writes_over_no_later_edit(work):
+    work.opened()
+    EDITS["body"](work.issue())
+    work.writer.reconcile()
+    first = work.now()["edit"]
+    work.github.faults[work.github.writes + 1] = "before", Away("GitHub answered 503")
+    assert not work.restore()["confirmed"]
+    EDITS["title"](work.issue())
+    edited = copy.deepcopy(work.issue())
+    work.writer.settle_all()
+    now = work.now()
+    assert work.issue() == edited and now["blocked_by_an_edit"] == "title, body" and now["edit"] != first and now["confirmed"]
+    with pytest.raises(Refused, match=f"changed outside the writer \\({now['edit']}\\)"):
+        work("owner", "restore", f"r{work.n}", item="NW-1", state="FINDING", revision=1, edit=first, reason="It stays as it was.")
+    work.restore()  # another decision, about what it says now
+    assert work.agrees() and work.writer.reconcile() == []
+
+
+@pytest.mark.parametrize("known", [True, False], ids=["and the writer has seen it", "since the last comparison"])
+def test_a_ruling_on_an_edit_that_another_has_replaced_is_refused(work, known):
+    work.opened()
+    EDITS["body"](work.issue())
+    work.writer.reconcile()
+    ruling = work.ruling()
+    EDITS["title"](work.issue())
+    if known:
+        assert work.writer.reconcile()[0]["changed_outside"] == "title, body"
+        assert "(title, body; edit `" in work.github.said[200][-1]  # the owner is told of this one too
+    edited, writes = copy.deepcopy(work.issue()), work.github.writes
+    with pytest.raises(Refused, match="the outside change that waits for the owner is (?!%s)" % ruling["edit"]):
+        work("owner", "restore", **ruling, reason="It stays as it was.")
+    assert work.issue() == edited and work.github.writes == writes
+    assert work.now()["edit"] != ruling["edit"] and work.restore()["confirmed"]
+
+
+def test_a_ruling_names_the_revision_too(work):
+    work.opened()
+    work.to("parker", "INVESTIGATING")
+    EDITS["body"](work.issue())
+    work.writer.reconcile()
+    for wrong in ({"revision": 1}, {"state": "FINDING"}, {"revision": True}, {"revision": "2"}):
+        with pytest.raises(Refused, match="is in INVESTIGATING at revision 2 now"):
+            work("owner", "restore", **{**work.ruling(), **wrong}, reason="r")
+    with pytest.raises(Refused, match="missing: edit, revision, state"):
+        work("owner", "restore", item="NW-1", reason="r")
+
+
+def test_the_same_ruling_sent_twice_is_one_and_covers_no_later_edit(work):
+    work.opened()
+    EDITS["body"](work.issue())
+    work.writer.reconcile()
+    ruling = work.ruling()
+    assert work("owner", "restore", "one", **ruling, reason="r")["confirmed"]
+    EDITS["title"](work.issue())
+    work.writer.reconcile()
+    again = work("owner", "restore", "one", **ruling, reason="r")
+    assert again["replayed"] and again["blocked_by_an_edit"] == "title" and work.issue()["title"] == "Something else"
+    with pytest.raises(Refused, match="is in FINDING at revision 2 now"):
+        work("owner", "restore", "two", **ruling, reason="r")
+
+
+def test_one_ruling_at_a_time(work):
+    work.opened()
+    EDITS["body"](work.issue())
+    work.writer.reconcile()
+    ruling = work.ruling()
+    work.github.faults[work.github.writes + 1] = "before", Away("GitHub answered 503")
+    assert not work("owner", "restore", **ruling, reason="r")["confirmed"]
+    work.github.down = True
+    with pytest.raises(Refused, match="isn't confirmed on GitHub yet"):
+        work("owner", "restore", **ruling, reason="another")
+
+
+def test_the_owner_reads_what_an_edit_changed_and_the_crew_only_that_there_is_one(work):
+    work.opened()
+    for edit in EDITS.values():
+        edit(work.issue())
+    work.issue()["title"] = "\x1b[2Jcleared"
+    work.issue()["body"] = work.issue()["body"].replace('"revision":1', '"revision":7')
+    work.writer.reconcile()
+    crew, owner = work.now(), work.writer.handle("owner", {"command": "show", "args": {"item": "NW-1"}})
+    assert "edited" not in crew and crew["edit"] == owner["edit"]
+    assert owner["edited"] == [
+        "- title: [NW-1] Keep the lease alive", "+ title: \ufffd[2Jcleared", "- state: open", "+ state: closed",
+        "- labels: crew-item, lane-b, state:FINDING", "+ labels: crew-item, lane-b, state:CLOSED, state:FINDING",
+        "- - A gate of ten minutes keeps its lease.", "+ - A gate of one minute keeps its lease.", "- the hidden copy of the item", "+ the hidden copy of the item"]
+    work.issue()["body"] = work.issue()["body"].replace("one minute", "one minute" + "y" * 500)
+    work.writer.reconcile()
+    shown = work.writer.handle("owner", {"command": "show", "args": {"item": "NW-1"}})["edited"]
+    assert any(line.startswith("+ - A gate of one minuteyyy") and line.endswith("yyy ... (cut here; read the issue)") for line in shown)
+    work.issue()["body"] = "x\n" * 500
+    work.writer.reconcile()
+    shown = work.writer.handle("owner", {"command": "show", "args": {"item": "NW-1"}})["edited"]
+    assert len(shown) == 61 and shown[-1].endswith("more lines. Read the issue")
 
 
 def test_no_request_can_pass_for_the_notice_of_an_outside_edit(work):
@@ -650,6 +850,107 @@ def test_a_creation_without_an_answer_is_not_made_again_at_once(work):
     assert not work("ripley", "open", "cut", **ITEM)["confirmed"] and work.github.issues == {}
     work.clock += 1
     assert work("ripley", "open", "cut", **ITEM)["confirmed"] and len(work.github.issues) == 1
+
+
+def lost_creation(work, rid="cut"):
+    """GitHub made the issue, and its answer was lost."""
+    work.github.faults[work.github.writes + 1] = "after", Away("no answer from GitHub (TimeoutError)")
+    assert not work("ripley", "open", rid, **ITEM)["confirmed"]
+
+
+@pytest.mark.parametrize("field", EDITS)
+def test_a_lost_creation_is_found_whatever_was_done_to_it(work, field):
+    """Review of #141 at b9ad8a1: with its label taken off, it wasn't found, and a second issue was opened."""
+    lost_creation(work)
+    EDITS[field](work.issue())
+    work.issue()["labels"] = []
+    edited = copy.deepcopy(work.issue())
+    work.clock += CREATE_AGAIN_S
+    answer = work("ripley", "open", "cut", **ITEM)
+    assert answer["issue"] == 200 and list(work.github.issues) == [200] and work.issue() == edited
+    assert "labels" in answer["blocked_by_an_edit"]
+    with pytest.raises(Refused, match="changed outside the writer"):
+        work.to("parker", "INVESTIGATING")
+    work.restore()
+    assert work.agrees() and work.to("parker", "INVESTIGATING")
+
+
+@pytest.mark.parametrize("ruling", ["deletes it", "undoes the change"])
+def test_a_lost_creation_that_says_nothing_any_more_waits_for_the_owner(work, ruling):
+    lost_creation(work)
+    as_it_was = copy.deepcopy(work.issue())
+    work.issue()["body"] = "Nothing."
+    for later in (0, CREATE_AGAIN_S, 9 * CREATE_AGAIN_S):
+        work.clock += later
+        answer = work("ripley", "open", "cut", **ITEM)
+        assert not answer["confirmed"] and "issue 200 was opened by the work record and changed before it was confirmed" in answer["waiting"]
+    assert list(work.github.issues) == [200] and work.issue()["body"] == "Nothing."
+    (listed,) = work.writer.handle("mother", {"command": "list", "args": {}})
+    assert (listed["item"], listed["issue"], listed["confirmed"]) == ("NW-1", None, False) and "The owner undoes that change" in listed["waiting"]
+    with pytest.raises(Refused, match="its opening isn't confirmed: issue 200"):
+        work.now()
+    if ruling == "deletes it":
+        del work.github.issues[200]
+    else:
+        work.github.issues[200] = as_it_was
+    assert work("ripley", "open", "cut", **ITEM)["confirmed"] and len(work.github.issues) == 1 and work.agrees()
+
+
+def test_another_items_lost_creation_is_not_taken_for_this_one(work, monkeypatch):
+    def away():
+        raise Away("GitHub answered 503")
+    with monkeypatch.context() as m:
+        m.setattr(work.github, "written", away)
+        lost_creation(work, "one")
+        lost_creation(work, "two")
+    assert [work("ripley", "open", rid, **ITEM)["issue"] for rid in ("two", "one")] == [201, 200]
+    lost_creation(work, "three")  # the two are known now
+    assert work("ripley", "open", "three", **ITEM)["issue"] == 202 and len(work.github.issues) == 3 and work.writer.reconcile() == []
+
+
+def test_a_creation_that_never_arrived_is_made_again_beside_known_issues_and_another_lost_one(work, monkeypatch):
+    work.opened()
+    work.to("parker", "INVESTIGATING")
+
+    def away():
+        raise Away("GitHub answered 503")
+    with monkeypatch.context() as m:
+        m.setattr(work.github, "written", away)
+        lost_creation(work, "arrived")
+        work.github.faults[work.github.writes + 1] = "before", Away("no answer from GitHub (TimeoutError)")
+        assert not work("ripley", "open", "never", **ITEM)["confirmed"]
+    work.clock += CREATE_AGAIN_S
+    assert [work("ripley", "open", rid, **ITEM)["issue"] for rid in ("never", "arrived")] == [202, 201] and work.writer.reconcile() == []
+
+
+def test_two_issues_of_one_item_wait_for_the_owner(work):
+    lost_creation(work)
+    work.github.issues[201] = {**copy.deepcopy(work.issue()), "number": 201}
+    work.github.said[201] = []
+    assert "issues 200 and 201 are both this item's" in work("ripley", "open", "cut", **ITEM)["waiting"]
+    del work.github.issues[201]
+    assert work("ripley", "open", "cut", **ITEM)["issue"] == 200
+
+
+def test_a_change_whose_history_github_refuses_is_made_and_says_so_until_it_is_written(work):
+    """Review of #141 at b9ad8a1: the caller was told of a success, and nobody of the missing line."""
+    work.opened()
+    work.github.faults[work.github.writes + 2] = "before", Refused("GitHub refused the writer's request (HTTP 403)")
+    now = {"item": "NW-1", "state": "FINDING", "revision": 1}
+    for replayed in (False, True):
+        answer = work("ripley", "amend", "a", **now, change={"scope": "Another."}, reason="The plan changed.")
+        assert answer["confirmed"] and answer["replayed"] is replayed and "history is missing: GitHub refused" in answer["history_missing"]
+    (listed,) = work.writer.handle("mother", {"command": "list", "args": {}})
+    assert work.now()["scope"] == "Another." and work.now()["history_missing"] == listed["history_missing"] == 1 and len(work.github.said[200]) == 1
+    # It is tried again at every comparison, and other changes go on.
+    work.github.faults[work.github.writes + 1] = "before", Refused("GitHub refused the writer's request (HTTP 403)")
+    assert work.writer.reconcile() == [{"item": "NW-1", "history_missing": answer["history_missing"]}]
+    assert work.to("parker", "INVESTIGATING")["confirmed"]
+    work.github.faults[work.github.writes + 1] = "after", Away("no answer from GitHub (TimeoutError)")
+    assert work.writer.reconcile() == [] and work.now()["history_missing"] == 1
+    assert work.writer.reconcile() == [] and work.now()["history_missing"] == 0 and work.agrees()
+    assert "**scope before:**" in work.github.said[200][-1] and "> The plan changed." in work.github.said[200][-1]
+    assert "history_missing" not in work("ripley", "amend", "a", **now, change={"scope": "Another."}, reason="The plan changed.")
 
 
 def test_what_github_refuses_is_taken_back(work):
@@ -703,7 +1004,7 @@ def test_an_edit_during_an_outage_wins_over_the_change_that_waited(work):
     work.to("parker", "INVESTIGATING")
     work.github.down = False
     EDITS["body"](work.issue())
-    assert work.writer.reconcile() == [{"item": "NW-1", "issue": 200, "changed_outside": "body"}] and work.now()["state"] == "FINDING"
+    assert work.edits() == [{"item": "NW-1", "issue": 200, "changed_outside": "body"}] and work.now()["state"] == "FINDING"
 
 
 # ---- what is written on a public repository ---------------------------------------------------------
