@@ -54,6 +54,15 @@ fi
 
 if [[ -d "$DEST/.git" ]]; then
   echo "provision-clone: $DEST already exists"
+  # Nothing else brings it up to date. On 2026-12-26 three roles' clones were from 5 October, and git said
+  # nothing about it, because nobody had fetched. Only a clean main is moved: any other checkout is work.
+  git -C "$DEST" fetch --quiet origin main || die "main couldn't be fetched from $(git -C "$DEST" remote get-url origin)"
+  if [[ "$(git -C "$DEST" rev-parse --abbrev-ref HEAD)" == main && -z "$(git -C "$DEST" status --porcelain)" ]]; then
+    git -C "$DEST" merge --quiet --ff-only FETCH_HEAD || die "$DEST's main has commits of its own"
+  else
+    behind="$(git -C "$DEST" rev-list --count HEAD..FETCH_HEAD)"
+    [[ "$behind" == 0 ]] || echo "provision-clone: THIS CHECKOUT IS BEHIND: it lacks $behind commit(s) of main, and it isn't a clean main, so it stays as it is"
+  fi
 else
   install -d -m 700 "$(dirname "$DEST")"
   echo "provision-clone: cloning $UPSTREAM → $DEST"

@@ -39,7 +39,8 @@ As the role, and again whenever squad-ops changes its requirements:
 ```
 
 It makes the clone if there is none, the virtual environment at CI's own versions, and Lune, which
-squad-ops's Luau tests run under. It doesn't move an existing clone to the newest `main`.
+squad-ops's Luau tests run under. An existing clone on a clean `main` is brought up to date first. Any
+other checkout is somebody's work: it stays as it is, and the script says how many commits it lacks.
 
 ## The whole regression
 
@@ -80,10 +81,12 @@ Each engineering rung's record takes one line from its result.
 
 | Date and time (ET) | Release commit | Result |
 |---|---|---|
+| 2026-12-26, 17:46 | `6b85fca` | All 105 checks passed, 15 in each of the seven accounts. `parker`, `brett` and `ripley` are in no group but their own and `nostromo` |
 
 ## Measured
 
 | What | Where | Result |
 |---|---|---|
 | The regression, `-n 4`, at squad-ops `45b53d9a2` | the Spark, by the squad-ops session, 2026-12-26 | 24,851 passed, 14 skipped, 14 min 4 s. Memory peak 3.7 GB with the page cache, under a 4 GB limit |
+| A process ended for memory, in a unit limited to 80 MB | the Spark, 2026-12-26 | With systemd's default the whole unit was stopped. With `OOMPolicy=continue` it went on |
 @@mine@@

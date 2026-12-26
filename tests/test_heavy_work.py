@@ -171,6 +171,41 @@ def test_no_command_is_a_mistake_and_not_a_refusal(tmp_path, clone):
     assert run(tmp_path, clone, FREE).returncode == 64
 
 
+# ---- the clone ---------------------------------------------------------------------------------
+
+def provision(tmp_path, clone):
+    """provision-clone.sh on a clone that is there, without the Python environment: that needs the network."""
+    script = (ROOT / "infrastructure/spark/bin/provision-clone.sh").read_text()
+    script = script.replace("source /opt/nostromo/runtime/env.sh", ":").replace('ROLE="$(id -un)"', "ROLE=parker")
+    env = {"PATH": os.environ["PATH"], "HOME": str(tmp_path), "GIT_CONFIG_GLOBAL": "/dev/null", "NOSTROMO_REPO": str(ROOT),
+           "SQUADOPS_DEST": str(clone), "NOSTROMO_SKIP_VENV": "1"}
+    return subprocess.run(["bash", "-c", script], cwd=tmp_path, env=env, capture_output=True, text=True, timeout=60)
+
+
+def test_a_clean_main_is_brought_up_to_date(tmp_path, clone):
+    git(tmp_path / "origin", "commit", "-q", "--allow-empty", "-m", "newer")
+    done = provision(tmp_path, clone)
+    assert git(clone, "rev-parse", "HEAD") == git(tmp_path / "origin", "rev-parse", "HEAD") and "BEHIND" not in done.stdout
+
+
+@pytest.mark.parametrize("work", ["a branch", "a changed file"])
+def test_somebodys_work_is_left_alone_and_told_that_it_is_behind(tmp_path, clone, work):
+    if work == "a branch":
+        git(clone, "checkout", "-q", "-b", "nostromo/parker/x")
+    else:
+        (clone / "new").write_text("x")
+    before = git(clone, "rev-parse", "HEAD")
+    git(tmp_path / "origin", "commit", "-q", "--allow-empty", "-m", "newer")
+    done = provision(tmp_path, clone)
+    assert git(clone, "rev-parse", "HEAD") == before and "lacks 1 commit(s) of main" in done.stdout
+
+
+def test_a_clone_that_cannot_ask_for_main_is_no_ready_clone(tmp_path, clone):
+    git(clone, "remote", "set-url", "origin", str(tmp_path / "gone"))
+    done = provision(tmp_path, clone)
+    assert done.returncode == 1 and "main couldn't be fetched" in done.stderr
+
+
 # ---- what the roles are told, and what the unit does ------------------------------------------
 
 COMMAND = "/opt/nostromo/current/infrastructure/spark/bin/run-heavy ./scripts/dev/run_regression_tests.sh -n 3"
