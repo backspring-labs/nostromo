@@ -1,0 +1,296 @@
+"""A message of the owner's that a role read and never answered (#146): comms-watch's own tick, with only its
+reads and posts replaced. The messages have the shape that `buzz messages get` prints (buzz-cli, cc28660)."""
+import json
+
+import pytest
+from test_comms_watch import T0, cw, ping, progress
+
+OWNER, KEYS, _, _ = cw.crew()
+CHANNELS = cw.readable_channels()
+HOME = cw.channel("nostromo")
+DEV = cw.channel("squadops-dev")
+ELSEWHERE = "99999999-9999-4999-8999-999999999999"
+
+
+def begins(ts):
+    return [(ts, f"DEBUG buzz_acp: admitted event — resolved session scope channel_id={HOME} scope=thread:e", f"{ts}a"),
+            (ts, f"DEBUG buzz_acp: agent_claimed agent=0 channel={HOME} scope=thread:e affinity_hit=true", f"{ts}c"),
+            (ts, "DEBUG buzz_acp: dispatch_pending dispatched=1 queue_depth=0", f"{ts}d")]
+
+
+def ends(ts, how="ok"):
+    return [(ts, f'DEBUG buzz_acp: agent_returned agent=0 outcome="{how}"', f"{ts}r"),
+            (ts, "DEBUG buzz_acp: dispatch_pending dispatched=0 queue_depth=0", f"{ts}e")]
+
+
+class Crew:
+    def __init__(self, monkeypatch, folder):
+        self.events, self.rows, self.lines, self.buzz_up, self.asked_for = [], [], {}, True, []
+        self.units = {role: ({"enabled": True, "active": True, "paused": None}, T0, "inv") for role in KEYS}
+        self.posted, self.now, self.path = [], T0, folder / "watch.json"
+        monkeypatch.setattr(cw, "STATE", folder)
+        monkeypatch.setattr(cw, "UNSAVED", {"state": None, "error": None})
+        monkeypatch.setattr(cw, "unit_status", lambda role, local: self.units[role])
+        monkeypatch.setattr(cw, "relay_rows", lambda keys: [r for r in self.rows if r["received"] <= self.now and r["recipient"] in keys])
+        monkeypatch.setattr(cw, "read_journal", self.journal)
+        monkeypatch.setattr(cw, "buzz", self.buzz)
+        monkeypatch.setattr(cw, "post_ntfy", lambda text: None)
+
+    def journal(self, role, tracker, started, invocation):
+        after = tracker["heard"] if tracker and "heard" in tracker else 0
+        lines = [ping(self.now), *self.lines.get(role, [])]
+        return sorted((line for line in lines if after < line[0] <= self.now), key=lambda line: line[0])
+
+    def buzz(self, arguments, text=None):
+        if not self.buzz_up:
+            raise RuntimeError("Buzz answered 2: relay unreachable")
+        if arguments[0] == "send":
+            assert arguments[1:] == ["--channel", HOME, "--mention", OWNER, "--content", "-"]
+            self.posted.append(text)
+            return json.dumps({"accepted": True, "event_id": "f" * 64})
+        assert arguments[0] == "get" and arguments[1] == "--channel" and arguments[3] == "--since" and arguments[5:] == ["--limit", "200"]
+        self.asked_for.append(arguments[2])
+        return json.dumps([e for e in self.events if e["channel"] == arguments[2] and int(arguments[4]) <= e["created_at"] <= self.now])
+
+    def until(self, at):
+        """One tick a minute. What was posted meanwhile."""
+        before = len(self.posted)
+        while self.now + 60 <= T0 + at:
+            self.now += 60
+            state = cw.tick(self.now, write=True)
+            for rec in state["roles"].values():  # as the journal's cursor does
+                if rec["tracker"]:
+                    rec["tracker"]["heard"] = self.now
+            cw.save(self.path, state)
+        return self.posted[before:]
+
+    def says(self, author, at, content="Fine.", thread=None, channel=HOME, to=(), clock=0):
+        number = f"{len(self.events) + 1:064x}"
+        self.events.append({"id": number, "pubkey": author, "kind": 9, "content": content, "created_at": int(T0 + at + clock), "channel": channel,
+                            "tags": [["h", channel], *([["e", thread, "", "reply"]] if thread else []), *[["p", KEYS[r]] for r in to], ["auth", OWNER]]})
+        self.rows += [{"recipient": KEYS[r], "author": author, "id": number, "received": T0 + at + 0.2, "channel": channel} for r in to]
+        return number
+
+    def works(self, role, start, end, how="ok"):
+        self.lines.setdefault(role, []).extend([*begins(T0 + start), *ends(T0 + end, how)])
+
+
+@pytest.fixture
+def crew(monkeypatch, tmp_path):
+    c = Crew(monkeypatch, tmp_path)
+    c.until(60)  # the first run
+    return c
+
+
+# ---- what happened on 2026-12-26 ---------------------------------------------------------------------------------
+def test_two_roles_that_end_with_an_empty_answer_are_told_of_once_in_one_notice(crew):
+    first = crew.says(OWNER, 70, "Roll call.", to=("ripley", "parker", "dallas"))
+    for role, end in (("ripley", 75), ("parker", 75), ("dallas", 77)):
+        crew.works(role, 70, end)
+        crew.says(KEYS[role], end - 1, "I'm here.", thread=first)
+    assert crew.until(420) == []
+    again = crew.says(OWNER, 430, "Roll call. Please reply once in this thread.", thread=first, to=("ripley", "parker", "dallas"))
+    crew.works("ripley", 430, 434)
+    crew.works("parker", 430, 432)
+    crew.works("dallas", 430, 437)
+    crew.says(KEYS["dallas"], 435, "My earlier line is the same answer.", thread=first)
+    assert crew.until(600) == []  # not before three minutes have gone by
+    told, = crew.until(660)
+    assert told == (f"[comms-watch, automated] Ripley and Parker posted nothing in answer to your message of {cw.et(T0 + 430.2)} in #nostromo, and nothing "
+                    f"of theirs is running or waiting. If it needs an answer, ask again there: buzz://message?channel={HOME}&id={again}&thread={first}")
+    assert crew.until(9000) == [] and cw.load(crew.path)["roles"]["ripley"]["incident"] is None
+
+
+def test_an_answer_that_was_written_and_never_sent_is_told_of(crew):
+    asked = crew.says(OWNER, 70, "Use no tools.", to=("ash",))
+    crew.works("ash", 70, 75)
+    told, = crew.until(300)
+    assert told.startswith("[comms-watch, automated] Ash posted nothing") and told.endswith(f"&id={asked}&thread={asked}")
+
+
+# ---- what is an answer -------------------------------------------------------------------------------------------------
+@pytest.mark.parametrize("where", ["in the thread", "at the top of the channel"])
+def test_a_post_of_the_roles_own_is_an_answer(crew, where):
+    asked = crew.says(OWNER, 70, to=("ripley",))
+    crew.works("ripley", 70, 80)
+    crew.says(KEYS["ripley"], 78, thread=asked if where == "in the thread" else None)
+    assert crew.until(1200) == []
+
+
+def test_an_answer_to_the_threads_root_answers_a_message_inside_it(crew):
+    root = crew.says(OWNER, 20)
+    crew.says(OWNER, 70, thread=root, to=("ripley",))
+    crew.works("ripley", 70, 80)
+    crew.says(KEYS["ripley"], 78, thread=root)
+    assert crew.until(1200) == []
+
+
+@pytest.mark.parametrize("wrong", ["another thread", "another role", "before", "another channel"])
+def test_other_posts_are_no_answer(crew, wrong):
+    other = crew.says(OWNER, 65)
+    crew.works("ripley", 66, 75)
+    if wrong == "before":
+        root = other
+        crew.says(KEYS["ripley"], 74, thread=root)
+        crew.says(OWNER, 90, thread=root, to=("ripley",))
+    else:
+        root = crew.says(OWNER, 90, to=("ripley",))
+        crew.says(KEYS["dallas" if wrong == "another role" else "ripley"], 98, thread=other if wrong == "another thread" else root,
+                  channel=DEV if wrong == "another channel" else HOME)
+    crew.works("ripley", 90, 100)
+    assert len(crew.until(1200)) == 1
+
+
+def test_a_programs_post_with_mothers_key_is_not_her_answer(crew):
+    asked = crew.says(OWNER, 70, to=("mother",))
+    crew.works("mother", 70, 80)
+    crew.says(KEYS["mother"], 100, "Campaign 2: the squad is building.", thread=asked)
+    told, = crew.until(1200)
+    assert "Mother posted nothing" in told
+
+
+@pytest.mark.parametrize("answers", [True, False])
+@pytest.mark.parametrize("ahead", [-200, 200])
+def test_the_owners_clock_does_not_matter(crew, ahead, answers):
+    asked = crew.says(OWNER, 300, to=("ripley",), clock=ahead)
+    crew.works("ripley", 300, 310)
+    if answers:
+        crew.says(KEYS["ripley"], 308, thread=asked)
+    assert len(crew.until(1200)) == (0 if answers else 1)
+
+
+def test_each_of_two_messages_far_apart_is_judged(crew):
+    crew.says(OWNER, 70, "First.", to=("ripley",))
+    crew.lines["ripley"] = [*begins(T0 + 70), *[progress(T0 + at) for at in range(100, 900, 60)], *ends(T0 + 910)]
+    crew.says(OWNER, 800, "Second.", to=("ripley",))
+    crew.lines["ripley"] += [*begins(T0 + 911), *ends(T0 + 920)]
+    first, = crew.until(960)
+    second, = crew.until(1020)
+    assert cw.et(T0 + 70.2) in first and cw.et(T0 + 800.2) in second
+
+
+# ---- when nothing is told ---------------------------------------------------------------------------------------------------
+def test_a_role_that_still_works_is_left_alone_until_it_is_idle(crew):
+    crew.says(OWNER, 70, to=("ripley",))
+    crew.lines["ripley"] = [*begins(T0 + 70), *[progress(T0 + at) for at in range(100, 1500, 60)], *ends(T0 + 1510)]
+    assert crew.until(1500) == [] and len(crew.until(1560)) == 1
+
+
+def test_a_role_that_is_down_is_told_of_as_down_and_not_as_silent(crew):
+    crew.says(OWNER, 70, to=("ripley",))
+    crew.until(120)
+    crew.units["ripley"] = ({"enabled": True, "active": False, "paused": None}, None, "")
+    told = crew.until(600)
+    assert len(told) == 1 and "Ripley" not in told[0] and "ripley is unreachable" in told[0]
+
+
+def test_a_role_that_never_got_it_is_told_of_as_not_receiving_only(crew):
+    crew.says(OWNER, 70, to=("ripley",))
+    told = crew.until(900)
+    assert len(told) == 1 and "ripley is not receiving events" in told[0]
+
+
+def test_while_a_roles_journal_cannot_be_read_nothing_is_said_of_it(crew, monkeypatch):
+    crew.says(OWNER, 70, to=("ripley",))
+    crew.works("ripley", 70, 90)
+    crew.until(120)
+    crew.says(OWNER, 125, to=("ripley",))
+    monkeypatch.setattr(cw, "read_journal", lambda role, *rest: None if role == "ripley" else crew.journal(role, *rest))
+    assert crew.until(600) == []
+
+
+def test_a_message_lost_in_a_restart_is_told_of(crew):
+    crew.says(OWNER, 70, to=("ripley",))
+    crew.lines["ripley"] = begins(T0 + 70)
+    crew.until(120)
+    crew.units["ripley"] = ({"enabled": True, "active": True, "paused": None}, T0 + 130, "inv-2")
+    crew.lines["ripley"] = []
+    assert len(crew.until(900)) == 1
+
+
+def test_an_answer_given_before_a_restart_still_counts(crew):
+    crew.says(OWNER, 70, to=("ripley",))
+    crew.works("ripley", 70, 115)
+    crew.says(KEYS["ripley"], 114)
+    crew.units["ripley"] = ({"enabled": True, "active": True, "paused": None}, T0 + 117, "inv-2")
+    crew.lines["ripley"] = []
+    assert crew.until(900) == []
+
+
+@pytest.mark.parametrize("command", ["!cancel", "!rotate", "!shutdown"])
+def test_what_the_owner_stopped_is_not_told_of(crew, command):
+    asked = crew.says(OWNER, 70, to=("ripley", "parker"))
+    crew.says(OWNER, 90, command, thread=asked, to=("ripley",))
+    crew.works("ripley", 70, 91, "cancelled")
+    crew.lines["ripley"] += [*begins(T0 + 92), *ends(T0 + 93)]
+    crew.works("parker", 70, 80)
+    told, = crew.until(900)
+    assert "Parker posted nothing" in told  # and Ripley isn't named
+
+
+def test_messages_by_the_crew_or_from_before_the_first_run_are_not_judged(monkeypatch, tmp_path):
+    c = Crew(monkeypatch, tmp_path)
+    c.says(OWNER, 20, to=("ripley",))
+    c.works("ripley", 20, 30)
+    c.until(60)
+    c.says(KEYS["mother"], 70, to=("dallas",))
+    c.works("dallas", 70, 80)
+    assert c.until(1200) == [] and c.asked_for == []
+
+
+def test_a_channel_that_mother_cannot_read_is_not_judged(crew):
+    crew.says(OWNER, 70, to=("ripley",), channel=ELSEWHERE)
+    crew.works("ripley", 70, 80)
+    crew.lines["ripley"][0] = (T0 + 70, crew.lines["ripley"][0][1].replace(HOME, ELSEWHERE), "x")
+    assert crew.until(1200) == [] and crew.asked_for == []
+
+
+def test_only_the_channels_of_mothers_are_read(monkeypatch, tmp_path):
+    (tmp_path / "crew").mkdir()
+    (tmp_path / "crew/channels.yaml").write_text("channels: [{name: a, id: 1, members: [owner, mother]}, {name: b, id: 2, members: [owner, ripley]}]")
+    monkeypatch.setattr(cw, "ROOT", tmp_path)
+    assert cw.readable_channels() == {1: "a"}
+
+
+def test_a_message_that_is_not_found_is_not_judged(crew):
+    crew.says(OWNER, 70, to=("ripley",))
+    crew.works("ripley", 70, 80)
+    crew.events.clear()
+    assert crew.until(1200) == [] and cw.load(crew.path)["settled"] == {}
+
+
+# ---- when Buzz can't be read ----------------------------------------------------------------------------------------------------
+def test_while_the_messages_cannot_be_read_nothing_is_said_of_the_role_and_the_watch_says_it_is_blind(crew):
+    crew.says(OWNER, 70, to=("ripley",))
+    crew.works("ripley", 70, 80)
+    crew.buzz_up = False
+    assert crew.until(1200) == []
+    crew.buzz_up = True
+    told = crew.until(1320)
+    assert len(told) == 3 and "is blind: the channels' messages unreadable" in told[0]
+    assert "comms-watch has recovered" in "".join(told) and sum("Ripley posted nothing" in one for one in told) == 1
+
+
+def test_what_is_settled_is_not_read_again_and_not_kept_for_ever(crew):
+    asked = crew.says(OWNER, 70, to=("ripley",))
+    crew.works("ripley", 70, 80)
+    crew.says(KEYS["ripley"], 78, thread=asked)
+    crew.until(600)
+    assert crew.asked_for == [HOME] and list(cw.load(crew.path)["settled"]) == [f"ripley {asked}"]
+    crew.rows.clear()
+    crew.now += 3 * 86400
+    crew.until(crew.now - T0 + 60)
+    assert cw.load(crew.path)["settled"] == {}
+
+
+def test_a_state_saved_by_the_release_before_goes_on(crew):
+    saved = cw.load(crew.path)
+    for one in ("answers_since", "settled"):
+        del saved[one]
+    for rec in saved["roles"].values():
+        del rec["tracker"]["spans"]
+    cw.save(crew.path, saved)
+    crew.until(120)
+    crew.says(OWNER, 130, to=("ripley",))
+    crew.works("ripley", 130, 140)
+    assert len(crew.until(600)) == 1

@@ -109,6 +109,25 @@ Three things are judged, each ok, failing or unknown:
 | receiving | `not_receiving` | Each mention by an answered author, received after the harness started, is outstanding until an `admitted event` in its channel, at or after it (30 s clock slack), accounts for it. Failing once the **oldest** outstanding mention is 3 min old; later mentions never postpone it. |
 | consuming | `not_consuming` | Work is outstanding while an agent is claimed, the queue is non-empty, or an admission has had no dispatch after it. Failing when it has been outstanding 15 min with no progress (a tool call, a finished model call, a turn that ended `ok`). New admissions never move the deadline. Any other ending (cancelled, timed out, agent lost, an error) frees the agent and isn't progress. Failed work that the harness requeues keeps its deadline: a turn's progress counts against it only if the turn began before it. A turn that replaces a cancelled one counts as having begun when that one did. Until the replacement is claimed, the cancelled turn's start still counts, for its own work and for other work that has failed only once: for 15 min from the cancellation, and longer only while a turn begun in that time runs. Until the work fails a second time, another conversation's turn ending `ok` moves its deadline too, so work that failed once and is never taken up again isn't reported while others keep succeeding (#88, for #87). |
 
+**Unanswered messages** (#146, 2026-12-26). A turn that ends `ok` may have posted nothing. That day two roles read a
+message of the owner's and ended with an empty answer, and a third wrote its answer and never sent it. All three
+turns were `ok`. In the logs of the four roles that keep them, since September, 9 of the 110 turns that the owner
+started ended so, and all nine were real questions.
+
+- **What is judged:** each message of the owner's that mentions a role, once the role is `healthy` and idle. A role
+  that works, is stopped or isn't receiving is covered above.
+- **What is an answer:** a post of the role's own in that thread, or at the top of the channel, made during one of its
+  turns. Programs post with Mother's key too, and those posts aren't hers.
+- **What happens:** 3 min after the message, the owner is told in `#nostromo`, once for each message, with its link.
+  It is no incident, it isn't repeated, and it starts no turn.
+- **What it reads:** `buzz messages get` for the channel, with Mother's key, only while such a message isn't settled.
+  Unreadable for 10 min, it makes the watch blind, like any other source.
+- **What it can't tell:** whether the post answers the question. A role that only says "picked it up" has answered. So
+  has Mother, if a program posts with her key in that thread while she works. A post that a role makes in answer to
+  something else in the same thread counts too.
+- **What isn't judged:** a message that the owner stopped, one in a channel that Mother isn't in, and those from before
+  the first run.
+
 - **The state** is the first failing one; else `degraded` if any evidence is missing; else `healthy`.
 - **All three need the journal.** An unreadable journal gives `degraded`: nothing fails and nothing
   recovers.
@@ -203,6 +222,7 @@ ends, from the harness's own log lines.
 
 - **Detecting a lost event the relay never stored.** The signal compares against what the relay
   holds.
+- **Unanswered messages by the crew.** Only the owner's are judged.
 - **Unanswered owner messages without a mention.** The harness ignores those by design (PR #78's
   evidence).
 - **The usage-metric 403** (`POST /events returned non-retriable HTTP 403`). It is a known, per-turn
