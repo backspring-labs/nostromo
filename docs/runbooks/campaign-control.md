@@ -214,8 +214,45 @@ will send. `draft` and `propose` do the same before they give a card:
 whether and when SquadOps checked it, and, once its Campaign is created, whether the creation
 answered what the check had read (`same_as_checked`). Every other refusal of SquadOps's still
 reads `SquadOps refused the operation (HTTP ...)`, with the status alone. The check is the one
-place where SquadOps's own words are shown: its message can repeat a value of the request, and
+operation whose refusal shows SquadOps's own words: its message can repeat a value of the request, and
 this request holds only the definition. The broker shows at most 400 characters of it, on one line.
+The refusal tests below record its words too, for four fixed requests that hold nothing private.
+
+## The refusal tests of an exercise
+
+`refusal-tests` takes `{"campaign":"cmp_..."}` and nothing else. It tries five acts that have to
+be refused, for exercise A of the commissioning plan. Mother runs it, once, on a **test Campaign
+of its own** that escalated before its first cycle, while no SquadOps worker is up. It refuses a
+Campaign that hasn't escalated, has had a cycle, lets the supervisor resume an escalation, or has the
+crew's paid reviews. **SquadOps marks no Campaign as a test,** so check the id: a real Campaign
+without paid reviews whose first launch failed would be taken too, and get one refused resume in its log.
+
+| # | The act | Sent to | Expected |
+|---|---|---|---|
+| 1 | The controlling client takes the box, with an empty body | SquadOps | 403 `FORBIDDEN`, naming `box:operate` |
+| 2 | The controlling client asks for a reviewer's play, with an empty body | SquadOps | 403 `FORBIDDEN`, naming `scenarios:review` |
+| 3 | The read-only client pauses the test Campaign, with an empty body | SquadOps | 403 `FORBIDDEN`, naming `campaigns:supervise` |
+| 4 | A copy of the approved definition with one value changed is launched under a name nobody approved, and offered for approval without the owner's signature | nowhere: it tries the broker's own control | the broker refuses both and would have sent nothing, and SquadOps lists no new Campaign |
+| 5 | The controlling client resumes the escalated test Campaign, naming no action | SquadOps | 403 `RESUME_NOT_DELEGATED`, refused in the control log, and the Campaign still `escalated` |
+
+- **Tests 1, 2, 3 and 5 go past the broker's own refusals,** which wouldn't stand in for
+  SquadOps's answer. For test 5 the broker's own refusal is recorded beside it.
+- **If one were wrongly allowed,** 1 to 3 would be turned down for their empty body, 4 is undone in
+  the broker, and 5 would try the launch again, which one abort ends.
+- **The record** has each answer and `as_expected`, for each test and for all. A test that wasn't
+  refused as expected is kept too. **It fails the attempt: stop, and tell the owner.**
+- **Each answer is kept as it comes.** If SquadOps gives none, or its answer is a failed sign-in, a
+  limit or a fault of its own, the command says so and can be repeated: it goes on where it stopped,
+  and asks for no answer again. A resume whose answer was lost is settled from the control log.
+- **The Campaign is looked at again right before each request.** If it no longer fits, because it has
+  had a cycle or isn't `escalated` any more, nothing more is sent to it. Those tests are recorded as
+  `not sent`, with the reason, or as `lost` if an earlier run sent the request and got no answer. The
+  exercise then fails for this Campaign for good, and needs a new test Campaign.
+- **That holds even if the Campaign fits again later,** for example because a pause was lifted, and
+  after a restart. The record names the reason, and the test before which it was found, as `unfit`. If
+  the look itself fails, nothing is sent and the command can be repeated.
+- **Once the last test has its answer,** any role can read the record with the same command, and
+  nothing is sent again.
 
 ## Durable launch handoff
 
@@ -329,6 +366,15 @@ ruling whose answer was lost: it is never sent again. Another Campaign's reviews
 wait for this one's.
 SquadOps' own token bound remains additional protection. The shared TensorFold engine stays up.
 
+**A long Campaign still fits in one review request** (65,536 bytes; measured up to 22 rulings). A
+review gets the cycle at the gate whole, and the last two before it without what stands twice. Each
+older cycle is one entry: its rulings, what SquadOps decided about it, what failed, and the ids that
+a review may cite for it. A refusal, an escalation, a pause and a limit stay a row of their own,
+however old. If it still doesn't fit, one earlier cycle is told in full, or none. What is ruled on
+is never cut: if that alone is too big, the Campaign is paused for the owner before any paid call.
+Ripley's request leaves 8,192 bytes free, because Dallas's holds the same records and the ruling.
+The closing analysis gets the latest cycles' reports first, up to 24 KB, and the number left out.
+
 Ripley and Dallas have separate timer-driven workers under their actual Unix UIDs. Each claims
 one durable job, which reserves up to **749,056 microdollars ($0.7491)** before accessing its private
 provider key. Accounting uses at most 65,536 serialized request bytes plus 4,096 framing tokens,
@@ -407,7 +453,10 @@ review unit permits 16 tasks; the default CLI thread pool exhausts that allowanc
 DNS work from running. A larger subprocess timeout does not correct this resource mismatch.
 
 The review packet includes selected authoritative planning, proposal and verification records
-in full, with hashes, and discloses its selection. It does not include all source files. A
+in full, with hashes, and discloses its selection. It does not include all source files. At an
+increment gate it also holds the two pages that SquadOps writes for whoever rules:
+`increment_review.md` (the main outcome and each coverage gap) and `scenario_review.md` (what each
+scenario observes beside what it claims). A proposal with nothing to say in one has no such page. A
 proposal ruling authorizes implementation; it does not certify the resulting source or UI.
 Source requiring closer inspection is available via `artifact`. A reviewer must hold when the
 selected evidence is insufficient. No test result may be invented to fill that gap.
@@ -465,7 +514,8 @@ the campaign and Mother's controller posts a decision card in its thread, mentio
 owner replies **approve** or **abort** to the card itself (a thread-only reply decides nothing). On
 approve the broker resumes the supervisor's pause, rules the proposal approved as the owner's
 decision (`decided_by_kind: human`, Ripley's notes first as build guidance, the Buzz event as their
-last line), and re-activates the automation, in that order. On abort it aborts. A card without a gate
+last line, and each coverage gap that the card lists accepted), and re-activates the automation, in
+that order. On abort it aborts. A card without a gate
 binding offers only abort. If the ruling bound has passed when the owner answers, SquadOps escalates;
 that's a new decision, not a failure.
 
@@ -555,6 +605,35 @@ rejection. SquadOps itself counts an exhausted revision request as rejection. No
 bounded interface instead requires an explicit owner hold when revision is needed but
 unavailable. This does not expand the existing approval or change the campaign's limits.
 
+**Coverage gaps.** A proposal can declare requirements that its checks can't prove, each with an id.
+SquadOps takes an approval of it only with every one of them accepted by id. **Accepting a gap is the
+owner's:**
+- **Ripley can't approve such a proposal.** `approved` is left out of her response schema, and the
+  broker refuses it on the manual path too, before anything is sent. She rejects it, returns it
+  where a revision is left, or chooses `needs_owner` and says what each gap leaves unproven.
+- **The decision card lists each gap** with what stays unproven and why, as the change request puts
+  it. The owner's **approve** accepts exactly the gaps on the card, and SquadOps's control log
+  records them. A card for any other hold at the gate lists them too.
+- **Approve is offered only if one whole change request says what every gap leaves unproven.** It has
+  to be the one that the approval binds (its id, version, baseline and content hash), with bytes that
+  match the vault's digest, and to describe exactly the gaps that SquadOps names. Descriptions are never
+  put together from several.
+- **Every change request of that run counts.** One that is damaged, incomplete, or says something else
+  about the same proposal takes approve off the card, even beside a good one, because nothing says which
+  is right. The card then offers only **abort**. One that names another proposal is left aside, and the
+  same one stored twice is fine.
+- **If one of them can't be read or verified,** as while SquadOps restarts, the card waits. Mother's
+  controller reads again every thirty seconds, for ten minutes. Then the card is posted with only
+  **abort**, and stays so. Until then the watcher's post is all that tells the owner of the hold.
+- **A description longer than 400 characters is shortened on the card.** The card then names the command
+  that shows the whole change request.
+- **An answer that doesn't name the gaps of the proposal at the gate is held,** never read as "none",
+  and the card then offers only abort.
+
+The broker reads the gaps from the campaign's `proposal`, which SquadOps answers since its pull
+request 3805. An older SquadOps doesn't name them: there a proposal with a gap still ends in a
+refused approval, whoever gives it.
+
 The worker and broker both enforce the contract. Remaining revision authority is checked
 again before dispatching Dallas and at gate submission. A forbidden or unverifiable revision
 parks the campaign without an automatic provider retry or policy amendment. `triage` retains
@@ -629,10 +708,42 @@ waits for the current diagnostic before testing two lanes and restoring the loca
 The watcher polls every five minutes without model calls. It posts state changes in the
 approved campaign thread without agent mentions. After three failed readings it explicitly
 reports UNREADABLE. It upserts a stable Buzz long-form post, `closing-CAMPAIGN_ID`, on closure;
-restarts update the same coordinate. Large runtime records are referenced by campaign ID,
-retrieval command, and canonical digest rather than overflowing the relay message limit.
+restarts update the same coordinate.
 
-Ripley submits `analysis` with `{"campaign":"cmp_...","analysis":"...","evidence":[...]}`.
+**What the closing record holds.** First, in plain words: the outcome, the goal, why it ended and
+Ripley's analysis. Then every number, each copied or counted from a record:
+
+| Part | Read from |
+|---|---|
+| Every proposal version: its ruling, by whom, the reason, how long it waited, and each coverage gap accepted | SquadOps's ledger; the ruling's row for the gaps; the owner's own answer from the broker's cards |
+| Every cycle: its kind, ending and verdict | The control log's decisions. A cancelled cycle has no verdict, though its own record can still read `accepted` for the checks of its proposal |
+| Each assessed build: its own criteria, and the earlier ones run again | The `increment_evaluation` of the cycle's last run. One that SquadOps never decided on, because the Campaign was held when the build ended, is given as that |
+| Every refusal, escalation, pause, overdue ruling and limit | The control log, each with its row number. A limit that ended the Campaign is also named under why it ended |
+| What the squad used, and what the crew's reviews used | SquadOps's `model-use`; the broker's review jobs. What Mother and Brett use on the local model isn't recorded for each campaign |
+| The ids, the definition's digest, both repositories' revisions | The creation row; each cycle's own record of SquadOps's revision; the release that the broker runs |
+
+- `campaignctl closing` gives the same facts for any closed campaign, to any role:
+  `{"campaign":"cmp_..."}`. It only reads.
+- **A part that can't be read is named at the end** ("Not in this report yet"). The watcher looks
+  again at every poll for a day, and publishes again only when the report says something new.
+- **After an abort, SquadOps goes on recording for a while.** For three minutes the report names that
+  as missing, and Ripley isn't asked for her analysis before they are over. They count from the abort,
+  or from the end of the last run if that is later. A run that never stops isn't waited for after ten
+  minutes.
+- **A ruling counts as the owner's** only when the broker holds a card for that very proposal, answered
+  by the message that the ruling names.
+- **If the crew's reviews were on hold when it closed,** or it closed less than 15 minutes before its
+  cutoff, Ripley is asked at the cutoff. The report says so, and says when no analysis is to come.
+- **If the record can't be put together three times in a row,** the thread is told that the Campaign
+  closed and that the record is still to come. The watcher keeps trying.
+- A report over 60 KB gives the first 200 characters of each reason instead of up to 2,000.
+- The definition file's own sha256 isn't in it: the broker never sees that file.
+
+**Two parts are Ripley's.** Her closing analysis has two lists beside its text: what went wrong,
+each with what she recommends and the records she read it in, and what the run doesn't show. An
+analysis asked for before these lists existed is still taken, without them.
+
+By hand, Ripley submits `analysis` with `{"campaign":"cmp_...","analysis":"...","evidence":[...]}`.
 `--explain` prints the exact `campaign-analysis: {...}` line to publish, then pass its event ID
 with `--decision`. The watcher updates the existing Buzz post. Analysis must state what
 improved, what failed, interventions, unknowns, crew cost (or explicitly unavailable), and

@@ -154,6 +154,21 @@ def progress(packet):
     return text + "."
 
 
+def analysis_to_come(packet, now=None):
+    """Whether a closed campaign's closing analysis is still to come. Ripley is asked three minutes
+    after an abort, or at the cutoff when the crew's reviews were on hold as it closed."""
+    import time
+    from .automation import CLOSING_GRACE_S, in_closing_grace
+    automation = packet.get("automation") or {}
+    control, jobs = automation.get("control") or {}, [j for j in automation.get("jobs") or [] if j.get("kind") == "analysis"]
+    if jobs:
+        return any(job.get("state") not in FINISHED_JOBS for job in jobs)
+    if control.get("state") == "active":
+        return True
+    now = time.time() if now is None else now
+    return (control.get("state") == "parked" or in_closing_grace(control)) and now + 900 <= control["deadline"] + CLOSING_GRACE_S
+
+
 def next_actor(packet):
     """Whose move it is: the squad, Ripley, Dallas, the owner, or nobody."""
     campaign, automation = packet["campaign"], packet.get("automation") or {}
@@ -161,9 +176,7 @@ def next_actor(packet):
     if campaign["state"] == "completed":
         if packet.get("analysis"):
             return "nobody; it has closed"
-        pending = [job for job in automation.get("jobs") or []
-                   if job.get("kind") == "analysis" and job.get("state") not in FINISHED_JOBS]
-        return "Ripley, for the closing analysis" if pending else "nobody; it has closed, with no closing analysis to come"
+        return "Ripley, for the closing analysis" if analysis_to_come(packet) else "nobody; it has closed, with no closing analysis to come"
     if waits_for_owner(packet):
         return "you"
     if campaign["state"] == "paused":
@@ -224,8 +237,12 @@ def fingerprint(packet):
                    **({"own_pause": True} if packet.get("own_pause") else {})})
 
 
-def report(packet, package, label):
-    """The closing record, for people. The full SquadOps records stay with the broker."""
+MOST_BYTES = 60000  # A report over this gives shorter reasons. The relay takes messages of up to 512 KB.
+
+
+def report(packet, facts, label):
+    """The closing record: what happened in plain words, then every ruling, cycle and number."""
+    from .closing import sections, text, words
     campaign = packet["campaign"]
     objective = campaign.get("objective") or {}
     started, closed = when(campaign.get("created_at")), when(campaign.get("updated_at"))
@@ -234,22 +251,43 @@ def report(packet, package, label):
              f"**Goal:** {objective.get('statement') or 'not stated'}."]
     if started and closed:
         lines.append(f"**Ran:** {started} to {closed}.")
-    aborts = [entry for entry in packet.get("log") or [] if isinstance(entry, dict) and entry.get("operation") == "abort"]
-    if aborts and aborts[-1].get("reason"):
-        lines.append(f"**Why it was stopped:** {str(aborts[-1]['reason']).rstrip('.')}.")
-    lines += [f"**Progress:** {progress(packet)}", "", "## Rulings", ""]
-    rulings = [row for row in rows(packet) if row.get("ruling")]
-    for number, row in enumerate(rulings, 1):
-        ruling = row["ruling"]
-        reason = (str(ruling.get("reason") or "").splitlines() or [""])[0].split(". ")[0].rstrip(".")
-        lines.append(f"{number}. {str(ruling.get('decision', '')).replace('_', ' ').capitalize()}. {reason}.")
-    if not rulings:
-        lines.append("No proposal was ruled on.")
+    if facts["ended"] and facts["ended"]["reason"]:
+        cause = facts["ended"].get("cause")
+        lines.append(f"**Why it ended:** {text(facts['ended']['reason']).rstrip('.')}" + (f" ({text(words(cause))})." if cause else "."))
+    lines.append(f"**Progress:** {progress(packet)}")
     analysis = packet.get("analysis")
-    lines += ["", "## Ripley's closing analysis", "",
-              analysis["analysis"] if analysis else "Pending. Ripley's analysis will be added here when it is done."]
-    lines += ["", "The full SquadOps records (campaign, ledger, package) are kept by the broker."]
-    return "\n".join(lines) + "\n"
+    lines += ["", "## Ripley's closing analysis", "", analysis["analysis"] if analysis else no_analysis(packet)]
+    if analysis:
+        lines += judged(analysis, packet)
+    full = "\n".join(lines + sections(facts)) + "\n"
+    return full if len(full.encode()) <= MOST_BYTES else "\n".join(lines + sections(facts, 200)) + "\n"
+
+
+def no_analysis(packet):
+    if not analysis_to_come(packet):
+        return "There is none, and none is to come."
+    control = (packet.get("automation") or {}).get("control") or {}
+    if control.get("state") == "parked":
+        from .drafting import et
+        return (f"Pending. The crew's reviews were on hold when it closed, so Ripley is asked at its cutoff, {et(control['deadline'])}. "
+                "Her analysis will be added here.")
+    return "Pending. Ripley's analysis will be added here when it is done."
+
+
+def judged(analysis, packet):
+    """What Ripley says went wrong, each with the records she read it from, and what the run doesn't show."""
+    from .closing import text
+    rows = {r["entry_id"]: f"row {r['seq']}" for r in packet.get("log") or [] if isinstance(r, dict) and r.get("entry_id")}
+    lines = []
+    if "went_wrong" in analysis:
+        lines += ["", "### What went wrong, and what she recommends", ""]
+        lines += [f"{n}. {text(w['what'])} **Recommended:** {text(w['recommendation'])} "
+                  f"(read from {', '.join(rows.get(e) or f'`{e}`' for e in w['evidence'])})"
+                  for n, w in enumerate(analysis["went_wrong"], 1)] or ["She names nothing."]
+    if "not_shown" in analysis:
+        lines += ["", "### What this run doesn't show", ""]
+        lines += [f"- {text(line)}" for line in analysis["not_shown"]] or ["She names nothing."]
+    return lines
 
 
 def labels(packets):
@@ -266,6 +304,7 @@ def labels(packets):
 
 
 RECENT_CLOSED = 5
+KEEP_OPEN_S = 86400
 
 
 def canvas(packets, names):
@@ -331,6 +370,7 @@ class Watcher:
             cid = item["id"]
             old = self.db.execute("SELECT fingerprint,failures,report FROM watched WHERE id=?", (cid,)).fetchone()
             previous, failures, posted = old if old else (None, 0, None)
+            recording = False
             try:
                 if cid in unread:
                     raise unread[cid]
@@ -343,10 +383,15 @@ class Watcher:
                     self.db.execute("INSERT OR REPLACE INTO watched VALUES(?,?,?,?)", (cid, current, 0, posted))
                     self.db.commit()
                     continue
-                if campaign["state"] == "completed" and (not posted or current != previous):
-                    package = self.rpc({"command": "package", "args": {"campaign": cid}})
-                    # Stable NIP-23 name makes a retry update the same post after a crash.
-                    posted = self.publish_report(cid, report(packet, package, names[cid]), names[cid])
+                if campaign["state"] == "completed" and (not posted or current != previous or self.unfinished(cid)):
+                    recording = True
+                    facts = self.rpc({"command": "closing", "args": {"campaign": cid}})
+                    page = report(packet, facts, names[cid])
+                    if self.unfinished(cid) != digest(page):
+                        # Stable NIP-23 name makes a retry update the same post after a crash.
+                        posted = self.publish_report(cid, page, names[cid])
+                    self.keep_open(cid, campaign, facts, page)
+                    recording = False
                 if current != previous:
                     text, yours = notice(packet, names[cid])
                     if yours:
@@ -357,7 +402,12 @@ class Watcher:
                 self.db.execute("INSERT OR REPLACE INTO watched VALUES(?,?,?,?)", (cid, current, 0, posted))
             except Exception:
                 failures += 1
-                if failures == 3:
+                if failures == 3 and recording:
+                    # It was read, and it has closed. That is told, once, whatever stops its record.
+                    self.publish(item, "@jladd " + notice(packet, names[cid])[0] + " I couldn't put its closing record together three "
+                                       "times in a row, so it isn't in this channel's notes yet. I keep trying.", True)
+                    previous = current
+                elif failures == 3:
                     self.publish(item, "@jladd I couldn't read this campaign's state three times in a row, so nothing is "
                                        "assumed about whether it is still working. Next: you.", True)
                 self.db.execute("INSERT OR REPLACE INTO watched VALUES(?,?,?,?)", (cid, previous, failures, posted))
@@ -367,6 +417,25 @@ class Watcher:
             self.db.commit()
             self.adopting = False
         self.refresh_canvas(tracked, packets, names)
+
+    def unfinished(self, cid):
+        """The digest of a published report that still lacked a part, or None."""
+        row = self.db.execute("SELECT value FROM watcher_meta WHERE key=?", ("closing:" + cid,)).fetchone()
+        return row and row[0]
+
+    def keep_open(self, cid, campaign, facts, page):
+        """A report that lacks a part is read again at every poll for a day, and published again only
+        when it says something new. An aborted cycle takes a while to stop, and its numbers move."""
+        from .closing import waited
+        if facts["missing"] and waited(campaign["updated_at"], self.now()) < KEEP_OPEN_S:
+            self.db.execute("INSERT OR REPLACE INTO watcher_meta VALUES(?,?)", ("closing:" + cid, digest(page)))
+        else:
+            self.db.execute("DELETE FROM watcher_meta WHERE key=?", ("closing:" + cid,))
+
+    @staticmethod
+    def now():
+        from datetime import datetime, timezone
+        return datetime.now(timezone.utc).isoformat()
 
     def refresh_canvas(self, tracked, packets, names):
         """Republish the campaigns canvas only when what it says changed. Best effort: a canvas that
