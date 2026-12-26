@@ -63,6 +63,22 @@ def test_the_token_can_write_issues_here_and_nothing_else(github, key, tmp_path)
     assert claims["iss"] == "77" and claims["exp"] - claims["iat"] == 600
 
 
+RIGHT = {"permissions": {"issues": "write", "metadata": "read"}, "events": [], "repository_selection": "selected"}
+
+
+@pytest.mark.parametrize("change, repositories, wrong", [
+    ({}, ["nostromo"], []), ({"permissions": {"issues": "write", "metadata": "read", "contents": "write"}}, ["nostromo"], ["its permissions are"]),
+    ({"permissions": {"issues": "read", "metadata": "read"}}, ["nostromo"], ["its permissions are"]), ({"events": ["push"]}, ["nostromo"], ["it is sent events: push"]),
+    ({}, ["nostromo", "squad-ops"], ["it reaches selected repositories"]), ({}, [], ["it reaches selected"]), ({"repository_selection": "all"}, ["nostromo"], ["it reaches all"])])
+def test_the_check_says_what_the_app_can_do_too_much_or_too_little(github, change, repositories, wrong):
+    github.opener.answers.update({"/app/installations/88": {**RIGHT, **change},
+                                  "/installation/repositories?per_page=100": {"repositories": [{"full_name": "backspring-labs/" + r} for r in repositories]}})
+    found = github.limits()
+    assert len(found) == len(wrong) and all(f.startswith(w) for f, w in zip(found, wrong))
+    # What it reaches is asked with a token that names no repository: one that does shows only that.
+    assert [a[2] for a in github.opener.asked if a[1].endswith("/access_tokens")] == [{}, {"repositories": ["nostromo"], "permissions": {"issues": "write"}}]
+
+
 def test_a_key_that_others_can_read_is_not_used(github, key):
     key.chmod(0o640)
     try:

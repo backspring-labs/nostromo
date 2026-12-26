@@ -36,6 +36,7 @@ KINDS = {"pull_request", "campaign", "evidence", "review"}
 SPENDS_NOTHING = {"BLOCKED", "ESCALATED", "MERGED", "CLOSED"}
 # A creation whose answer was lost may still be on its way. It is looked for, and not made again before this.
 CREATE_AGAIN_S = 120
+SETTLES_FOR_S = 30
 
 
 class NoLedger:
@@ -48,6 +49,7 @@ class NoLedger:
 class Writer:
     def __init__(self, path, github, ledger=None, now=time.time, crew=CREW):
         self.github, self.ledger, self.now = github, ledger or NoLedger(), now
+        self.reached = 0  # the issue at which the last comparison was cut off
         # One writer at a time, whoever starts a second.
         self.lock = open(str(path) + ".lock", "w")
         try:
@@ -64,7 +66,7 @@ class Writer:
             CREATE TABLE IF NOT EXISTS items(id TEXT PRIMARY KEY, number INTEGER UNIQUE, body TEXT NOT NULL, blocked TEXT, found TEXT);
             CREATE TABLE IF NOT EXISTS journal(seq INTEGER PRIMARY KEY, request TEXT NOT NULL UNIQUE, caller TEXT NOT NULL,
                 hash TEXT NOT NULL, item TEXT NOT NULL, before TEXT, after TEXT NOT NULL, note TEXT NOT NULL,
-                state TEXT NOT NULL, created REAL NOT NULL, tried REAL, settled REAL, result TEXT);
+                state TEXT NOT NULL, created REAL NOT NULL, tried REAL, settled REAL, result TEXT, looked INTEGER);
         """)
 
     def close(self):
@@ -405,11 +407,20 @@ class Writer:
 
     # ---- GitHub, from the journal ----------------------------------------------------------------
     def settle_all(self):
-        for row in self.db.execute("SELECT * FROM journal WHERE state='pending' ORDER BY seq").fetchall():
-            self.settle(row)
+        """The change that was last tried longest ago comes first, so slow ones don't keep the others from their
+        turn. An item has only one at a time, so nothing of its own is overtaken."""
+        until = time.monotonic() + SETTLES_FOR_S
+        for row in self.db.execute("SELECT * FROM journal WHERE state='pending' ORDER BY coalesce(looked,0), seq").fetchall():
+            if time.monotonic() < until:  # the rest has its turn a minute later; a caller is waiting now
+                self.settle(row)
+
+    def turn(self, row):
+        """This one is tried now, and goes to the end of the line first: whatever comes of it, a kill included."""
+        self.db.execute("UPDATE journal SET looked=(SELECT coalesce(max(looked),0)+1 FROM journal) WHERE seq=?", (row["seq"],))
 
     def settle(self, row):
         """Complete one change that the journal holds, or take it back. Each step can be done twice without harm."""
+        self.turn(row)
         before, after, note = (json.loads(row[k]) if row[k] else None for k in ("before", "after", "note"))
         meant = rendered(after)
         try:
@@ -510,7 +521,7 @@ class Writer:
         that is blocked is looked at too: the owner rules on what the issue says now."""
         self.settle_all()
         found = self.write_missing_history()
-        for row in self.db.execute("SELECT * FROM items ORDER BY number").fetchall():
+        for row in self.db.execute("SELECT * FROM items ORDER BY number<=?, number", (self.reached,)).fetchall():
             item = json.loads(row["body"])
             if item["state"] == "CLOSED" or self.pending(item["id"]):
                 continue
@@ -527,18 +538,24 @@ class Writer:
                     self.tell(row["number"], f"nostromo-outside: {item['id']} {item['revision']} {code}",
                               f"**This issue was changed outside the work record** ({row['blocked']}; edit `{code}`). {name(item['holder'])}'s work on "
                               "it waits until the owner has ruled. The change isn't taken over: `restore` puts the record back.")
-            except (Away, Refused) as error:
+            except Refused as error:
                 found.append({"item": item["id"], "failed": str(error)})
                 continue
+            except Away as error:
+                found.append({"item": item["id"], "failed": str(error)})
+                self.reached = row["number"]
+                return found  # the others would wait for the same; the next comparison begins with them
             found.append({"item": item["id"], "issue": row["number"], "changed_outside": row["blocked"], "edit": edit(json.loads(row["found"]))})
+        self.reached = 0
         return found
 
     def write_missing_history(self):
         """Changes that were made while GitHub refused the comment that tells of them. The ones it still refuses."""
         found = []
         for row in self.db.execute("SELECT j.*,i.number FROM journal j JOIN items i ON i.id=j.item WHERE j.state='done' "
-                                   "AND j.result IS NOT NULL ORDER BY j.seq").fetchall():
+                                   "AND j.result IS NOT NULL ORDER BY coalesce(j.looked,0), j.seq").fetchall():
             said = None
+            self.turn(row)
             try:
                 self.tell(row["number"], f"nostromo-request: {row['request']}", history(json.loads(row["note"])))
             except Refused as error:
