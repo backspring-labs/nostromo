@@ -106,6 +106,32 @@ def test_every_step_of_an_item_is_seen_in_its_one_thread(desk):
     assert {one.thread for one in desk.buzz.sent[1:]} == {first.id} and desk.poll() == []
 
 
+def test_a_long_absence_is_told_in_messages_that_buzz_takes(desk, monkeypatch):
+    """Buzz takes 65,536 bytes. One message with everything would be refused every minute, for ever."""
+    first, = begun(desk)
+    for n in range(30):
+        desk.to("parker", "BLOCKED", reason=f"{n} " + "\U0001f525" * 390)
+        desk.to("parker", "FINDING", reason=f"{n} " + "\U0001f525" * 390)
+    real, taken = Buzz.__call__, []
+
+    def takes(self, text, thread, mention):
+        if len(text.encode()) > 65536:
+            raise RuntimeError("Buzz didn't take the message (content is too long)")
+        if len(taken) == 1 and not desk.missed:
+            desk.missed = True
+            raise RuntimeError("Buzz is away")
+        taken.append(text)
+        return real(self, text, thread, mention)
+    desk.missed = False
+    monkeypatch.setattr(Buzz, "__call__", takes)
+    assert len(desk.poll()) == 1 and not desk.wrong
+    assert desk.poll() == [] and "Buzz is away" in desk.wrong["NW-1"]  # what was taken stays said, and the rest waits
+    desk.poll()
+    assert desk.poll() == [] and not desk.wrong and {one.thread for one in desk.buzz.sent[1:]} == {first.id}
+    assert re.findall(r"Reason: (\d+) ", "\n".join(taken)) == [str(n) for n in range(30) for _ in "io"]
+    assert [text.endswith("Next: Parker.") for text in taken] == [False, True]
+
+
 def test_an_item_opened_from_a_thread_is_followed_there(desk):
     first, = begun(desk, thread=ASKED)
     assert first.thread == ASKED and first.text.startswith("**NW-1: ")

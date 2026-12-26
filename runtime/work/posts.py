@@ -7,6 +7,7 @@ is marked as posted after Buzz has taken it. If it is killed in between, that po
 Nobody of the crew is mentioned, because a mention starts a paid turn. That is why every word that a role wrote is
 made harmless here. The owner is mentioned when the item begins to wait for them.
 """
+import itertools
 import json
 import re
 import sqlite3
@@ -14,6 +15,7 @@ import sys
 
 THREAD = re.compile(r"[0-9a-f]{64}")
 OTHER_THREAD_AFTER = 3  # polls that the item's own thread took nothing
+LONGEST = 60_000  # bytes of one message. Buzz takes 65,536
 OWNER = "@jladd "  # the name that Buzz shows; the mention itself goes by the key
 
 
@@ -101,6 +103,11 @@ class Posts:
             thread = self.begin(now, was, changes[0])
             changes = changes[1:]
         lines = [told(change) for change in changes]
+        fit = sum(size <= LONGEST for size in itertools.accumulate(len(line.encode()) + 1 for line in lines))
+        if fit < len(lines):  # after a long absence. The next poll goes on from here
+            self.publish("\n".join(lines[:fit]), thread, False)
+            self.db.execute("UPDATE posted SET revision=?,failures=0 WHERE item=?", (changes[fit - 1]["revision"], item))
+            return
         if edit and edit != was["edit"]:
             lines.append(f"**Its issue was changed outside the work record** ({plain(now['blocked_by_an_edit'])}). Work on it waits for your ruling: "
                          f"`crewctl work show {item}` says what was changed.")

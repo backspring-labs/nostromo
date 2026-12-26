@@ -130,8 +130,9 @@ what, the reason, and whose move is next. No model runs for it. It posts only wh
 - **Nobody of the crew is ever mentioned,** because a mention starts a paid turn. A name or a key that a role wrote
   into a reason or a title is made harmless first.
 - **A used-up amount** is posted once.
-- **The record is the issue.** What happened while Buzz was away is posted when it is back. If the program is cut off
-  between posting and noting it, one post comes twice.
+- **The record is the issue.** What happened while Buzz was away is posted when it is back. If that is too long for one
+  message, the rest follows a minute later. If the program is cut off between posting and noting it, one post comes
+  twice.
 
 ## 4. The budget ledger: `crewctl budget`
 
