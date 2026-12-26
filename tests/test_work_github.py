@@ -12,12 +12,14 @@ from runtime.campaigns.core import Refused
 from runtime.work.github import Away, GitHub
 
 NOSTROMO, OPS = "/repos/backspring-labs/nostromo", "/repos/backspring-labs/squad-ops"
-APP = {"id": 77}
+# As GitHub answers for issues and comments that Apps have written, read on 2026-12-25 from other public repositories.
+ISSUE = {"body": "m", "user": {"login": "nostromo-work-record[bot]", "type": "Bot"}, "performed_via_github_app": None}
+COMMENT = {**ISSUE, "performed_via_github_app": {"id": 77, "slug": "nostromo-work-record"}}
 
 
 class Net:
     def __init__(self):
-        self.asked, self.answers = [], {}
+        self.asked, self.answers = [], {"/app": {"id": 77, "slug": "nostromo-work-record"}}
 
     def open(self, request, timeout):
         path = request.full_url.removeprefix("https://api.github.com")
@@ -48,7 +50,8 @@ def github(key):
 def test_the_token_can_write_issues_here_and_nothing_else(github, key, tmp_path):
     github.opener.answers[NOSTROMO + "/issues/5"] = {"number": 5}
     assert github.issue(5) == github.issue(5) == {"number": 5}
-    (method, path, body, bearer), *rest = github.opener.asked
+    who, (method, path, body, bearer), *rest = github.opener.asked
+    assert who == ("GET", "/app", None, bearer)
     assert (method, path) == ("POST", "/app/installations/88/access_tokens")
     assert body == {"repositories": ["nostromo"], "permissions": {"issues": "write"}}
     assert [r[1] for r in rest] == [NOSTROMO + "/issues/5"] * 2 and {r[3] for r in rest} == {"Bearer ghs_1"}  # one token for both
@@ -68,6 +71,12 @@ def test_a_key_that_others_can_read_is_not_used(github, key):
     finally:
         key.chmod(0o600)
     assert github.opener.asked == []
+
+
+def test_a_key_that_is_gone_is_refused_in_words(github, tmp_path):
+    github.config["key_file"] = str(tmp_path / "none.pem")
+    with pytest.raises(Refused, match="owner-only"):
+        github.issue(5)
 
 
 def test_squadops_is_read_without_any_credential(github):
@@ -102,15 +111,15 @@ def test_a_refusal_is_one(github, status):
 
 def test_only_the_apps_own_comments_and_issues_count(github):
     """This repository is public: somebody else's comment could carry the writer's mark, and hide its notice."""
-    mine, others = {"body": "m", "performed_via_github_app": APP}, [{"body": "m"}, {"body": "m", "performed_via_github_app": {"id": 78}}, {"body": "m", "performed_via_github_app": None}]
-    github.opener.answers[NOSTROMO + "/issues/5/comments?per_page=100&page=1"] = [*others, mine]
-    github.opener.answers[NOSTROMO + "/issues?labels=crew-item&state=all&sort=created&direction=desc&per_page=100&page=1"] = [mine, *others]
-    assert github.comments(5) == [mine] and github.items("crew-item") == [mine]
+    others = [{**COMMENT, "user": user} for user in ({"login": "nostromo-work-record", "type": "User"}, {"login": "another[bot]", "type": "Bot"}, None)]
+    github.opener.answers[NOSTROMO + "/issues/5/comments?per_page=100&page=1"] = [*others, COMMENT]
+    github.opener.answers[NOSTROMO + "/issues?labels=crew-item&state=all&sort=created&direction=desc&per_page=100&page=1"] = [ISSUE, *others]
+    assert github.comments(5) == [COMMENT] and github.items("crew-item") == [ISSUE]
 
 
 def test_a_long_list_is_read_to_its_end_and_never_cut(github):
     path = NOSTROMO + "/issues/5/comments?per_page=100&page="
-    one = {"performed_via_github_app": APP}
+    one = COMMENT
     github.opener.answers.update({path + "1": [one] * 100, path + "2": [one] * 3})
     assert len(github.comments(5)) == 103
     github.opener.answers.update({path + str(n): [one] * 100 for n in range(1, 21)})
@@ -124,6 +133,6 @@ def test_writes_send_the_fields_and_nothing_more(github):
     assert github.create(issue) == 12
     github.update(12, issue)
     github.comment(12, "c")
-    assert [a[:3] for a in github.opener.asked[1:]] == [
+    assert [a[:3] for a in github.opener.asked[2:]] == [
         ("POST", NOSTROMO + "/issues", {"title": "t", "body": "b", "labels": ["l"]}), ("PATCH", NOSTROMO + "/issues/12", issue),
         ("POST", NOSTROMO + "/issues/12/comments", {"body": "c"})]

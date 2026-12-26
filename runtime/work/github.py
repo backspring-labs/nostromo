@@ -22,7 +22,7 @@ class Away(Exception):
 
 class GitHub:
     def __init__(self, config):
-        self.config, self.held = config, None
+        self.config, self.held, self.login = config, None, None
         self.opener = urllib.request.build_opener(NoRedirect())
 
     # ---- the tracking issues --------------------------------------------------------------------
@@ -36,7 +36,8 @@ class GitHub:
     def update(self, number, issue):
         self.ask("PATCH", f"/issues/{int(number)}", {k: issue[k] for k in ("title", "body", "labels", "state")})
 
-    # Anybody can write an issue or a comment here, with any words in it. Only the App's own count.
+    # Anybody can write an issue or a comment here, with any words in it. Only the App's own count, and its author
+    # says which those are: GitHub names the App on a comment, but not on an issue (measured 2026-12-25).
     def items(self, label):
         """Every issue of the writer's with the label, open and closed: for one whose creation had no answer."""
         return self.own(self.pages(f"/issues?labels={label}&state=all&sort=created&direction=desc"))
@@ -46,7 +47,7 @@ class GitHub:
         return self.own(self.pages(f"/issues/{int(number)}/comments?"))
 
     def own(self, found):
-        return [one for one in found if (one.get("performed_via_github_app") or {}).get("id") == int(self.config["app_id"])]
+        return [one for one in found if (one.get("user") or {}).get("login") == self.login]
 
     def comment(self, number, body):
         self.ask("POST", f"/issues/{int(number)}/comments", {"body": body})
@@ -78,17 +79,20 @@ class GitHub:
         if self.held and self.held[1] > time.time() + 60:
             return self.held[0]
         key, now = Path(self.config["key_file"]), int(time.time())
-        if key.is_symlink() or key.stat().st_mode & 0o077:
+        if not key.is_file() or key.is_symlink() or key.stat().st_mode & 0o077:
             raise Refused("the work writer's key must be an owner-only regular file")
         claims = {"iat": now - 60, "exp": now + 540, "iss": str(self.config["app_id"])}
         message = b64(b'{"alg":"RS256","typ":"JWT"}') + "." + b64(canonical(claims).encode())
         signed = subprocess.run(["openssl", "dgst", "-sha256", "-sign", str(key)], input=message.encode(), capture_output=True, timeout=10)
         if signed.returncode:
             raise Refused("the work writer's key can't sign")
+        signed = message + "." + b64(signed.stdout)
+        # A person's login can't have brackets, so nobody else can have this one.
+        self.login = self.send("GET", "/app", None, signed)["slug"] + "[bot]"
         # Asked for no more than it needs, whatever the App may be given later.
         answer = self.send("POST", f"/app/installations/{int(self.config['installation_id'])}/access_tokens",
                            {"repositories": [self.config["repository"].split("/")[1]], "permissions": {"issues": "write"}},
-                           message + "." + b64(signed.stdout))
+                           signed)
         self.held = answer["token"], now + 3000
         return self.held[0]
 
