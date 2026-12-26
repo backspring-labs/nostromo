@@ -251,15 +251,16 @@ cutoff. Each dispatch reserves before provider access.
 - **What it covers:** the request's actual serialized size, counted pessimistically as one token
   per byte, plus framing; the full output cap, including reasoning; the model prices; and a
   regional allowance.
-- **Typical cost:** a typical review reserves about $0.25. Observed actual costs were $0.06–0.08.
-- **The closing call held back** reserves the largest possible request, $0.5632. A reservation is
+- **Typical cost:** a request of 28 KB reserves about $0.49 at the prices of December 24, 2026. Observed
+  actual costs were $0.06–0.08 in October, before the price of Ripley's model rose.
+- **The closing call held back** reserves the largest possible request, $0.7491. A reservation is
 conservative accounting, not a provider invoice; actual usage is retained separately. Ambiguous,
 failed, or incomplete calls are not refunded automatically. The scheduler preserves enough budget
 for one closing interpretation before it claims another review.
 
 Prices come from `PRICES` in `runtime/campaigns/review.py`. Each review model's published price is
 recorded there with its source, the date it was checked, and the end of any promotion.
-- **A reservation never assumes less than** $5 per million input tokens or $20 per million output.
+- **A reservation never assumes less than** $6.25 per million input tokens or $20 per million output.
 - **A price is no longer trusted** once its promotion has ended or its check is more than 90 days
   old.
 - **An untrusted price doubles the reservation.** It never stops reviews. The

@@ -99,6 +99,9 @@ def bounded_ledger(ledger, gate):
 
 
 CLOSING_GRACE_S = 1800
+# A guard against a mistyped approval, not the spending boundary: that is each provider console's hard
+# limit. Raised from the first pilots' $10 / 20 calls on 2026-10-30.
+MAX_ALLOWANCE_MICROUSD = 25000000
 
 
 def in_closing_grace(control):
@@ -133,9 +136,7 @@ class Automation:
         """An allowance's own bounds, as approve-budget and the draft step both apply them."""
         exact(args, {"name", "cap_microusd", "max_dispatches", "expires_at"})
         identifier(args["name"])
-        # A guard against a mistyped approval, not the spending boundary: that is each provider
-        # console's hard limit. Raised from the first pilots' $10 / 20 calls on 2026-10-30.
-        if type(args["cap_microusd"]) is not int or not 0 < args["cap_microusd"] <= 25000000:
+        if type(args["cap_microusd"]) is not int or not 0 < args["cap_microusd"] <= MAX_ALLOWANCE_MICROUSD:
             raise Refused("a review allowance must be at most twenty-five dollars")
         if type(args["max_dispatches"]) is not int or not 1 <= args["max_dispatches"] <= 60:
             raise Refused("a review allowance needs at most sixty calls")
