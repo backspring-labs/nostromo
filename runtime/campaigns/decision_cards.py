@@ -59,12 +59,14 @@ def plain_hold(reason):
 def card_text(product, version, view, can_approve, cutoff=None, hold=None, ruling=None, submitted=None):
     from .drafting import et, shown
     from .watch import when
+    # A card that offers only abort holds no binding, and so no version to name.
+    proposal = f"proposal v{version}" if version else "the proposal"
     if hold is None:
-        lines = [f"**{shown(product)}: Ripley needs your decision on proposal v{version} for the next increment.**",
+        lines = [f"**{shown(product)}: Ripley needs your decision on {proposal} for the next increment.**",
                  "", f"Her view: {shown(view)}", ""]
         go = "Reply **approve** to this card to go ahead with it (her notes go to the build plan), "
     else:
-        lines = [f"**{shown(product)}: proposal v{version} for the next increment is held at the gate.**", "",
+        lines = [f"**{shown(product)}: {proposal} for the next increment is held at the gate.**", "",
                  f"Why it's held: {shown(plain_hold(hold))}." + (f" The squad submitted it {when(submitted)}."
                                                                   if submitted and when(submitted) else ""), ""]
         if ruling:
@@ -162,7 +164,7 @@ class DecisionCards:
         item = self.b.store.campaign(cid)
         cid_row = identifier(cid)
         card = "card_" + digest({"campaign": cid_row, "gate": gate})[:32]
-        version = request["args"]["binding"]["version"] if request else (gate.get("version") or "at the gate")
+        version = request["args"]["binding"]["version"] if request else gate.get("version")
         control = self.db.execute("SELECT deadline FROM automation WHERE campaign=?", (cid_row,)).fetchone()
         cutoff = control[0] if control else None
         body = {"campaign": cid_row, "gate": gate, "request": request, "view": view, "channel": item["channel"],

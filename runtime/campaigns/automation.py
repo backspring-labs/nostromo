@@ -109,6 +109,73 @@ def in_closing_grace(control):
     return bool(control) and control["state"] == "expired" and control["reason"] == "deadline reached"
 
 
+# How long a pause Mother made herself is hers to lift: as long as one review call may take. The broker
+# refuses her resume from that moment, whether or not a timer has looked.
+OWN_PAUSE_S = 900
+OWN_PAUSE_LEFT = "Mother paused it and did not resume it within fifteen minutes"
+# Where the reviews run, advance() sets the campaign aside at its first look at or after that bound,
+# and the owner reads its reason. The watcher waits this much longer, so that the owner isn't called a
+# moment before the reason is there. If the timer behind advance() is down, it calls at the end of it.
+OWN_PAUSE_SLACK_S = 120
+
+
+def made_by_mother(broker, row):
+    """Whether a request of Mother's own made this row of the control log: the row carries the
+    request's ID, and SquadOps's answer to it, which the broker keeps in the receipt, names this very
+    row. A request whose answer was lost has none, and a pause the reviews made themselves
+    (``auto-``) is not hers."""
+    key = row.get("idempotency_key")
+    if not isinstance(key, str) or key.startswith("auto-"):
+        return False
+    receipt = broker.store.db.execute("SELECT caller,result FROM receipts WHERE id=?", (key,)).fetchone()
+    if not receipt or receipt["caller"] != "mother":
+        return False
+    try:
+        answered = json.loads(receipt["result"])["entry"]["entry_id"]
+    except (TypeError, ValueError, KeyError):
+        return False
+    return isinstance(answered, str) and answered == row.get("entry_id")
+
+
+def mothers_pause(broker, log):
+    """When Mother's own pause began, if it alone holds the campaign; otherwise None.
+
+    Read as SquadOps reads it, from the row that moved the campaign into ``paused``, and it is hers
+    when her own ``pause`` request made that row. These stay the owner's to lift:
+    - the owner's pause, a limit's, a pause the reviews made, and one whose answer was lost;
+    - a pause of a campaign that had escalated, which was waiting for the owner already;
+    - a pause that anyone else made on top of hers. SquadOps records that one from ``paused`` to
+      ``paused`` and would still take Mother's resume (measured on 2026-12-24), so the broker reads
+      every pause since hers began.
+    """
+    applied = [e for e in log if isinstance(e, dict) and e.get("outcome") == "applied"]
+    began = next((n for n in reversed(range(len(applied))) if applied[n].get("next_state") == "paused"
+                  and applied[n].get("prior_state") != "paused"), None)
+    if began is None or applied[began].get("prior_state") == "escalated":
+        return None
+    pauses = [applied[began]] + [e for e in applied[began + 1:] if e.get("operation") == "pause"]
+    if not all(made_by_mother(broker, e) for e in pauses):
+        return None
+    try:
+        return timestamp(applied[began].get("committed_at"))
+    except Refused:
+        return None
+
+
+def own_pause(broker, cid, log, slack=0):
+    """Whether Mother's own pause holds a paused campaign and is still hers to lift: inside its
+    bound, and with the reviews, where they run, neither set aside nor stopped. The watcher asks with
+    a slack where the reviews run, and calls the owner when this stops holding. Her resume has none."""
+    since = mothers_pause(broker, log)
+    control = broker.store.db.execute("SELECT state FROM automation WHERE campaign=?", (cid,)).fetchone()
+    return (since is not None and (control is None or control[0] == "active")
+            and time.time() - since < OWN_PAUSE_S + (slack if control else 0))
+
+
+# claim_job()'s answer for a job that waits for Mother's own pause to end.
+WAITS = object()
+
+
 # The park reason a decision card answers; only this hold is lifted by the owner's approve.
 CARD_HOLD = "Ripley needs your decision; answer her decision card in this thread"
 # Holds that get no card: SquadOps' own pause or escalation (the owner's defaults keep cards to the
@@ -395,7 +462,12 @@ class Automation:
                 # 2026-11-01 parking here paused a campaign that had already unblocked.
                 pass
             elif state in {"paused", "escalated"}:
-                self.park(cid, "runtime requires an owner decision")
+                since = mothers_pause(self.b, p["log"]) if state == "paused" else None
+                if since is None:
+                    self.park(cid, "runtime requires an owner decision")
+                elif self.now - since >= OWN_PAUSE_S:
+                    self.park(cid, OWN_PAUSE_LEFT)
+                # Otherwise Mother's own pause holds it, and the reviews wait for her resume.
             else:
                 gates = Evidence(self.b).handle("progress", {"campaign": cid})["gates"]
                 if len(gates) > 1:
@@ -414,9 +486,15 @@ class Automation:
     def claim(self, role):
         if role not in {"ripley", "dallas"}:
             raise Refused("only a review role can claim its jobs")
-        row = self.db.execute("SELECT * FROM review_jobs WHERE role=? AND state='queued' ORDER BY rowid LIMIT 1", (role,)).fetchone()
-        if not row:
-            return None
+        # The role's queued jobs in order. One that waits for Mother's own pause to end is passed
+        # over, so that her pause of one campaign doesn't hold up another's reviews.
+        for row in self.db.execute("SELECT * FROM review_jobs WHERE role=? AND state='queued' ORDER BY rowid", (role,)).fetchall():
+            job = self.claim_job(role, row)
+            if job is not WAITS:
+                return job
+        return None
+
+    def claim_job(self, role, row):
         cid, spec = row["campaign"], self.spec(row["campaign"])
         control = self.db.execute("SELECT * FROM automation WHERE campaign=?", (cid,)).fetchone()
         if row["kind"] == "analysis" and in_closing_grace(control):
@@ -430,6 +508,8 @@ class Automation:
         current = self.b.read("status", {"campaign": cid})
         if current["state"] == "launch_blocked":
             return None  # transient; the job waits for the launch
+        if current["state"] == "paused" and mothers_pause(self.b, self.b.read("log", {"campaign": cid})) is not None:
+            return WAITS  # Mother's own pause; the job waits for her resume
         if current["state"] in {"paused", "escalated", "draft"}:
             self.park(cid, "runtime is held; no new review authorized")
             return None
@@ -659,6 +739,8 @@ class Automation:
             current = self.b.read("status", {"campaign": cid})
             if current["state"] == "launch_blocked":
                 continue  # transient; submit once the launch goes through
+            if current["state"] == "paused" and mothers_pause(self.b, self.b.read("log", {"campaign": cid})) is not None:
+                continue  # Mother's own pause; the ruling waits for her resume
             if current["state"] in {"paused", "escalated", "completed", "draft"}:
                 self.park(cid, "runtime moved out of the gate's active authorization")
                 continue
