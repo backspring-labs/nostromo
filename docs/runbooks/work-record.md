@@ -149,9 +149,12 @@ crewctl budget release NB-4 --reason "..."
   `crew/manifest.yaml`. They are the owner's.
 - **At every step that spends, the ledger is asked again.** When an amount is used up, the item stops, and its holder
   asks Ripley or the owner, who can `add` to it. It can always be blocked or dropped.
+- **An escalation waits for Ripley, so Ripley needs an amount too** before the item goes back to `INVESTIGATING`. It
+  can be added then.
 - **A role's turn counts against an item while the item's next step is that role's.** With two such items it counts
   in full against both, so it is best to hold one at a time.
-- **Closing an item releases what is left of its reservation.**
+- **Closing an item releases what is left of its reservation,** once GitHub has the change. Until a change is confirmed,
+  the item holds what it held before as well.
 
 **Once a month, the owner compares the bills (about 10 minutes).** From the first day of a month in UTC, look up the
 past month's cost of each paid role on its provider's usage page. Then, in your own account on the Spark:
@@ -160,9 +163,11 @@ past month's cost of each paid role on its provider's usage page. Then, in your 
 crewctl budget reconcile ripley 2026-12 --billed 21.40
 ```
 
-**Expect** a line with both figures and the difference. Do the same for `parker` and `dallas`. Until all three are
-done, nothing discretionary is admitted; planned work, defects and maintenance go on. If a bill is much higher than
-the record, tell a session: calls are missing from the record, and the ledger then gives out too much.
+**Expect** a line with both figures and the difference. Do the same for `parker` and `dallas`. A month stays due until
+all three are done, also after the next one is. While any is due, nothing discretionary is admitted: no reservation, no
+addition to one, and no new item. Planned work, defects, maintenance and items that were admitted before go on. If a
+bill is much higher than the record, tell a session: calls are missing from the record, and the ledger then gives out
+too much.
 
 ## 5. When something is wrong
 
