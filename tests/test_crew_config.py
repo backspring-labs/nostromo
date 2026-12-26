@@ -40,25 +40,11 @@ REQUIRED_AGENT_FIELDS = {
     "nip05",
 }
 
-LIFECYCLE_STATES = [  # Platform Spec §14
-    "IDEA_CREATED",
-    "EXPLORING",
-    "CONVERGING",
-    "SIP_DRAFTING",
-    "ARCHITECTURE_REVIEW",
-    "REVISION",
-    "PROPOSED",
-    "ACCEPTANCE_REVIEW",
-    "ACCEPTED",
-    "PLANNING",
-    "IMPLEMENTING",
-    "VERIFYING",
-    "READY_TO_MERGE",
-    "MERGED",
-    "OBSERVING",
-    "CLOSED",
-    "BLOCKED",
-]
+LANES = {  # Operating Model §23 and §24
+    "a": ["IDEA_CREATED", "EXPLORING", "CONVERGING", "DESIGN_DRAFTING", "DALLAS_CHALLENGE", "REVISION", "PROPOSED", "OWNER_ACCEPTANCE",
+          "ACCEPTED", "PLANNING", "IMPLEMENTING", "VERIFYING", "REVIEW", "READY_TO_MERGE", "MERGED", "OBSERVING", "CLOSED"],
+    "b": ["FINDING", "INVESTIGATING", "DIAGNOSED", "FIX_FRAMED", "IMPLEMENTING", "VERIFYING", "ESCALATED", "REVIEW", "MERGED", "OBSERVING", "CLOSED"],
+}
 
 # Secret-shaped values that must never appear in tracked files (NSTR-SEC-001, NSTR-PROJ-005).
 SECRET_PATTERNS = {
@@ -506,10 +492,9 @@ def test_hard_limit_profiles_name_their_boundary(budgets, agents):
 # --- Lifecycle (Platform Spec §14) ------------------------------------------------------
 
 
-def test_lifecycle_states_match_specification(lifecycle):
-    assert lifecycle["states"] == LIFECYCLE_STATES
-    assert lifecycle["initial"] in LIFECYCLE_STATES
-    assert set(lifecycle["terminal"]) <= set(LIFECYCLE_STATES)
+def test_the_two_lifecycles_match_the_operating_model(lifecycle):
+    assert {name: list(lane["states"]) for name, lane in lifecycle["lanes"].items()} == LANES
+    assert {name: lane["initial"] for name, lane in lifecycle["lanes"].items()} == {"a": "IDEA_CREATED", "b": "FINDING"}
 
 
 # --- Persona Pack manifest (D-022) -----------------------------------------------------
