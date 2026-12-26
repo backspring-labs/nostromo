@@ -310,6 +310,8 @@ def test_a_hold_card_never_offers_to_override_the_crews_rejection(world, gate_op
     job = hold_card(broker, api, "Dallas has blocking findings; owner inspection required")
     assert f"Ripley's ruling: {decision.replace('_', ' ')}. Her view: Out of the goal's scope." in job["content"]
     assert "Approve isn't offered" in job["content"] and "Reply **approve**" not in job["content"]
+    # Such a card holds no binding to name a version from. It read "proposal vat the gate".
+    assert job["content"].startswith("@jladd **ShelfNote campaign: the proposal for the next increment is held at the gate.**")
 
 
 def test_a_hold_over_ripleys_approval_says_approve_overrides_it(world, gate_open):
