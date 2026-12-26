@@ -80,6 +80,8 @@ its result; that is how a handoff closes.
   never a scoped module run: a scoped pass hides breakage outside its scope. Scope negative claims
   ("not found", "no callers") to exactly where you looked. An unqualified negative is the easiest
   claim to be wrong about.
+- **Leave the whole regression to CI.** It takes longer than your turn. Run the tests of what you
+  touched, and read the whole from the pull request's checks.
 - **Match what's there.** Follow the surrounding code's conventions. Read neighbouring code first.
 - **Solve the stated problem and nothing more.** No opportunistic refactors, no premature
   abstraction.

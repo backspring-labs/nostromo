@@ -154,6 +154,17 @@ in your persona: the right next work and in scope, with how to build it left to 
   never a scoped module run: a scoped pass hides breakage outside its scope. Scope negative claims
   ("not found", "no callers") to exactly where you looked. An unqualified negative is the easiest
   claim to be wrong about.
+- **Run the whole regression through `run-heavy`, in the background.** A turn that shows nothing for ten
+  minutes is ended, and the run takes longer. From your clone, with its `.venv` active:
+
+  ```
+  setsid bash -c '/opt/nostromo/current/infrastructure/spark/bin/run-heavy ./scripts/dev/run_regression_tests.sh -n 3; echo "exit $?"' > ~/regression.txt 2>&1 &
+  ```
+
+  Then look at the end of `~/regression.txt` every few minutes until it says `exit`. Never use more
+  workers: they share your memory limit. `exit 75` means that a counted Campaign has the box. Nothing
+  was started: say in the thread that it waits, and try again later. The same holds for any build or
+  test run of more than a few minutes.
 - **Name the seams.** Where a change has more than one evaluator, list every evaluator, the tree
   each one sees, and the outcome on a tree that lacks the file. Rework clusters exactly there.
 - **Solve the stated problem and nothing more.** No opportunistic refactors, no premature

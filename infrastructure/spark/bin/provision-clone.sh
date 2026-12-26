@@ -99,6 +99,12 @@ if [[ "${NOSTROMO_SKIP_VENV:-}" == "" ]]; then
   for tool in ruff pytest; do
     [[ -x ".venv/bin/$tool" ]] || die "$tool missing after install — the checkout cannot verify anything"
   done
+  # Lune runs squad-ops's Luau tests; without it they skip or fail. squad-ops's own installer pins it by
+  # digest. Into the venv, because that is on PATH whenever the tests run; ~/.local/bin is on no role's.
+  [[ -f scripts/dev/install_lune.py ]] \
+    || die "this checkout is older than squad-ops's Lune installer — bring main up to date, then run this again"
+  .venv/bin/python scripts/dev/install_lune.py --dest "$PWD/.venv/bin" 2>/dev/null \
+    || die "Lune install failed: .venv/bin/python scripts/dev/install_lune.py --dest .venv/bin says why"
 fi
 
 cat <<INFO
@@ -109,6 +115,7 @@ provision-clone: $ROLE
   branch      $(git rev-parse --abbrev-ref HEAD) @ $(git log --oneline -1)
   commits as  $(git config user.name) <$(git config user.email)>
   python      $([[ -x .venv/bin/python ]] && .venv/bin/python --version || echo "no venv")
+  lune        $([[ -x .venv/bin/lune ]] && .venv/bin/lune --version || echo "none")
   size        $(du -sh "$DEST" | cut -f1)
 
 INFO

@@ -267,4 +267,10 @@ Revisit trigger:       codex-acp exposing the approvals reviewer as configuratio
                        those puts ripley and parker back on `agent` by changing one manifest line.
                        Also revisit before ash is built: ash is the third codex-acp role in the
                        manifest and will hit the same wall on its first turn.
+Restated:              2026-12-26, for D-N15 and the owner's ruling of 2026-12-25 (#126). It covers
+                       editing, unit tests and pushing, in the role's own clone. It was never meant to
+                       cover the integration suite, and doesn't need to: no role runs that suite. Its
+                       result is read from SquadOps's CI, no crew account joins `docker`, and no test
+                       runner of our own is built. docs/runbooks/workspace.md names the accounts and what
+                       they can't reach.
 ```

@@ -1,0 +1,89 @@
+# Where the implementing roles work
+
+Our half of [squad-ops #3601](https://redirect.github.com/backspring-labs/squad-ops/issues/3601): the
+host, the accounts, how each gets a clone it can test in, and when it has to wait. Plan §2.5, release
+0.3, [#126](https://github.com/backspring-labs/nostromo/issues/126).
+
+## The host and the accounts
+
+**The Spark.** Each role works in its own clone of squad-ops, `~/src/squad-ops`, which no other role can
+read.
+
+| Account | User id | Pushes to |
+|---|---|---|
+| `parker` | 1006 | `nostromo/parker/*` |
+| `brett` | 1007 | `nostromo/brett/*` |
+| `ripley` | 1004 | `nostromo/ripley/*` |
+
+None is in the `docker` group, has `sudo`, or can push to `main` (D-N15).
+
+## What runs where
+
+| Check | Where | By whom |
+|---|---|---|
+| The tests of what was touched | the clone | each role |
+| The whole regression | the clone, through `run-heavy` | Parker and Ripley |
+| The type ratchet, `python scripts/dev/mypy_ratchet.py` | the clone: 7 s, 711 MB | each role |
+| The integration suite | **SquadOps's CI, never here** | read the pull request's `integration` job |
+
+- **There is no test runner of our own** for the integration suite (the owner's ruling, 2026-12-25). It
+  needs Docker, which is as good as root on the Spark, and four ports that the deploy uses.
+- **Brett doesn't run the whole regression.** A turn of Brett's ends after 15 minutes, and it takes longer.
+
+## Making a clone ready
+
+As the role, and again whenever squad-ops changes its requirements:
+
+```bash
+/opt/nostromo/current/infrastructure/spark/bin/provision-clone.sh
+```
+
+It makes the clone if there is none, the virtual environment at CI's own versions, and Lune, which
+squad-ops's Luau tests run under. It doesn't move an existing clone to the newest `main`.
+
+## The whole regression
+
+```bash
+cd ~/src/squad-ops && source .venv/bin/activate
+/opt/nostromo/current/infrastructure/spark/bin/run-heavy ./scripts/dev/run_regression_tests.sh -n 3
+```
+
+**Never more workers than that.** They share the role's 4 GB with its own program. The script's default is
+one for each of the Spark's 20 processors, about 11 GB, and the kernel would end it.
+
+`run-heavy` does four things first:
+
+1. **It asks whether a counted Campaign has the box** (`campaignctl heavy-work`). If one does, or if that
+   can't be read, nothing starts, and it ends with 75. SquadOps keeps its engine for such a Campaign and
+   says that this keeps no test run or build off the box. So that half is ours. A run that has already
+   begun is never ended.
+2. **It says which commit it tests,** and whether there are uncommitted changes.
+3. **It says when the checkout lacks commits of `main`.** That doesn't stop it.
+4. **It makes itself the first to go** if the memory runs out. The run then fails, and the role goes on.
+
+A Campaign counts when its policy says `engine_reserved` and it isn't a draft, paused, escalated or
+completed. That covers every Campaign SquadOps knows, not only the crew's.
+
+**This is a rule, not a wall.** A role that starts the tests without `run-heavy` isn't stopped.
+
+## What the accounts can and can't read
+
+`infrastructure/spark/bin/verify-role-isolation.sh`, run from the Mac, asks from inside each account. It
+includes the six things that SquadOps's runbook (`docs/ops/ENGINEERING_RUNBOOK.md` §5) wants refused:
+
+- the deploy's home, with its `.env`, its secrets, the backups and the held-out files;
+- the squad's build folders;
+- Docker;
+- the engine, the runtime and the workflow server, each without a sign-in.
+
+Each engineering rung's record takes one line from its result.
+
+| Date and time (ET) | Release commit | Result |
+|---|---|---|
+
+## Measured
+
+| What | Where | Result |
+|---|---|---|
+| The regression, `-n 4`, at squad-ops `45b53d9a2` | the Spark, by the squad-ops session, 2026-12-26 | 24,851 passed, 14 skipped, 14 min 4 s. Memory peak 3.7 GB with the page cache, under a 4 GB limit |
+@@mine@@

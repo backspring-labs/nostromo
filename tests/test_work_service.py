@@ -1,5 +1,6 @@
 """The work record's service and `crewctl work`, over a real socket. GitHub and the ledger are the stand-ins of
 test_work_record.py. The kernel tells who is calling only on Linux; elsewhere the tests say it."""
+import errno
 import json
 import os
 import re
@@ -283,8 +284,8 @@ def test_no_request_stops_it_or_holds_the_line(crew, sent, said):
         try:
             sock.sendall(sent)
             assert said in json.loads(sock.makefile("rb").readline())["error"]
-        except (BrokenPipeError, ConnectionResetError):
-            assert len(sent) > service.MAX_REQUEST  # it stopped reading
+        except OSError as error:  # it stopped reading; macOS can say "not connected" instead of a reset
+            assert error.errno in {errno.EPIPE, errno.ECONNRESET, errno.ENOTCONN} and len(sent) > service.MAX_REQUEST
     crew.capsys.readouterr()  # what the service logged
     assert crew("parker", "list") == (0, "no open items")
 

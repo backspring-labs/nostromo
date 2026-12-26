@@ -57,6 +57,10 @@ SyslogIdentifier=nostromo-%i
 # ollama.service, so this is a runaway guard rather than the §36 memory interlock. That interlock
 # belongs on Ollama (OLLAMA_MAX_LOADED_MODELS / keep-alive) and is still unbuilt.
 MemoryMax=4G
+# A role's test run counts against the same limit. By default systemd stops the whole role when the kernel
+# ends any one of its processes for memory. With this, the run fails and the role goes on (run-heavy makes
+# the run the first to go).
+OOMPolicy=continue
 
 # Defence in depth behind the uid. None of these replace the account boundary; they narrow what a
 # compromised harness could reach beyond it.
