@@ -1,0 +1,37 @@
+# The crew's durable work record (plan §2.1). See docs/runbooks/work-record.md.
+#
+# Install:  sudo bash "$C/infrastructure/spark/bin/install-work-record.sh" APP_ID INSTALLATION_ID KEY.pem, from a
+#           root-owned clone "$C" (docs/runbooks/deployment.md), never from /opt/nostromo
+
+[Unit]
+Description=Nostromo work record (one tracking issue for each engineering item)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=nostromo-work
+Group=nostromo
+ExecStart=/opt/nostromo/current/infrastructure/spark/bin/work-service
+Restart=on-failure
+RestartSec=5
+RuntimeDirectory=nostromo-work
+RuntimeDirectoryMode=0750
+StateDirectory=nostromo-work
+StateDirectoryMode=0700
+UMask=0077
+Environment=PYTHONDONTWRITEBYTECODE=1
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+MemoryMax=256M
+TasksMax=16
+
+[Install]
+WantedBy=multi-user.target

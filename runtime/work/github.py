@@ -75,9 +75,8 @@ class GitHub:
     def ask(self, method, path, body=None, gone=()):
         return self.send(method, f"/repos/{self.config['repository']}{path}", body, self.token(), gone)
 
-    def token(self):
-        if self.held and self.held[1] > time.time() + 60:
-            return self.held[0]
+    def signed(self):
+        """The App's own word that it is the App, good for nine minutes. GitHub gives tokens for it."""
         key, now = Path(self.config["key_file"]), int(time.time())
         if not key.is_file() or key.is_symlink() or key.stat().st_mode & 0o077:
             raise Refused("the work writer's key must be an owner-only regular file")
@@ -86,7 +85,12 @@ class GitHub:
         signed = subprocess.run(["openssl", "dgst", "-sha256", "-sign", str(key)], input=message.encode(), capture_output=True, timeout=10)
         if signed.returncode:
             raise Refused("the work writer's key can't sign")
-        signed = message + "." + b64(signed.stdout)
+        return message + "." + b64(signed.stdout)
+
+    def token(self):
+        if self.held and self.held[1] > time.time() + 60:
+            return self.held[0]
+        now, signed = int(time.time()), self.signed()
         # A person's login can't have brackets, so nobody else can have this one.
         self.login = self.send("GET", "/app", None, signed)["slug"] + "[bot]"
         # Asked for no more than it needs, whatever the App may be given later.
@@ -95,6 +99,20 @@ class GitHub:
                            signed)
         self.held = answer["token"], now + 3000
         return self.held[0]
+
+    def limits(self):
+        """What is wrong with what the App may do. Asked of GitHub itself, with a token that isn't narrowed."""
+        app, wrong = f"/app/installations/{int(self.config['installation_id'])}", []
+        found, wide = self.send("GET", app, None, self.signed()), self.send("POST", app + "/access_tokens", {}, self.signed())["token"]
+        if found["permissions"] != {"issues": "write", "metadata": "read"}:
+            wrong.append("its permissions are " + canonical(found["permissions"]))
+        if found["events"]:
+            wrong.append("it is sent events: " + ", ".join(found["events"]))
+        reach = [r["full_name"] for r in self.send("GET", "/installation/repositories?per_page=100", None, wide)["repositories"]]
+        if found["repository_selection"] != "selected" or reach != [self.config["repository"]]:
+            wrong.append(f"it reaches {found['repository_selection']} repositories: " + ", ".join(reach))
+        self.token()
+        return wrong
 
     def send(self, method, path, body, token, gone=()):
         headers = {"Accept": "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28", "User-Agent": "nostromo-work"}

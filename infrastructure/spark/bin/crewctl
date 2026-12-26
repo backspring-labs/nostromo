@@ -13,6 +13,7 @@ cannot wrap a UI."
   crewctl logs [role] [-f] [-n N]
   crewctl mode [development|counted]     the Spark's mode (Operating Model §36): show it, or switch it
   crewctl spend                what each metered role has spent this month, estimated from its logs
+  crewctl work <command>       the crew's engineering items and their tracking issues: crewctl work --help
 
   --json                       machine-readable output, on every subcommand
 
@@ -433,6 +434,13 @@ def cmd_logs(args, roles):
     os.execvp("journalctl", cmd)
 
 
+def cmd_work(argv, as_json):
+    # Loaded only here, so that the rest of this tool also works on a damaged release.
+    sys.path.insert(0, str(REPO))
+    from runtime.work.client import main as work
+    return work(argv, as_json)
+
+
 def cmd_spend(args, roles):
     # spend-record needs PyYAML; this tool doesn't, so that it also works on a damaged runtime.
     tool = str(BIN / "spend-record")
@@ -459,11 +467,17 @@ def main():
     md = sub.add_parser("mode", help="the Spark's mode: development (local roles may run) or counted")
     md.add_argument("mode", nargs="?", choices=MODES)
     sub.add_parser("spend", help="what each metered role has spent this month")
+    sub.add_parser("work", help="the crew's engineering items and their tracking issues", add_help=False)
     lg = sub.add_parser("logs", help="journal for a role, or the whole crew")
     lg.add_argument("role", nargs="?")
     lg.add_argument("-f", "--follow", action="store_true")
     lg.add_argument("-n", "--lines", type=int, default=40)
 
+    # `work` has its own commands and options, so they aren't parsed here.
+    argv = sys.argv[1:]
+    flags = argv[:1] == ["--json"]
+    if argv[flags:][:1] == ["work"]:
+        return cmd_work(argv[flags + 1:], flags)
     args = p.parse_args()
     roles = agents()
     # `role` is a list for start/stop/restart and a bare name elsewhere. Validate before acting so

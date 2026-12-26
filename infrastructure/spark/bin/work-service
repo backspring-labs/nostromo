@@ -1,0 +1,9 @@
+#!/usr/bin/python3 -I
+"""The entry point of nostromo-work.service. It resolves the release it starts from, and stays on it."""
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
+from runtime.work.service import main  # noqa: E402
+
+sys.exit(main())

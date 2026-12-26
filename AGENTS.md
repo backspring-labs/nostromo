@@ -27,7 +27,7 @@ grants no authority. Where it seems to, [GOVERNANCE.md](GOVERNANCE.md) governs.
 
 **On the Spark.**
 - Run operations as `nostromo@spark`. Read Campaigns as the owner's account only for reads, and
-  never run owner `campaignctl` commands unless asked.
+  never run owner `campaignctl` or `crewctl work` commands unless asked.
 - CPU- or GPU-heavy work, such as builds or local inference, waits until the crew and the squad
   are idle. Say so before starting it.
 - A restart cancels a role's in-flight turn. Check the journal for activity first.

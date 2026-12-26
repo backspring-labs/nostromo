@@ -27,7 +27,7 @@ for code, prompts, personas, the manifest, runbooks, and the campaign runtime al
   - every campaign module imports, in a clean interpreter.
 - **A deploy drains first.** It pauses the campaign timers and waits up to 120 s for any running
   worker (it never kills one), then switches and restarts the campaign broker, the campaign watcher and
-  budget-watch.
+  budget-watch. The work record (`nostromo-work`) is one of them where it is installed and running.
   - It checks they stay up and that the broker answers on its socket.
   - If they don't, it switches back to the previous release, restarts again, and says so.
   - Either way it restarts the timers it paused. Any timer that won't restart is named in the error
@@ -45,7 +45,7 @@ for code, prompts, personas, the manifest, runbooks, and the campaign runtime al
 - **It doesn't change infrastructure.** Unit files, polkit rules, sudoers, accounts, keys and the
   broker's config still need an authenticated, password-prompted install
   (`install-campaign-control.sh`, `install-units.sh`, `install-budget-watch.sh`,
-  `install-spend-record.sh`). A pull request that changes a unit file is merged and deployed as
+  `install-spend-record.sh`, `install-work-record.sh`). A pull request that changes a unit file is merged and deployed as
   usual, and also needs that install to take effect. Say so in the pull request.
 
 ## Commands
@@ -94,6 +94,7 @@ sudo rm -rf "$C"
     `crewctl spend` does from then on
   - `sudo bash "$C/infrastructure/spark/bin/install-comms-watch.sh"`, then its Jetson half, which needs no
     clone there (`infrastructure/jetson/README.md`, "The Spark's read path")
+  - the work record: see `work-record.md`
   - campaign control: see `campaign-control.md`
 
 ## First adoption (once)
