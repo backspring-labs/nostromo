@@ -12,9 +12,10 @@ final demonstration are the live tests.
 | 1 | 0.1 | asks all six roles in `#nostromo` to report, in one message | six answers in that thread, each from the role itself | `main` deployed and the crew restarted |
 | 2 | 0.2 | watches | in `#nostromo`: a paid role stopped at its turn's limit, with the reason and how to bring it back. The phone gets a push. Then the role answers again | test 1; `nostromo-comms-watch` restarted; a low limit for this one test, which the owner sets |
 | 3 | 0.2 | asks Ripley in `#squadops-dev` for one small, real item | each step of the item in its thread, from the finding to the owner's acceptance, with a link to its issue on GitHub | #141, #142, their App, the budget ledger (#115), and the posts themselves, which aren't built (#120) |
-| 4 | 0.4 | asks Mother in `#squadops-planning` for one small campaign, and approves its card | in `#squadops-campaigns`: the launch, each ruling with its reason, a pause and the resume, a card with a gap that the owner accepts, and the closing report | #108, #109 and #110 deployed. This is #101's guided rehearsal |
-| 5 | 0.5 | watches | a campaign that waits while SquadOps restarts, and goes on without anybody's help | test 4, and an hour agreed with SquadOps's operator |
-| 6 | 0.5 | approves a deploy of SquadOps, and one that is made to fail | the deploy, the failure, and the crew's own way back | #128 |
+| 4 | 0.3 | asks Parker in `#squadops-dev` for a small change to a guarded file, on a branch | the pull request, the check that holds it back, and Parker's word that it needs the owner's approval. The owner closes it unmerged | the guarded set with its checks (#125) |
+| 5 | 0.4 | asks Mother in `#squadops-planning` for one small campaign, and approves its card | in `#squadops-campaigns`: the launch, each ruling with its reason, a pause and the resume, a card with a gap that the owner accepts, and the closing report | #108, #109 and #110 deployed. This is #101's guided rehearsal |
+| 6 | 0.5 | watches | a campaign that waits while SquadOps restarts, and goes on without anybody's help | test 5, and an hour agreed with SquadOps's operator |
+| 7 | 0.5 | approves a deploy of SquadOps, and one that is made to fail | the deploy, the failure, and the crew's own way back | #128 |
 
 ## Rules
 
