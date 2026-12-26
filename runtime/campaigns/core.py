@@ -554,6 +554,10 @@ class Broker:
         gate_name = "progress_increment_ruling" if command == "increment" else "progress_plan_review"
         if any(g.get("gate_name") == gate_name for g in run.get("gate_decisions", [])):
             raise Refused("gate already has a decision")
+        if command == "increment" and args["decision"] in {"approved", "approved_with_refinements"}:
+            from .review_policy import GAPS_REFUSAL, declared_gaps
+            if declared_gaps(campaign, args["cycle"], args["run"], args["binding"]):
+                raise Refused(GAPS_REFUSAL)
         if approved["definition"].get("crew", {}).get("require_dallas", True):
             review = self.proven(request.get("review_event"), "dallas", "review")
             if not review and self.bound(request.get("review_event")):

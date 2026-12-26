@@ -6,7 +6,8 @@ mentioning the owner, and the broker verifies the posted card says exactly the s
 owner's signed reply to that card is the decision:
 - "approve": the campaign is resumed from the supervisor's own pause, the proposal at the gate is
   ruled approved as the owner's decision (decided_by_kind "human"), with Ripley's notes as the build
-  guidance and the provenance as their last line, and the automation is re-activated;
+  guidance and the provenance as their last line, accepting each coverage gap that the card lists,
+  and the automation is re-activated;
 - "abort": the campaign is aborted with the owner's reason.
 
 As with approval by reply, only a reply to the card's own event counts: Mother holds her own Buzz
@@ -19,11 +20,15 @@ import re
 import time
 
 from .core import Refused, canonical, digest, exact, identifier
+from .review_policy import BINDING, declared_gaps
 
 COMMANDS = {"decision-cards", "decision-card-claim", "decision-card-posted", "decision-answer"}
 CARD_ATTEMPTS = 3
 CARD_LEASE_S = 180
 ANSWERS = {"approve", "abort"}
+# How long a card waits for the descriptions of a proposal's gaps, if SquadOps doesn't give them. Then it is
+# posted without an approve, so that the owner isn't left without any card.
+GAPS_WAIT_S = 600
 
 
 def answer_of(text):
@@ -56,7 +61,43 @@ def plain_hold(reason):
     return " ".join(str(reason).split())[:300]
 
 
-def card_text(product, version, view, can_approve, cutoff=None, hold=None, ruling=None, submitted=None):
+def described_gaps(broker, campaign, gate, gaps, content_hash):
+    """What each declared gap leaves unproven and why, for the card: pairs of an id and its text, or None
+    for one that isn't described. It is read only from the change request that the approval binds, by its
+    content hash, never from another one of the same run, and only once its bytes match the vault's digest.
+
+    Also whether to read again: what couldn't be read or verified may be there later. What was read and
+    doesn't describe a gap stays that way."""
+    import yaml  # as in drafting.entry; safe_load builds plain values only
+    from .evidence import Evidence
+    evidence, said, again = Evidence(broker), {}, False
+    try:
+        path = f"/api/v1/projects/{identifier(campaign['project_id'])}/cycles/{identifier(gate['cycle'])}/artifacts"
+        found = [meta["artifact_id"] for meta in evidence.listing(path)
+                 if meta.get("run_id") == gate["run"] and meta.get("artifact_type") == "change_request"]
+    except Exception:
+        found, again = [], True
+    for aid in found:
+        try:
+            content = evidence.content(campaign, aid)["content"]
+        except Exception:
+            again = True
+            continue
+        try:
+            document = yaml.safe_load(content)
+            for gap in document["gaps"] if document["content_hash"] == content_hash else []:
+                if not all(isinstance(gap[k], str) and gap[k].strip() for k in ("effect", "why")):
+                    raise ValueError("a gap without a description")
+                said.setdefault(str(gap["id"]), set()).add(" ".join(f"{gap['effect']} Why: {gap['why']}".split()))
+        except Exception:
+            pass  # malformed: the gaps that it doesn't describe have no text
+    # Two different texts for one gap: nothing says which one the approval would bind.
+    texts = [next(iter(said[gap])) if len(said.get(gap, ())) == 1 else None for gap in gaps]
+    return [(gap, text if text is None or len(text) <= 400 else text[:397].rstrip() + "...")
+            for gap, text in zip(gaps, texts)], again
+
+
+def card_text(product, version, view, can_approve, cutoff=None, hold=None, ruling=None, submitted=None, gaps=()):
     from .drafting import et, shown
     from .watch import when
     # A card that offers only abort holds no binding, and so no version to name.
@@ -80,6 +121,15 @@ def card_text(product, version, view, can_approve, cutoff=None, hold=None, rulin
         else:
             lines += ["No one in the crew has reviewed this proposal. Ask Ripley here for her view first if you want one.", ""]
             go = "Reply **approve** to this card to go ahead with it without a crew review, "
+    if gaps is None:
+        lines += ["Approve isn't offered: SquadOps doesn't say whether the proposal leaves anything unproven.", ""]
+    elif gaps:
+        lines += ["The proposal says that its checks can't prove everything. "
+                  + ("Approving it accepts each of these gaps:" if can_approve else "It names these gaps:")]
+        lines += [f"- **{shown(gap)}:** " + (shown(text) if text else "what it leaves unproven couldn't be read and verified.")
+                  for gap, text in gaps] + [""]
+        if not can_approve:
+            lines += ["Approve isn't offered: nobody can accept a gap without knowing what it leaves unproven.", ""]
     if cutoff:
         lines += [f"The campaign stops at its cutoff, {et(cutoff)}, whether or not this is answered.", ""]
     if can_approve:
@@ -98,16 +148,17 @@ class DecisionCards:
     def create(self, cid, payload, result):
         """Called when Ripley's ruling is needs_owner. Stores the card; the controller posts it."""
         from .automation import CARD_HOLD
-        from .review import decision_request
+        from .review import ruling_request
         gate = payload.get("gate") or {}
-        request = None
+        request, gaps = None, payload["packet"].get("coverage_gaps") or []
         if gate.get("gate") == "progress_increment_ruling":
             try:
-                request = decision_request(cid, payload, {**result, "decision": "approved"})
+                # The owner's ruling, not the crew's: their decision contract doesn't bind it.
+                request = ruling_request(cid, payload, {**result, "decision": "approved"})
             except Exception:
                 request = None
-        project = (payload["packet"].get("campaign") or {}).get("project_id")
-        return self.store_card(cid, gate, request, card_view(result["notes"]), project, CARD_HOLD, None)
+        campaign = payload["packet"].get("campaign") or {}
+        return self.store_card(cid, gate, request, card_view(result["notes"]), campaign, CARD_HOLD, None, gaps=gaps)
 
     def for_hold(self, cid, reason):
         """Any other crew hold while an increment gate is open: the owner can approve the proposal at
@@ -123,7 +174,7 @@ class DecisionCards:
                 if r.get("cycle_id") == gate["cycle"] and r.get("run_id") == gate["run"] and not r.get("ruling")]
         if len(rows) != 1:
             return None
-        binding = {k: rows[0][k] for k in ("proposal_id", "version", "content_hash", "baseline_tree")}
+        binding = {k: rows[0][k] for k in BINDING}
         request = {"command": "increment", "args": {"campaign": cid, "cycle": gate["cycle"], "run": gate["run"],
                                                     "decision": "approved", "binding": binding}}
         # The crew's ruling for this gate, if Ripley has made one (review of #46: a hold card must
@@ -156,10 +207,19 @@ class DecisionCards:
         if (ruling and ruling != "approved") or str(reason).startswith(("gate submission failed",
                                                                          "gate submission outcome unresolved")):
             request = None
-        project = self.b.read("status", {"campaign": cid}).get("project_id")
-        return self.store_card(cid, gate, request, view, project, reason, reason, ruling, submitted)
+        campaign = self.b.read("status", {"campaign": cid})
+        gaps = []
+        if request:
+            try:
+                gaps = declared_gaps(campaign, gate["cycle"], gate["run"], binding) or []
+            except Refused:
+                # The owner can't accept what the card can't name, and SquadOps would refuse the approval.
+                request, gaps = None, None
+        return self.store_card(cid, gate, request, view, campaign, reason, reason, ruling, submitted, gaps)
 
-    def store_card(self, cid, gate, request, view, project, park_reason, hold, ruling=None, submitted=None):
+    def store_card(self, cid, gate, request, view, campaign, park_reason, hold, ruling=None, submitted=None, gaps=()):
+        """gaps: the ids that the proposal declares, which the owner's approve accepts, or None when
+        they couldn't be read."""
         from .watch import product
         item = self.b.store.campaign(cid)
         cid_row = identifier(cid)
@@ -168,14 +228,35 @@ class DecisionCards:
         control = self.db.execute("SELECT deadline FROM automation WHERE campaign=?", (cid_row,)).fetchone()
         cutoff = control[0] if control else None
         body = {"campaign": cid_row, "gate": gate, "request": request, "view": view, "channel": item["channel"],
-                "hold": park_reason, "unreviewed": hold is not None and not ruling, "ruling": ruling,
-                "content": card_text(product(project) + " campaign", version, view, request is not None, cutoff, hold,
-                                     ruling, submitted)}
+                "hold": park_reason, "unreviewed": hold is not None and not ruling, "ruling": ruling}
+        words = {"product": product(campaign.get("project_id")) + " campaign", "version": version, "view": view,
+                 "cutoff": cutoff, "hold": hold, "ruling": ruling, "submitted": submitted}
+        if request and gaps:
+            request["args"]["accepted_gaps"] = gaps
+            body["unwritten"] = {"words": words, "campaign": {k: campaign.get(k) for k in ("campaign_id", "project_id")}}
+            self.write(body)
+        else:
+            body["content"] = card_text(**words, can_approve=request is not None, gaps=None if gaps is None else ())
         # One card per gate: Ripley's own escalation, or the first hold at it, whichever came first.
         self.db.execute("INSERT OR IGNORE INTO decision_cards(id,campaign,thread,state,body,created) VALUES(?,?,?,?,?,?)",
                         (card, cid_row, item["thread"], "drafted", canonical(body), self.now))
         self.b.store.save()
         return card
+
+    def write(self, body, last=False):
+        """Write the card of a proposal that declares gaps. It offers approve only if the owner can read
+        what each of them leaves unproven, from the change request that the approval binds. While that may
+        still be read, and this isn't the last try, the card stays unwritten: False."""
+        args, about = body["request"]["args"], body["unwritten"]
+        gaps, again = described_gaps(self.b, about["campaign"], body["gate"], args["accepted_gaps"], args["binding"]["content_hash"])
+        known = all(text for _, text in gaps)
+        if not known and again and not last:
+            return False
+        if not known:
+            body["request"] = None
+        body["content"] = card_text(**about["words"], can_approve=known, gaps=gaps)
+        del body["unwritten"]
+        return True
 
     def handle(self, caller, command, args, request):
         if command == "decision-cards":
@@ -209,18 +290,26 @@ class DecisionCards:
                 self.db.execute("UPDATE decision_cards SET state='failed' WHERE id=?", (row["id"],))
                 self.b.store.save()
                 continue
+            body = json.loads(row["body"])
+            if "unwritten" in body:
+                hold = self.db.execute("SELECT state FROM automation WHERE campaign=?", (row["campaign"],)).fetchone()
+                if hold and hold["state"] in {"expired", "closed"}:
+                    self.done(row["id"], "stale")  # the campaign ended meanwhile: nothing to ask
+                    continue
+                if not self.write(body, last=self.now - row["created"] >= GAPS_WAIT_S):
+                    continue
+                self.db.execute("UPDATE decision_cards SET body=? WHERE id=?", (canonical(body), row["id"]))
             self.db.execute("UPDATE decision_cards SET claimed=?,attempts=attempts+1 WHERE id=?", (self.now, row["id"]))
             self.b.store.save()
-            body = json.loads(row["body"])
             return {"id": row["id"], "phase": "decision", "channel": body["channel"], "thread": row["thread"],
                     "content": body["content"], "mention_owner": True}
         return None
 
     def posted(self, card, event):
         row = self.row(card)
-        if row["state"] != "drafted":
-            raise Refused("this decision card is not awaiting publication")
         body = json.loads(row["body"])
+        if row["state"] != "drafted" or "unwritten" in body:
+            raise Refused("this decision card is not awaiting publication")
         eid = self.b.verify_event.rendered(event, "mother", body["content"], body["channel"], row["thread"], row["created"])
         try:
             # Posted when the broker recorded it, by its own clock (as for proposal cards).
@@ -289,7 +378,7 @@ class DecisionCards:
         # SquadOps would refuse a stale binding, but only after the resume had already happened.
         rows = [r for r in self.b.read("ledger", {"campaign": cid}) or []
                 if r.get("cycle_id") == args["cycle"] and r.get("run_id") == args["run"] and not r.get("ruling")]
-        live = [{k: r.get(k) for k in ("proposal_id", "version", "content_hash", "baseline_tree")} for r in rows]
+        live = [{k: r.get(k) for k in BINDING} for r in rows]
         if current["state"] not in {"paused", "awaiting_ruling"} or live != [args["binding"]]:
             return self.done(card, "stale")
         if current["state"] == "paused":
@@ -318,8 +407,10 @@ class DecisionCards:
         else:
             notes = body["view"] + f"\n\nApproved by the owner in Buzz, event {eid}."
         try:
+            # The gaps the card listed. They can't have changed since: the binding's content hash covers them.
+            accepted = {"accepted_gaps": args["accepted_gaps"]} if args.get("accepted_gaps") else {}
             self.b.api("review", "POST", path, {"decision": "approved", "notes": notes, "decided_by_kind": "human",
-                                                "binding": args["binding"], "idempotency_key": key + "-rule"})
+                                                "binding": args["binding"], **accepted, "idempotency_key": key + "-rule"})
         except Refused as error:
             if not re.search(r"\(HTTP 4\d\d\)", str(error)):
                 raise  # transport or server trouble: the recorded answer is retried

@@ -8,8 +8,8 @@ from pathlib import Path
 
 from .core import Refused, canonical, digest, exact, identifier
 from .evidence import Evidence
-from .review import body, price_basis, render, reservation_microusd, timestamp, validate, decision_request
-from .review_policy import POLICY_REFUSAL, decision_contract, validate_decision
+from .review import REFUSAL_CODES, body, price_basis, render, reservation_microusd, timestamp, validate, decision_request
+from .review_policy import BINDING, POLICY_REFUSAL, decision_contract, declared_gaps, validate_decision
 
 COMMANDS = {"approve-budget", "automation", "advance", "review-claim", "review-result", "review-failed",
             "review-submit", "review-recovery-authorize", "review-recovery-claim", "review-recovery-result",
@@ -24,10 +24,14 @@ GATE_TYPES = {"interface_manifest", "verification_contract", "control_implementa
 # governance.merge_plan (implementation_plan.yaml, the canonical plan) and governance.review_plan
 # (planning_artifact.md, its narrative), so a plan gate missing either holds.
 PLANNING_ARTIFACT = "document:governance.review_plan"
+# The two pages that SquadOps writes for whoever rules on an increment: increment_review.md, with the
+# main outcome and each declared coverage gap, and scenario_review.md, with what each scenario
+# observes beside what it claims. Neither is required: a proposal with nothing to say in one has none.
+REVIEW_PAGES = "document:strategy.propose_increment"
 GATE_EVIDENCE = {
     "progress_plan_review": {"included": GATE_TYPES | {PLANNING_ARTIFACT},
                              "required": {PLANNING_ARTIFACT, "control_implementation_plan"}},
-    "progress_increment_ruling": {"included": GATE_TYPES, "required": set()},
+    "progress_increment_ruling": {"included": GATE_TYPES | {REVIEW_PAGES}, "required": set()},
 }
 CLOSING_EVIDENCE_TYPES = {"definition_of_done", "test_report", "accepted_tree"}
 
@@ -391,6 +395,14 @@ class Automation:
             "source_files_included": False, "note": "A proposal ruling authorizes work, not acceptance of implemented code. Full source is available through campaignctl artifact. Hold if needed evidence is absent."}
         if gate:
             packet["gate"] = gate
+            if gate["gate"] == "progress_increment_ruling":
+                rows = [r for r in p["ledger"] if r.get("cycle_id") == gate["cycle"]
+                        and r.get("run_id") == gate["run"] and not r.get("ruling")]
+                gaps = len(rows) == 1 and declared_gaps(p["campaign"], gate["cycle"], gate["run"],
+                                                        {k: rows[0].get(k) for k in BINDING})
+                if gaps:
+                    # Named only when there are any, so every other packet stays as it was.
+                    packet["coverage_gaps"] = gaps
             packet["decision_contract"] = decision_contract(packet)
         packet["references"] = [r["entry_id"] for r in p["log"]] + [a["artifact_id"] for a in packet["artifacts"]]
         return packet
@@ -832,11 +844,8 @@ class Automation:
             if "http_status" in diagnostic and (diagnostic["stage"] != "provider_http"
                     or type(diagnostic["http_status"]) is not int or not 100 <= diagnostic["http_status"] <= 599):
                 raise Refused("review diagnostic HTTP status is invalid")
-            reason_codes = {"result_shape_invalid", "notes_invalid", "evidence_refs_invalid", "decision_invalid",
-                            "classification_rationale_missing", "blocking_flag_invalid", "provider_model_mismatch",
-                            "provider_incomplete_response", "provider_json_invalid", "provider_response_oversized",
-                            "request_bound_violation", "provider_http_error", "review_refused", "decision_policy_forbidden"}
-            if "reason_code" in diagnostic and diagnostic["reason_code"] not in reason_codes:
+            # Every code a worker can give, so that no failure report is turned away and leaves its job claimed.
+            if "reason_code" in diagnostic and diagnostic["reason_code"] not in {*REFUSAL_CODES.values(), "provider_http_error", "review_refused"}:
                 raise Refused("review diagnostic reason code is invalid")
         serialized = canonical(diagnostic) if diagnostic is not None else None
         self.db.execute("UPDATE review_jobs SET state='uncertain',failure_diagnostic=? WHERE id=?",

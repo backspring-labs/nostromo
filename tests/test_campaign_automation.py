@@ -715,7 +715,7 @@ def test_increment_gate_keeps_its_existing_evidence_selection(world):
     assert [a["artifact_id"] for a in packet["artifacts"]] == ["art_test"]
     assert packet["evidence_selection"]["included_types"] == sorted({
         "interface_manifest", "verification_contract", "control_implementation_plan", "merge_decisions",
-        "change_request", "definition_of_done", "test_report", "accepted_tree"})
+        "change_request", "definition_of_done", "test_report", "accepted_tree", "document:strategy.propose_increment"})
     assert packet["evidence_selection"]["required_types"] == []
 
 
