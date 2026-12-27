@@ -49,13 +49,17 @@ infrastructure/jetson/bin/probe.sh          # then prove it
 
 ## Upgrade and rollback
 
+**A relay newer than 0.3.0 links every crew identity to the owner at its first sign-in, and nothing
+undoes that.** So the owner decides on the link before the pin moves
+([the alignment note](../../docs/specs/buzz-1-0-alignment.md), §6). Pin a tagged release, never `main`.
+
 ```bash
-infrastructure/jetson/bin/resolve-pin.sh main --write   # pin the image main points at now
+infrastructure/jetson/bin/resolve-pin.sh <release> --write   # pin a tagged release, such as 0.3.0
 # update the relay rows in docs/source-baseline.md, commit
 infrastructure/jetson/bin/upgrade.sh                    # backup -> off-host copy -> rehearse -> install -> probe
 ```
 
-- **`resolve-pin.sh`** reads the commit an image was built from out of its OCI revision label; ghcr publishes no per-commit tags. Track `main`: on 2026-09-23 `latest` pointed at a build from 2026-08-08. Given a digest instead of `main`, it re-verifies an existing pin, and it reproduces the current `upstream.lock` exactly.
+- **`resolve-pin.sh`** reads the commit an image was built from out of its OCI revision label; ghcr publishes no per-commit tags. Name the release: `main` is unreleased, and on 2026-09-23 `latest` pointed at a build from 2026-08-08. Given a digest instead of `main`, it re-verifies an existing pin, and it reproduces the current `upstream.lock` exactly.
 - **`upgrade.sh`** refuses uncommitted changes, backs up on the Jetson, copies the set to `~/.nostromo/backups/jetson/` and checks its hashes, then runs the rehearsals below on that copy before `install.sh`. Each step gates the next.
 - **`rehearse-upgrade.sh <set>`** runs on the Mac in Docker and never touches the Jetson. It restores the set into the pinned Postgres (a restore test), checks that the old relay accepts it, migrates it with the new image and compares row counts, then asks whether the old relay would start on the result. Run it alone on any set to prove the set restores.
 - **`rehearse-object-store.sh <set>`** restores the set's `minio.tgz` into a throwaway volume, starts the pinned object-storage server on it with the set's own credentials, and runs upstream's bucket init against it. Every object in the archive must be listed and read back whole through S3, and the bucket must stay private. `upgrade.sh` runs it whenever the object-storage image changes.

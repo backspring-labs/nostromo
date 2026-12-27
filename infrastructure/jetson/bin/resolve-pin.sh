@@ -5,7 +5,7 @@
 # was built from is known only from its OCI revision label. Resolving that by hand is four registry
 # calls (index, arm64 child, config blob, label) plus a hash of the compose file at that commit,
 # which is exactly where a wrong pin slips in. `latest` is NOT current: on 2026-09-23 it pointed at
-# a build from 2026-08-08. Track `main`.
+# a build from 2026-08-08. Name a release, such as `0.3.0`; `main` is unreleased.
 #
 # Usage: resolve-pin.sh [main | sha256:<index digest>] [--expect <commit>] [--write]
 #   prints the upstream.lock this image implies; --write also rewrites upstream.lock and the

@@ -5,6 +5,9 @@ the owner's approval.
 - It names no host, key, project or person.
 - References are to `relay-v0.3.0` and buzz-app `v1.0.21`.
 - Where to post (an issue, or a discussion) is the owner's choice.
+- **Out of date since 2026-12-26: don't post it as it stands.** Buzz has answered question 1 in code
+  (block/buzz #9575, not yet released), and part of question 2 (a draft, block/buzz-app #5444). What
+  to ask instead is in [the alignment note](buzz-1-0-alignment.md), §8.
 
 ---
 

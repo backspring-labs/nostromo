@@ -52,7 +52,8 @@ It is not measured by the size or the capability of the crew.
     - a durable path for lessons;
     - a configuration record for each attempt.
 
-    §2.12's line on Nostromo's own releases was amended by D-N20 (PR #70).
+    §2.12's line on Nostromo's own releases was amended by D-N20 (PR #70). §2.1, §2.2 and §10 were
+    amended by D-N21.
 - **What it reads:**
   - the Platform Spec, the Bootstrap Plan and the Operating Model;
   - the manifests in `crew/`, the campaign broker and the runtime;
@@ -266,6 +267,9 @@ row.
   The writer refuses an illegal transition.
 - **Not built:** a GitHub Project board, or a workflow engine (Operating Model §43.3; Bootstrap Plan
   §16.5).
+- **An item's posts carry what Buzz doesn't show (D-N21):** each step, who holds the item, and who is
+  next. They don't repeat a pull request's state, approvals or checks. Desktop shows those itself, on
+  the link and in its side panel.
 - **Done when:**
   - every engineering item of the ladder, B and D has a tracking issue whose history matches the
     squad-ops record;
@@ -306,6 +310,32 @@ row.
 
   The tests run against the rehearsal relay on the Mac, the way relay upgrades are rehearsed
   (`infrastructure/jetson/bin/rehearse-upgrade.sh`), never by dropping the live relay.
+- **The harness has ended upstream (D-N21).** On 2026-12-10 Buzz deleted `buzz-acp`, `buzz-agent` and
+  `buzz-dev-mcp` (block/buzz #10347). All six active roles run on them, built at `cc28660c`. They keep
+  working, and get no more fixes.
+  - **They stay for 1.0, and their layer is frozen.** The layer is the launcher, the harness build,
+    and whatever reads the harness's journal. It changes only for a step this plan already names, a
+    defect, a security fix, or a guardrail change the owner directs.
+  - **One repair is prepared before exercise B opens,** because nothing is built in its window. The
+    current Claude and Codex adapters refuse the harness's handshake, so neither adapter's pin can
+    move until it is patched, and a new model can force that move, as Claude Opus 5.5 did.
+    - It starts from `7c7039f92`, the last commit that has the harness, and is kept in this
+      repository.
+    - It changes the handshake for those two adapters only. `buzz-agent` speaks the newer version,
+      and keeps it.
+    - It is rehearsed with a real turn of each adapter, the constitution in place, before any role
+      runs it. It is installed when a pin has to move, or sooner on the owner's word. Until it is
+      ready, the pins stay where they are. It is not a condition of B.
+  - **Buzz's likely successor isn't adopted in 1.0.** `buzz-agent-host` (block/buzz-app #5451) is a
+    draft. It makes new agent identities, and runs only goose, Codex and Claude Code. Once upstream
+    has merged it, it is tried with one throwaway agent, for four things: a separate account for each
+    role, the local model, a limit on each turn, and the constitution in the prompt. Moving the crew
+    is a decision for after 1.0.
+- **The next relay upgrade links the crew to the owner (D-N21).** The relay stays at 0.3.0 until
+  upstream tags a newer one. A newer one records the owner on every crew identity as it signs in, and
+  nothing undoes that. So the upgrade and the link are one decision of the owner's, rehearsed first,
+  and carried out between exercises, never inside one. The evidence and the recommendation are in
+  [the alignment note](buzz-1-0-alignment.md).
 - **The rest of the 1.0 work (N).**
   - **#56:** a bounded measurement of Mother's turns before exercise A, from a table like #59's;
     then sustained measurement through exercise B.
@@ -1368,6 +1398,7 @@ never needed to build what the crew needs to use its delegated authority.
 | D-N18 | 2026-12-15: 1.0 is SquadOps only. Other Backspring projects are set aside for now; authority over SquadOps implies none over another project. | §0, `GOVERNANCE.md` §1 |
 | D-N19 | 2026-12-15: the governance amendment, from the owner's governance and hygiene guidance as reviewed. Adopted: a root `GOVERNANCE.md` now, with decision rights and each rule's maturity (documented, adopted, enforced, verified); the Constitution at 1.0; the item fields and work classes in `crewctl work` and the ledger; a check on self-generated work; learning that isn't self-modification; an `AGENTS.md` for the sessions that change this repository. Not adopted: separate policy and contract files and schemas (the tracking issue and the writer's validation serve), and cross-project governance (D-N18). | §2.1, §2.10, §2.11, §4, G10 |
 | D-N20 | Supported in principle on 2026-12-22, and adopted by the merge of PR #70: the evidence-based release roadmap, 0.1 to 1.0. A release is demonstrated capability, not merged work. Existing version markers establish no release. `v1.0.0` is the commit live at graduation. No graduation row is weakened, and Lambert is a prerequisite of none. | §2.12, [the roadmap](nostromo-release-roadmap.md) |
+| D-N21 | Proposed on 2026-12-26, after a reading of Buzz's current releases. **Adopted by the merge of its pull request, and not before.** The harness that Buzz deleted stays for 1.0, and its layer is frozen. Its handshake patch is prepared before exercise B. `buzz-agent-host` isn't adopted in 1.0. The owner link is decided together with the next relay upgrade, which makes it. The Desktop rehearsal that needed a second macOS account is dropped. Live activity and Stop come after the link, as a launcher change of their own. Nostromo builds no Desktop listing, and posts no pull request status that Desktop shows. No graduation row or release condition changes. | §2.1, §2.2, §10, [the alignment note](buzz-1-0-alignment.md) |
 
 **Placed by the owner's amendments, not separately ruled:**
 - B0's acceptance (§2.2);
@@ -1409,4 +1440,6 @@ Graduation needs none of these:
 - live links on cards (#43);
 - an operator console. The owner's Continuum is where one would go, as a plugin, when a need exists;
 - crew-to-crew direct messages, and the NIP-OA profile fix;
+- a move to `buzz-agent-host`, and a listing of the crew in Desktop before Buzz releases its own way
+  to list agents that run on a server (D-N21);
 - model routing, or a new inference architecture, unless the measured economics show one is needed.
