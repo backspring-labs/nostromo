@@ -1,0 +1,227 @@
+#!/usr/bin/env python3
+"""attempt-record — what an exercise's attempt ran on, as one JSON document (plan §6; issue #101).
+
+  attempt-record [--held-out ID=SHA256 ...] > attempt.json
+
+Run it on the Spark, as nostromo, when an attempt opens and again when it closes. The two are attached to
+the attempt's entry in the handover record: if they differ in anything but the times and the spending, the
+attempt didn't run on one configuration.
+
+It only reads, and it prints no secret. A part that it can't read, or not all of, says so (`unread`), and one
+that isn't as it should be says that beside what was found (`wrong`): another build than the recorded one, say,
+or a role that still runs an earlier release. Both are listed under `attention`, and the exit code is then 1.
+"""
+import argparse
+import datetime
+import hashlib
+import json
+import os
+import re
+import subprocess
+import sys
+import time
+import urllib.error
+import urllib.request
+from pathlib import Path
+from zoneinfo import ZoneInfo
+
+import yaml
+
+HOME = Path(os.environ.get("NOSTROMO_HOME", "/opt/nostromo"))
+SQUADOPS = os.environ.get("SQUADOPS_URL", "http://127.0.0.1:8001")
+GITHUB = os.environ.get("GITHUB_API", "https://api.github.com")
+REPOSITORIES = ("backspring-labs/nostromo", "backspring-labs/squad-ops")
+# The adapters that run a metered role, and what versions.lock calls them.
+ADAPTERS = {"codex-acp": "CODEX_ACP_VERSION", "claude-agent-acp": "CLAUDE_AGENT_ACP_VERSION"}
+
+
+class Unread(Exception):
+    """A part that can't be given, and why."""
+
+
+def when(epoch):
+    return datetime.datetime.fromtimestamp(epoch, ZoneInfo("America/New_York")).isoformat(timespec="seconds")
+
+
+def but(found, wrong):
+    return {**found, "wrong": wrong} if wrong else found
+
+
+def sha(path):
+    return hashlib.sha256(Path(path).read_bytes()).hexdigest()
+
+
+def fetched(url):
+    with urllib.request.urlopen(url, timeout=20) as answer:
+        return json.loads(answer.read(4_000_000))
+
+
+def crewctl(release, *args):
+    done = subprocess.run([sys.executable, str(release / "infrastructure/spark/bin/crewctl"), "--json", *args],
+                          capture_output=True, text=True, timeout=120)
+    try:
+        return json.loads(done.stdout)
+    except ValueError:
+        raise Unread(f"crewctl {' '.join(args)} gave no answer") from None
+
+
+def nostromo(release, **_):
+    told = json.loads((release / "RELEASE.json").read_text())
+    if told["commit"] != release.name:
+        raise Unread(f"the release in use is {release.name}, and says that it is {told['commit']}")
+    return {"commit": told["commit"], "merged": told["merged"], "in_use_since": when((HOME / "current").lstat().st_mtime),
+            "files": {str(p.relative_to(release)): sha(p) for p in sorted(
+                [*release.glob("crew/*.yaml"), release / "instructions.md", release / "infrastructure/spark/bin/versions.lock"])}}
+
+
+def squadops(**_):
+    """The deploy's own record where SquadOps has one, and always what each squad agent says that it runs."""
+    agents = {a["agent_id"]: a["revision"] for a in fetched(SQUADOPS + "/health/agents")}
+    if not agents:
+        raise Unread("SquadOps names no agent")
+    try:
+        return {"deploy": deploy_record(), "agents": agents}
+    except Unread as error:
+        return {"agents": agents, "unread": f"its deploy record: {error}"}
+
+
+def deploy_record():
+    """None only if SquadOps says that nothing was recorded, or is older than the record (squad-ops #3532) and has
+    no such page. No answer, or one that contradicts itself or isn't as SquadOps gives it (its DeployHealthResponse),
+    says nothing of the deploy, and that isn't the same."""
+    try:
+        told = fetched(SQUADOPS + "/health/deploy")
+    except urllib.error.HTTPError as error:
+        if error.code == 404:
+            return None
+        raise Unread(f"HTTP {error.code}") from None
+    except Exception as error:
+        raise Unread(type(error).__name__) from None
+    fields, says = ("deploy_id", "recorded_at", "revision", "services"), ("result", "role", "at")
+    if not isinstance(told, dict) or not {*fields, "verification"} <= set(told):
+        raise Unread("the answer isn't a deploy record")
+    checked = told["verification"]
+    if not isinstance(checked, dict) or not set(says) <= set(checked):
+        raise Unread("it doesn't say whether it was verified")
+    unverified = [checked[k] for k in says] == ["none", None, None]
+    if all(told[k] is None for k in fields):
+        if not unverified:
+            raise Unread("it names no deploy, and a verification of one")
+        return None
+    if not (all(told[k] and isinstance(told[k], str) for k in ("deploy_id", "revision")) and is_time(told["recorded_at"])
+            and told["services"] and isinstance(told["services"], dict) and all(v is None or v and isinstance(v, str) for v in told["services"].values())):
+        raise Unread("it is incomplete")
+    if not unverified and not (checked["result"] in ("matched", "not_matched") and checked["role"] and isinstance(checked["role"], str) and is_time(checked["at"])):
+        raise Unread("its verification is incomplete")
+    return {k: told[k] for k in (*fields, "verification")}
+
+
+def is_time(text):
+    try:
+        return datetime.datetime.fromisoformat(text.replace("Z", "+00:00")).tzinfo is not None
+    except (AttributeError, ValueError):
+        return False
+
+
+def buzz(**_):
+    where = HOME / "runtime/bin"
+    listed = dict(reversed(line.split()) for line in (where / "buzz-build.sha256").read_text().splitlines() if line.strip())
+    changed = sorted(name for name, digest in listed.items() if sha(where / name) != digest)
+    if not listed:
+        raise Unread("the build's record lists no program")
+    return but({"commit": (where / "buzz-build.commit").read_text().strip(), "sha256": {name: sha(where / name) for name in listed}},
+               changed and f"not the build that was recorded: {', '.join(changed)}")
+
+
+def pins(release, **_):
+    text = (release / "infrastructure/spark/bin/versions.lock").read_text()
+    pinned = dict(re.findall(r"^([A-Z_]+)=(\S+)", text, re.M))
+    found = {name: json.loads((HOME / "runtime/npm/lib/node_modules/@agentclientprotocol" / name / "package.json").read_text())["version"]
+             for name in ADAPTERS}
+    other = sorted(name for name, key in ADAPTERS.items() if found[name] != pinned.get(key))
+    return but({"pinned": pinned, "installed": found}, other and f"installed otherwise than pinned: {', '.join(other)}")
+
+
+def roles(release, **_):
+    """Each role's configuration. A role reads it when it starts, so one that started before the release did runs an earlier one."""
+    since = (HOME / "current").lstat().st_mtime
+    running = {row["role"]: row for row in crewctl(release, "status")["crew"]}
+    out, old = {}, []
+    for role, agent in yaml.safe_load((release / "crew/manifest.yaml").read_text())["agents"].items():
+        row, resolved = running[role], HOME / "logs" / role / "base-prompt.resolved.md"
+        started = time.mktime(time.strptime(row["since"][4:23], "%Y-%m-%d %H:%M:%S")) if row["active"] == "active" else None
+        if started and started < since:
+            old.append(role)
+        out[role] = {"state": row["active"], "started": started and when(started),
+                     **{k: agent.get(k) for k in ("harness", "provider", "model", "ollama_tag", "agent_mode", "max_turn_usd", "buzz_pubkey")},
+                     "github_app": (agent.get("github") or {}).get("app_slug"),
+                     "persona": sha(release / f"crew/personas/{role}.md"), "base_prompt": sha(release / f"crew/prompts/base-{role}.md"),
+                     "prompt_as_started": sha(resolved) if resolved.exists() else None}
+    return but(out, old and f"started before this release came into use: {', '.join(old)}")
+
+
+def governance(**_):
+    """What GitHub enforces on each repository, as anybody can read it. Who may bypass a rule isn't public."""
+    out = {}
+    for repository in REPOSITORIES:
+        rules = [fetched(f"{GITHUB}/repos/{repository}/rulesets/{r['id']}") for r in fetched(f"{GITHUB}/repos/{repository}/rulesets")]
+        out[repository] = [{"id": r["id"], "name": r["name"], "enforcement": r["enforcement"], "updated_at": r["updated_at"],
+                            "rules": sorted(rule["type"] for rule in r["rules"]),
+                            "sha256": hashlib.sha256(json.dumps([r["conditions"], r["rules"]], sort_keys=True).encode()).hexdigest()}
+                           for r in rules]
+    return out
+
+
+def guarded(release, **_):
+    path = release / ".github/CODEOWNERS"
+    if not path.is_file():
+        raise Unread("there is no guard manifest yet (#125)")
+    return {"sha256": sha(path)}
+
+
+def budget(release, **_):
+    spent = crewctl(release, "spend")["roles"]
+    if not spent:
+        raise Unread("no role is metered")
+    return but({r["role"]: {"spent_usd": r["usd"], "budget_usd": r["budget_usd"], "read_at": r["read_at"] and when(r["read_at"])} for r in spent},
+               "; ".join(f"{r['role']}: {r['problem']}" for r in spent if not r["current"]))
+
+
+PARTS = {"nostromo": nostromo, "squadops": squadops, "buzz": buzz, "pins": pins, "roles": roles, "governance": governance,
+         "guarded_paths": guarded, "budget": budget}
+
+
+def record(held_out, now=None):
+    release = (HOME / "current").resolve()
+    out, attention = {"read_at": when(time.time() if now is None else now)}, []
+    for name, part in PARTS.items():
+        try:
+            out[name] = part(release=release)
+        except Unread as error:
+            out[name] = {"unread": str(error)}
+        except Exception as error:
+            out[name] = {"unread": f"{type(error).__name__} at {name}"}
+        if {"unread", "wrong"} & set(out[name]):
+            attention.append(name)
+    return {**out, "held_out": held_out, "attention": attention}
+
+
+def scenario(text):
+    name, _, digest = text.partition("=")
+    if not re.fullmatch(r"[A-Za-z0-9._-]{1,120}", name) or not re.fullmatch(r"[0-9a-f]{64}", digest):
+        raise argparse.ArgumentTypeError("name a held-out scenario by its id and its sha256: ID=SHA256")
+    return name, digest
+
+
+def main():
+    p = argparse.ArgumentParser(description="What an exercise's attempt ran on, as one JSON document.")
+    p.add_argument("--held-out", type=scenario, action="append", default=[], metavar="ID=SHA256")
+    out = record(dict(p.parse_args().held_out))
+    print(json.dumps(out, indent=2, sort_keys=True))
+    for name in out["attention"]:
+        print(f"{name}: {out[name].get('unread') or out[name]['wrong']}", file=sys.stderr)
+    return 1 if out["attention"] else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -511,6 +511,20 @@ said `READY` or `WORKING`. It judges only the agents and the engine. **Check two
 
 What SquadOps doesn't say is `null`, never ready.
 
+**What an exercise's attempt ran on.** On the Spark, as `nostromo`, when the attempt opens and again when it
+closes:
+
+```bash
+/opt/nostromo/current/infrastructure/spark/bin/attempt-record > attempt-open.json
+```
+
+It reads what plan §6 lists: both revisions, the Buzz build, the pins, each role's configuration, GitHub's
+rules on both repositories, the guarded paths and the spending. Add `--held-out ID=SHA256` for each held-out
+scenario. It changes nothing and prints no secret. **It ends with 1 and names each part that it couldn't
+read, or that isn't as it should be,** such as a role that still runs an earlier release. Attach both files
+to the attempt's entry in the handover record. If they differ in more than the times and the spending, the
+attempt didn't run on one configuration. Who may bypass a rule on GitHub isn't public, so it isn't in there.
+
 **Decision cards.** When Ripley's ruling at an increment gate is `needs_owner`, the automation parks
 the campaign and Mother's controller posts a decision card in its thread, mentioning the owner. The
 owner replies **approve** or **abort** to the card itself (a thread-only reply decides nothing). On
