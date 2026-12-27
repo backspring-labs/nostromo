@@ -23,12 +23,13 @@ None is in the `docker` group, has `sudo`, or can push to `main` (D-N15).
 |---|---|---|
 | The tests of what was touched | the clone | each role |
 | The whole regression | the clone, through `run-heavy` | Parker and Ripley |
-| The type ratchet, `python scripts/dev/mypy_ratchet.py` | the clone: 7 s, 711 MB | each role |
+| The type ratchet, `python scripts/dev/mypy_ratchet.py` | the clone | each role |
 | The integration suite | **SquadOps's CI, never here** | read the pull request's `integration` job |
 
 - **There is no test runner of our own** for the integration suite (the owner's ruling, 2026-12-25). It
   needs Docker, which is as good as root on the Spark, and four ports that the deploy uses.
-- **Brett doesn't run the whole regression.** A turn of Brett's ends after 15 minutes, and it takes longer.
+- **Brett doesn't run the whole regression.** A turn of Brett's ends after 15 minutes, and the run takes at
+  least 12 of them.
 
 ## Making a clone ready
 
@@ -89,4 +90,9 @@ Each engineering rung's record takes one line from its result.
 |---|---|---|
 | The regression, `-n 4`, at squad-ops `45b53d9a2` | the Spark, by the squad-ops session, 2026-12-26 | 24,851 passed, 14 skipped, 14 min 4 s. Memory peak 3.7 GB with the page cache, under a 4 GB limit |
 | A process ended for memory, in a unit limited to 80 MB | the Spark, 2026-12-26 | With systemd's default the whole unit was stopped. With `OOMPolicy=continue` it went on |
-@@mine@@
+| **The regression, `-n 3`,** at the same commit, from a fresh clone, through `run-heavy` | the Spark, otherwise idle, 2026-12-26, 20:16 | **24,851 passed, 14 skipped, 12 min 10 s.** The processes themselves held 2.8 GB at most. With the page cache the peak was 3.6 GB, and the 4 GB limit was never reached |
+| The type ratchet, in the same clone | the Spark, 2026-12-26 | Passed: 306 errors, all in SquadOps's baseline. 6 s, 0.7 GB |
+
+**How the two runs at 20:16 were made:** as `nostromo`, in a throwaway clone that `provision-clone.sh` made, in a
+unit with a role's memory limit and `OOMPolicy=continue`. The broker's answer to `run-heavy` was a stand-in,
+because the broker that ran there didn't know the question yet. No role has made the run itself so far.
