@@ -13,6 +13,7 @@ import time
 import traceback
 from pathlib import Path
 
+from ..budget.ledger import Ledger
 from ..campaigns.core import Refused, canonical
 from .github import Away, GitHub
 from .writer import Writer
@@ -36,7 +37,7 @@ class Server(socketserver.UnixStreamServer):
     request_queue_size = 32
 
     def __init__(self, path, config, writer):
-        self.config, self.writer, self.next, self.turn, self.seen = config, writer, 0, 0, None
+        self.config, self.writer, self.next, self.turn, self.seen, self.up = config, writer, 0, 0, None, []
         super().__init__(path, Handler)
 
     def service_actions(self):
@@ -49,6 +50,9 @@ class Server(socketserver.UnixStreamServer):
                 if found != self.seen and (found or self.seen):
                     print("compared with GitHub: " + (canonical(found) if found else "all as in the journal"), flush=True)
                 self.seen = found
+                if (up := self.writer.ledger.used_up()) != self.up:
+                    print("reservations used up: " + (canonical(up) if up else "none"), flush=True)
+                self.up = up
             else:
                 self.writer.settle_all()
         except Exception as error:
@@ -108,7 +112,7 @@ def main(argv=None):
         print("\n".join("WRONG: " + one for one in wrong) or f"right: {github.login} can write issues in {config['repository']}, and nothing else")
         return 1 if wrong else 0
     os.umask(0o077)  # only the socket is shared
-    writer = Writer(config["journal"], github)
+    writer = Writer(config["journal"], github, Ledger(config["journal"]))
     path = Path(config["socket"])
     path.unlink(missing_ok=True)  # the journal's lock says that no other service is behind it
     server = Server(str(path), config, writer)

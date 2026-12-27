@@ -166,7 +166,7 @@ UNREADABLE = "what the open turn costs can't be read (line 7 is damaged), so its
     ("ripley", "75", "active", False),    # and somebody started it again
     ("ripley", "0", "inactive", False),   # stopped by hand
     ("mother", "75", "inactive", False),  # a local role in counted mode
-    ("parker", "75", "inactive", False),  # no limit: whatever ended it, turn-limit didn't
+    ("ash", "75", "inactive", False),     # no limit: whatever ended it, turn-limit didn't
 ])
 def test_status_says_why_turn_limit_stopped_a_role(ctl, monkeypatch, tmp_path, capsys, role, status, active, said, journal, why):
     fake = tmp_path / "journalctl"

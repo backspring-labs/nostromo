@@ -40,10 +40,14 @@ SETTLES_FOR_S = 30
 
 
 class NoLedger:
-    """The budget ledger isn't built (#115). Unknown spending state admits nothing (plan §2.10)."""
+    """Without a budget ledger, nothing is known of the spending, and nothing is admitted (plan §2.10)."""
+    commands = ()
 
     def refusal(self, reservation, item):
         return "there is no budget ledger yet, so no reservation can be checked and nothing is admitted"
+
+    def used_up(self):
+        return []
 
 
 class Writer:
@@ -77,6 +81,8 @@ class Writer:
     def handle(self, caller, request):
         exact(request, {"command", "args"}, {"request_id"})
         command, args = request["command"], request["args"]
+        if command in self.ledger.commands:
+            return self.ledger.handle(caller, request)
         if command in READS:
             return self.show(caller, args) if command == "show" else self.list(args)
         if command not in WRITES:
@@ -255,6 +261,8 @@ class Writer:
         if args["holder"] not in after["held_by"]:
             after["held_by"].append(args["holder"])
         self.may_hold(after, args["holder"])
+        if item["state"] not in SPENDS_NOTHING:
+            self.reserved(after)
         return item, after, {"said": f"holder: {name(item['holder'])} → {name(args['holder'])}", "reason": args["reason"]}
 
     def amend(self, caller, args):

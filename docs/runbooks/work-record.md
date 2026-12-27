@@ -5,8 +5,8 @@ service `nostromo-work` writes it, and nothing else does (plan §2.1, D-N2). It 
 move is allowed, writes to its journal, then to GitHub, and then marks the change done.
 
 - **Who may do what** is in `crew/work.yaml`, and the moves are in `crew/lifecycle.yaml`. Both are the owner's.
-- **Until the budget ledger exists (#115), it refuses to open any item.** Installing it before that proves the
-  App and the account, and nothing more.
+- **An item needs a reservation in the budget ledger,** which runs in the same service (section 4). The ledger
+  reads the spend record. While that isn't installed or isn't current, no item is opened and none moves on.
 
 ## 1. Create the App (the owner, about 10 minutes)
 
@@ -36,7 +36,9 @@ Neither ID is a secret. The key is: never paste it anywhere.
 
 ## 2. Install the service (the owner, about 5 minutes)
 
-**Needed first:** a deployed release that has `infrastructure/spark/bin/work-service`.
+**Needed first:** a deployed release that has `infrastructure/spark/bin/work-service`, and the spend record
+([deployment.md](deployment.md#root-steps-run-from-a-fresh-clone-never-from-optnostromo),
+`install-spend-record.sh`). `crewctl spend` shows a figure for each paid role once it runs.
 
 1. **On the Mac,** send the key to your own account on the Spark:
 
@@ -110,14 +112,50 @@ crewctl work --help                                      # the others
     "reviewers": ["dallas"],
     "acceptor": "owner",
     "class": "planned",
-    "reservation": "the id of its reservation in the budget ledger"
+    "reservation": "NB-1"
   }
   ```
 
   `lane` is `a` for design and architecture, and `b` for findings and defects. The repository is public, so
   nothing private goes into an item.
 
-## 4. When something is wrong
+## 4. The budget ledger: `crewctl budget`
+
+```bash
+crewctl budget                       # each paid role's month, the open reservations, what is used of them
+crewctl budget reserve --class planned --for "Keep the lease through a slow gate" parker=8 dallas=2
+crewctl budget add NB-4 parker=3 --reason "..."
+crewctl budget release NB-4 --reason "..."
+```
+
+- **Before an item is opened, Ripley or the owner reserves for it:** an amount for each paid role that works on it,
+  the review by Dallas included. The answer names the reservation, and the item carries that name.
+- **There is room only for what is left** after this month's spending, Campaigns' protected share, the recovery
+  allowance, the open reservations, and one turn that goes to its limit. The figures are in `crew/budgets.yaml` and
+  `crew/manifest.yaml`. They are the owner's.
+- **At every step that spends, the ledger is asked again.** When an amount is used up, the item stops, and its holder
+  asks Ripley or the owner, who can `add` to it. It can always be blocked or dropped.
+- **An escalation waits for Ripley, so Ripley needs an amount too** before the item goes back to `INVESTIGATING`. It
+  can be added then.
+- **A role's turn counts against an item while the item's next step is that role's.** With two such items it counts
+  in full against both, so it is best to hold one at a time.
+- **Closing an item releases what is left of its reservation,** once GitHub has the change. Until a change is confirmed,
+  the item holds what it held before as well.
+
+**Once a month, the owner compares the bills (about 10 minutes).** From the first day of a month in UTC, look up the
+past month's cost of each paid role on its provider's usage page. Then, in your own account on the Spark:
+
+```bash
+crewctl budget reconcile ripley 2026-12 --billed 21.40
+```
+
+**Expect** a line with both figures and the difference. Do the same for `parker` and `dallas`. A month stays due until
+all three are done, also after the next one is. While any is due, nothing discretionary is admitted: no reservation, no
+addition to one, and no new item. Planned work, defects, maintenance and items that were admitted before go on. If a
+bill is much higher than the record, tell a session: calls are missing from the record, and the ledger then gives out
+too much.
+
+## 5. When something is wrong
 
 | What you see | What it is, and what to do |
 |---|---|
@@ -125,6 +163,9 @@ crewctl work --help                                      # the others
 | `CHANGED OUTSIDE`, and the issue was deleted or moved to another repository | A deleted issue can't come back, so `restore` can't help. If it was transferred, transfer it back and restore it. Otherwise the item stays as it is, and the work goes on under a new one |
 | `NOT CONFIRMED`, and `issue 212 was opened by the work record and changed before it was confirmed` | GitHub's answer to an opening was lost, and somebody edited the issue before the record found it again. It doesn't guess, because a second issue for the same item would be one too many. The owner undoes the edit on GitHub (the issue's edit history has the old text), or deletes the issue. The opening is then completed within a minute |
 | `A LINE IS MISSING in the issue's history` | The change is made, and GitHub refused the comment that tells of it. It is tried again every ten minutes. If it stays, the service's journal has GitHub's reason, for example that the issue is locked |
+| `what Dallas has spent isn't known` | The spend record is missing, older than 15 minutes, or couldn't read a log. `crewctl spend` says which, and [deployment.md](deployment.md) what to do. Nothing is admitted until it is current again |
+| `Parker's $8.00 for this item are used up` | The holder asks Ripley or the owner in the item's thread. They add to it with a reason, or the item is blocked or dropped |
+| `Dallas has no room for another turn this month` | The month's money outside the protected share is spent. The item waits for the next month (in UTC), or the owner changes the figures |
 | `the work record isn't reachable` | `systemctl status nostromo-work` and `journalctl -u nostromo-work -n 50`. The journal names the place of an error, and never what was asked |
 | `GitHub refused the writer's request (HTTP 403)` | The App was suspended, or lost its permission. Ask GitHub what it can do, as below |
 | `another work writer is running on this journal` | A second copy was started by hand. Only the service opens the journal |
@@ -136,7 +177,7 @@ root-owned clone. It asks before it changes anything, and prints `right:`, `WRON
 **If the journal is lost,** every item is still whole in its issue, in a hidden line. Reading them back in isn't
 built, so stop the service and bring it to a session.
 
-## 5. To stop it
+## 6. To stop it
 
 - **At once:** `sudo systemctl disable --now nostromo-work`. Nothing else depends on it, and the issues stay. Only
   the owner can: the supervisor's account may restart the service for a deploy, and neither stop nor start it.
@@ -144,9 +185,12 @@ built, so stop the service and bring it to a session.
 - **If the key is lost or leaks:** make a new one as in step 6 of section 1, run section 2 with it, then delete the
   old one on the page where you made it.
 
-## 6. What has been tried
+## 7. What has been tried
 
 Sections 1 and 2 haven't been run against GitHub, because the App doesn't exist yet. The installer, the service
 and `crewctl work` were run in a container on 2026-12-25 and 2026-12-26, with real accounts, systemd and polkit, and
 a stand-in for GitHub. That included a replacement key that was refused, one that GitHub didn't answer for, one that
 was cut off, and a service that didn't stay up: each time the installation before it stayed in use.
+
+The ledger and `crewctl budget` were run there too, with the real spend record, its installer and its timers, on logs
+made for the trial. Not tried: the monthly comparison with a real bill.

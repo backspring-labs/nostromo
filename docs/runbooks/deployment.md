@@ -144,7 +144,7 @@ If the line held a model call, that call isn't counted anywhere. The provider's 
 
 ## When a role was stopped by its turn's limit
 
-Ripley and Dallas each have a limit on what one turn may cost: `max_turn_usd` in `crew/manifest.yaml`. Past it,
+Ripley, Dallas and Parker each have a limit on what one turn may cost: `max_turn_usd` in `crew/manifest.yaml`. Past it,
 `turn-limit` stops the role. Its health alert in Buzz says why. So does `crewctl status`, for an account that may
 read the journal. The turn's work is lost, and whoever asked for it isn't told in their thread.
 
