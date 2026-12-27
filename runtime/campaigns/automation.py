@@ -13,7 +13,7 @@ from .evidence import Evidence
 from .history import NEAR, in_order, reviews, split
 from .review import REFUSAL_CODES, body, price_basis, render, reservation_microusd, timestamp, validate, decision_request
 from .review_policy import BINDING, POLICY_REFUSAL, decision_contract, declared_gaps, validate_decision
-from .share import Share
+from .share import Share, Unknown
 
 COMMANDS = {"approve-budget", "automation", "advance", "review-claim", "review-result", "review-failed",
             "review-submit", "review-recovery-authorize", "review-recovery-claim", "review-recovery-result",
@@ -359,8 +359,10 @@ class Automation:
 
     def waits(self, cid, step, error):
         """Whether a step that failed is simply tried again: SquadOps was away, and not for too long."""
-        if not squadops_away(error):
-            return False
+        return squadops_away(error) and self.not_for_long(cid, step)
+
+    def not_for_long(self, cid, step):
+        """Whether the step has been waiting for less than AWAY_S. Its first time starts the clock."""
         self.db.execute("INSERT OR IGNORE INTO away VALUES(?,?,?)", (cid, step, self.now))
         self.b.store.save()
         since = self.db.execute("SELECT since FROM away WHERE campaign=? AND step=?", (cid, step)).fetchone()[0]
@@ -637,7 +639,14 @@ class Automation:
                 or campaign_count + 1 + bool(closing) > crew["paid_dispatches"]):
             self.park(cid, "review allowance exhausted; no provider call made")
             return None
-        if short := Share(self.db, self.now).short(row["kind"], reserve, closing):
+        try:
+            short = Share(self.db, self.now).short(row["kind"], reserve, closing)
+            self.answered(cid, "spend")
+        except Unknown as error:
+            if self.not_for_long(cid, "spend"):
+                return WAITS  # The record is read every five minutes, so one bad reading holds nobody up for long.
+            short = f"{error}, so no review was made. `crewctl spend` says why"
+        if short:
             self.park(cid, short)
             return None
         payload = json.loads(row["payload"])

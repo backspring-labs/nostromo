@@ -24,16 +24,20 @@ def month_start(now):
         day=1, hour=0, minute=0, second=0, microsecond=0).timestamp()
 
 
-def spent(role, now, state=None):
+def spent(role, now, state=None, reviews=False):
+    """The role's month so far, as one moment's reading. With `reviews`, also which Campaign reviews the record holds."""
     path = (state or STATE) / role / "calls.sqlite3"
     row = {"role": role, "usd": None, "calls": None, "unpriced": None, "read_at": None, "failed": None, "current": False}
     try:
         db = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
         try:
+            db.execute("BEGIN")  # what spend-record writes meanwhile is in all of it or in none
             row["usd"], row["calls"], row["unpriced"] = db.execute(
                 "SELECT COALESCE(SUM(usd),0), COUNT(*), COUNT(*)-COUNT(usd) FROM calls WHERE at>=?", (month_start(now),)).fetchone()
             reading = db.execute("SELECT at FROM reading").fetchone()
             failure = db.execute("SELECT at, why FROM failure").fetchone()
+            if reviews:
+                row["reviews"] = {key.partition(":")[2] for key, in db.execute("SELECT key FROM calls WHERE kind='review'")}
         finally:
             db.close()
     except sqlite3.Error as error:

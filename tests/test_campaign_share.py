@@ -4,6 +4,7 @@ The clock stands at 25 October 2026. Money is in millionths of a dollar."""
 import importlib.machinery
 import importlib.util
 import json
+import sqlite3
 import subprocess
 import sys
 import time
@@ -50,9 +51,11 @@ class Record:
     def read(self, role, when=NOW):
         self.do(role, "INSERT OR REPLACE INTO reading VALUES(1,?)", (when,))
 
-    def spends(self, role, usd):
+    def spends(self, role, usd, review=None):
+        """A turn, or the review that this job was."""
         self.calls += 1
-        self.do(role, "INSERT INTO calls VALUES(?,?,'turn','m',0,0,0,0,0,0,NULL,NULL,?,NULL)", (f"k{self.calls}", NOW - 60, usd))
+        self.do(role, "INSERT INTO calls VALUES(?,?,?,'m',0,0,0,0,0,0,NULL,NULL,?,NULL)",
+                (f"review:{review}" if review else f"k{self.calls}", NOW - 60, "review" if review else "turn", usd))
 
 
 @pytest.fixture(autouse=True)
@@ -159,8 +162,9 @@ def to(broker, api, step):
 
 
 @pytest.mark.parametrize("step,who", [("decision", "ripley"), ("decision", "dallas"), ("review", "dallas"), ("review", "ripley"), ("analysis", "ripley")])
+@pytest.mark.parametrize("bound", ["the share", "the whole month"])
 @pytest.mark.parametrize("enough", [True, False])
-def test_a_call_is_let_go_only_if_the_month_holds_it_and_what_has_to_follow(world, step, who, enough):
+def test_a_call_is_let_go_only_if_the_month_holds_it_and_what_has_to_follow(world, record, step, who, bound, enough):
     """A ruling needs its own call, the closing analysis, and Dallas's check of it. A check needs its own and the
     closing analysis. The closing analysis needs its own. One millionth less, and nothing is let go."""
     broker, api, store = world
@@ -168,7 +172,11 @@ def test_a_call_is_let_go_only_if_the_month_holds_it_and_what_has_to_follow(worl
     need = {("decision", "ripley"): lambda: size(store, "decision") + LARGEST, ("decision", "dallas"): lambda: LARGEST,
             ("review", "dallas"): lambda: size(store, "review"), ("review", "ripley"): lambda: LARGEST,
             ("analysis", "ripley"): lambda: size(store, "analysis")}[step, who]()
-    leave(store, who, need - (not enough))
+    if bound == "the share":
+        leave(store, who, need - (not enough))
+    else:
+        record.spends(who, (Share(store.db, NOW).month(who) - need + (not enough)) / DOLLAR)
+        assert Share(store.db, NOW).month(who) == need - (not enough) < left(store, who)
     claimed = rpc(broker, caller, "review-claim")
     control = store.db.execute("SELECT state,reason FROM automation WHERE campaign='cmp_test'").fetchone()
     if enough:
@@ -176,7 +184,66 @@ def test_a_call_is_let_go_only_if_the_month_holds_it_and_what_has_to_follow(worl
     else:
         assert claimed is None and job(store, step)["reserved"] == 0 and job(store, step)["state"] == "cancelled"
         assert control["state"] == "parked" and control["reason"].startswith(f"this month's money for campaigns is used up: {who.capitalize()} has $")
-        assert control["reason"].endswith("so no review was made")
+        assert control["reason"].endswith("so no review was made") and (" left of the whole month and " in control["reason"]) == (bound == "the whole month")
+
+
+@pytest.mark.parametrize("spender", ["ripley", "dallas"])
+def test_a_role_that_has_spent_its_month_gets_no_ruling_begun_although_the_share_is_unused(world, record, spender):
+    """The outside review's two cases of 27 December 2026: $24.99 of $25, by Ripley, or by Dallas, who has to check it."""
+    broker, api, store = world
+    to(broker, api, "decision")
+    record.spends(spender, 24.99)
+    assert left(store, spender) == KEPT
+    assert rpc(broker, "ripley", "review-claim") is None and job(store, "decision")["reserved"] == 0
+    assert f"{spender.capitalize()} has $0.0{'0' if spender == 'ripley' else '1'} left of the whole month" in store.db.execute("SELECT reason FROM automation").fetchone()[0]
+
+
+def test_a_call_counts_once_in_the_month_before_and_after_it_is_recorded(world, record):
+    _, _, store = world
+    month = lambda role: Share(store.db, NOW).month(role)  # noqa: E731
+    assert (month("ripley"), month("dallas")) == (22 * DOLLAR, 25 * DOLLAR)
+    called(store, "ripley", 500_000, USAGE["ripley"])
+    called(store, "ripley", 500_000)  # nobody can say what it cost
+    assert month("ripley") == 22 * DOLLAR - COST["ripley"] - 500_000
+    record.spends("ripley", 0.08, review="job_other_0")
+    assert month("ripley") == 22 * DOLLAR - COST["ripley"] - 500_000
+    record.spends("ripley", 0.31, review="job_other_1")  # its log came later, and says it
+    assert month("ripley") == 22 * DOLLAR - COST["ripley"] - 310_000
+    record.spends("ripley", 1, review="job_of_a_store_that_was_replaced")
+    assert month("ripley") == 21 * DOLLAR - COST["ripley"] - 310_000
+
+
+def test_a_call_that_is_recorded_during_the_reading_still_counts(world, record, monkeypatch):
+    """spend-record is another program, and it can write between any two of the reader's statements."""
+    _, _, store = world
+    called(store, "ripley", 500_000, USAGE["ripley"])
+    connect, at, statements = sqlite3.connect, 0, 1
+
+    class Reader:
+        def __init__(self, db):
+            self.db, self.close = db, db.close
+
+        def execute(self, *args):
+            nonlocal statements
+            if statements == at:
+                other = connect(record.folder / "ripley/calls.sqlite3", timeout=0)
+                try:
+                    with other:
+                        other.execute("INSERT INTO calls VALUES('review:job_other_0',?,'review','m',0,0,0,0,0,0,NULL,NULL,0.08,NULL)", (NOW,))
+                except sqlite3.OperationalError:
+                    pass  # it waits until the reader is done
+                other.close()
+            statements += 1
+            return self.db.execute(*args)
+    while at < statements:
+        record.do("ripley", "DELETE FROM calls")
+        statements = 0
+        monkeypatch.setattr("runtime.budget.spent.sqlite3.connect", lambda *args, **kwargs: Reader(connect(*args, **kwargs)))
+        month = Share(store.db, NOW).month("ripley")
+        monkeypatch.setattr("runtime.budget.spent.sqlite3.connect", connect)
+        assert month == 22 * DOLLAR - COST["ripley"], f"written before statement {at}"
+        at += 1
+    assert at > 4
 
 
 def test_the_reason_never_says_that_there_is_as_much_left_as_is_needed(world):
@@ -188,12 +255,27 @@ def test_the_reason_never_says_that_there_is_as_much_left_as_is_needed(world):
     assert "Dallas has $0.74 left and the next step can need $0.75" in reason
 
 
-def test_a_running_campaign_goes_on_although_the_spend_record_is_not_current(world, record):
-    # It was admitted, and the broker's own jobs say what it has used.
+@pytest.mark.parametrize("who", ["ripley", "dallas"])
+@pytest.mark.parametrize("again", [True, False])
+def test_a_running_campaign_waits_ten_minutes_for_a_spend_record_that_is_not_current(world, record, monkeypatch, who, again):
+    """One bad reading is made good by the next, five minutes later. After that the owner is told."""
     broker, api, store = world
     to(broker, api, "decision")
-    record.read("ripley", when=NOW - 86400)
-    assert rpc(broker, "ripley", "review-claim")["kind"] == "decision"
+    for role in ("ripley", "dallas"):
+        record.read(role, when=NOW + 700)
+    record.do(who, "INSERT INTO failure VALUES(1,?,'a damaged line')", (NOW,))
+    clock = [NOW]
+    monkeypatch.setattr(time, "time", lambda: clock[0])
+    for clock[0] in (NOW + 701, NOW + 1300):
+        assert rpc(broker, "ripley", "review-claim") is None and job(store, "decision")["state"] == "queued" and api.campaign["state"] != "paused"
+    if again:
+        record.do(who, "DELETE FROM failure")
+        assert rpc(broker, "ripley", "review-claim")["kind"] == "decision" and not store.db.execute("SELECT 1 FROM away").fetchone()
+        return
+    clock[0] = NOW + 1301
+    assert rpc(broker, "ripley", "review-claim") is None and job(store, "decision")["reserved"] == 0 and api.campaign["state"] == "paused"
+    assert store.db.execute("SELECT state,reason FROM automation").fetchone()[:] == (
+        "parked", f"what {who.capitalize()} has spent this month isn't known, so no review was made. `crewctl spend` says why")
 
 
 def test_the_owner_is_told_why_and_the_campaign_waits(world):
