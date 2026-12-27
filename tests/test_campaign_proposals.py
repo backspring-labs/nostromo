@@ -27,6 +27,8 @@ def squadops(principal, method, path, body, *, query=None):
     if path == CHECK:
         return checked(body)
     assert (principal, method, body) == ("read", "GET", None) and "?" not in path
+    if path == "/api/v1/projects/prj-shelfnote/unintegrated-increments":
+        return []
     if path == "/api/v1/projects/prj-shelfnote/source-file" and query == {"path": "docs/goals.md"}:
         return dict(GOALS_FILE)
     raise RuntimeError("404")

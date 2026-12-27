@@ -488,9 +488,11 @@ Mother holds her own Buzz key and the broker can't otherwise tell which card the
 approval creates the allowance, approves the definition and queues the launch, in one transaction.
 A revised card supersedes the earlier one, which can then no longer be approved. See `docs/specs/plain-language-campaigns.md`.
 
-**Starting point.** `draft` refuses while an earlier campaign of the product accepted work that can't
-be in its integrated tree yet (the product hasn't moved off the commit that campaign started from):
-that work must be contributed and synced first. `campaignctl source` (`{"project","path"}`) reads one
+**Starting point.** `draft` refuses while an earlier campaign of the product accepted work that its
+integrated tree doesn't have. SquadOps says which (`GET /api/v1/projects/{id}/unintegrated-increments`,
+[squad-ops #2863](https://redirect.github.com/backspring-labs/squad-ops/issues/2863)), and the refusal names each campaign and where its work stands: on its branch, in an
+open or a closed pull request, or merged and not synced. That work must be contributed and synced first.
+**If SquadOps doesn't answer that, nothing is drafted.** `campaignctl source` (`{"project","path"}`) reads one
 file of the product at its integrated commit, for drafting and challenging against the real code.
 
 **Which SquadOps is live.** `campaignctl squadops-deploy` (`{}`) reads SquadOps' public

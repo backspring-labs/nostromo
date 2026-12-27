@@ -23,6 +23,8 @@ def squadops(principal, method, path, body, *, query=None):
     if path == CHECK:
         return checked(body)
     assert (principal, method, body) == ("read", "GET", None) and "?" not in path
+    if path == "/api/v1/projects/prj-shelfnote/unintegrated-increments":
+        return []
     if path == "/api/v1/projects/prj-shelfnote/source-file" and query == {"path": "docs/goals.md"}:
         return dict(GOALS_FILE)
     raise RuntimeError("404")
@@ -245,42 +247,55 @@ def test_what_squadops_does_not_know_is_null_and_never_quiet(broker):
     assert (result["box_quiet"], result["box_held_by"], result["load_one_minute"], result["gpu_utilization_percent"]) == (None,) * 4
 
 
-def earlier_campaign(broker, monkeypatch, started, verdicts):
-    """An earlier ShelfNote campaign that started from `started` and reached these ledger verdicts."""
-    import json as _json
-    spec = draft(broker, {"project": "shelfnote", "goal": GOAL, "thread": THREAD, "goals_commit": GOALS_COMMIT}, NOW)
-    broker.store.db.execute("INSERT INTO definitions(name,body,sha) VALUES(?,?,?)",
-                            ("crew-shelfnote-old", _json.dumps({"definition": spec["approval"]["definition"]}), "x"))
-    broker.store.db.execute("INSERT INTO campaigns VALUES(?,?,?,?,?)", ("cmp_old", "crew-shelfnote-old", "c", "t", "mother"))
-    broker.store.db.commit()
+def left_out(broker, monkeypatch, answer):
+    """SquadOps's answer on accepted work that the product doesn't have."""
     real = broker.api
 
     def api(principal, method, path, body, **kwargs):
-        if path == "/api/v1/campaigns/cmp_old":
-            return {"campaign_id": "cmp_old", "state": "completed", "accepted": {"commit": "f" * 40}}
-        if path == "/api/v1/campaigns/cmp_old/control-log":
-            return [{"operation": "create"}, {"operation": "start", "binding": {"calibration_record": {"commit": started}}}]
-        if path == "/api/v1/campaigns/cmp_old/ledger":
-            return [{"outcome": {"verdict": v}} for v in verdicts]
+        if path == "/api/v1/projects/prj-shelfnote/unintegrated-increments":
+            assert (principal, method, body, kwargs) == ("read", "GET", None, {})
+            if isinstance(answer, Exception):
+                raise answer
+            return answer
         return real(principal, method, path, body, **kwargs)
     monkeypatch.setattr(broker, "api", api)
+    return lambda: draft(broker, {"project": "shelfnote", "goal": GOAL, "thread": THREAD, "goals_commit": GOALS_COMMIT}, NOW)
 
 
-def test_a_draft_refuses_while_earlier_accepted_work_isnt_in_the_product(broker, monkeypatch):
+def increment(campaign="cmp_5", standing="not_contributed", url=None):
+    return {"campaign_id": campaign, "campaign_state": "completed", "cycle_id": "cyc_1", "title": "tags", "commit": "f" * 40,
+            "standing": standing, "review_url": url}
+
+
+PULL = "https://github.com/example/shelfnote/pull/7"
+
+
+@pytest.mark.parametrize("rows,said", [
     # Campaigns 5 and 7: the draft assumed accepted work that was still only on a campaign's branch.
-    earlier_campaign(broker, monkeypatch, GOALS_COMMIT, ["accepted", "rejected", "accepted"])
-    with pytest.raises(Refused, match="campaign 1 accepted 2 increments, still only on that campaign's branch"):
-        draft(broker, {"project": "shelfnote", "goal": GOAL, "thread": THREAD, "goals_commit": GOALS_COMMIT}, NOW)
+    ([increment(), increment()], "cmp_5 accepted 2 increments, still only on that campaign's branch. Tell"),
+    ([increment(standing="contribution_pending", url=PULL)], f"cmp_5 accepted 1 increment, in a pull request that isn't merged: {PULL}. Tell"),
+    ([increment(standing="merged_not_synced", url=PULL)], "merged, and SquadOps hasn't synced it yet: "),
+    ([increment(standing="contribution_closed", url=PULL)], "closed without a merge: "),
+    ([increment(standing="a_later_word")], "cmp_5 accepted 1 increment, not in the product. Tell"),
+    ([increment(url="https://example.com/x y")], "still only on that campaign's branch. Tell"),
+    ([increment(), increment("cmp_7", "contribution_pending", PULL)], "that campaign's branch; cmp_7 accepted 1 increment, in a pull request"),
+])
+def test_a_draft_refuses_while_earlier_accepted_work_isnt_in_the_product(broker, monkeypatch, rows, said):
+    with pytest.raises(Refused) as refused:
+        left_out(broker, monkeypatch, rows)()
+    assert str(refused.value).startswith("ShelfNote at ae9ad47 doesn't have earlier campaign work yet. ") and said in str(refused.value)
 
 
-def test_a_draft_proceeds_once_the_product_has_moved_past_that_campaign(broker, monkeypatch):
-    earlier_campaign(broker, monkeypatch, "e5ac050" + "0" * 33, ["accepted"])
-    assert draft(broker, {"project": "shelfnote", "goal": GOAL, "thread": THREAD, "goals_commit": GOALS_COMMIT}, NOW)["card"]
+def test_a_draft_proceeds_once_the_product_has_all_of_it(broker, monkeypatch):
+    assert left_out(broker, monkeypatch, [])()["card"]
 
 
-def test_a_campaign_that_accepted_nothing_doesnt_block_the_next(broker, monkeypatch):
-    earlier_campaign(broker, monkeypatch, GOALS_COMMIT, ["rejected"])
-    assert draft(broker, {"project": "shelfnote", "goal": GOAL, "thread": THREAD, "goals_commit": GOALS_COMMIT}, NOW)["card"]
+@pytest.mark.parametrize("answer", [None, {}, {"detail": "no"}, [None], [{}], [{**increment(), "campaign_id": "a b"}],
+                                    Refused("SquadOps refused the operation (HTTP 503)"), KeyError("x")])
+def test_an_answer_that_cannot_be_read_drafts_nothing(broker, monkeypatch, answer):
+    """The stand-in before this left out every campaign that it couldn't read, and drafted."""
+    with pytest.raises(Refused, match="doesn't say whether earlier accepted work is in the product"):
+        left_out(broker, monkeypatch, answer)()
 
 
 def test_the_crew_can_read_a_product_file_but_not_outside_it(broker, monkeypatch):
