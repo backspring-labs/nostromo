@@ -1,9 +1,9 @@
 # Nostromo 1.0 commissioning plan: the crew takes over SquadOps engineering at 3.0
 
-**Status: ADOPTED, revision 5, 2026-12-26.** Revision 3 incorporated the owner's amendments of
+**Status: ADOPTED, revision 6, 2026-12-27.** Revision 3 incorporated the owner's amendments of
 2026-12-10; revision 4 adds the governance amendment (D-N18, D-N19); revision 5 writes down the owner's
-seven rulings of 2026-12-25 (D-N22, §9.3). §2.6 isn't amended for squad-ops's change control yet: that
-waits for squad-ops #3538, and goes to the owner on its own (#123). The owner
+seven rulings of 2026-12-25 (D-N22, §9.3); revision 6 amends §2.6 where SquadOps's approved change control
+differs (D-N23, §9.4), adopted by the merge of its pull request (#123). The owner
 reviewed revision 2: "Approve the plan subject to the amendments below, including the proposed
 activation of Lambert and use of the Claude Max API credits ... Proceed with plan adoption following
 these amendments."
@@ -56,6 +56,9 @@ It is not measured by the size or the capability of the crew.
 
     §2.12's line on Nostromo's own releases was amended by D-N20 (PR #70). §2.1, §2.2 and §10 were
     amended by D-N21.
+  - 5 (2026-12-26): the owner's seven rulings of 2026-12-25, when the plan was reconciled with the backlog
+    (D-N22).
+  - 6 (2026-12-27): §2.6 follows SquadOps's approved change control for squad-ops (D-N23).
 - **What it reads:**
   - the Platform Spec, the Bootstrap Plan and the Operating Model;
   - the manifests in `crew/`, the campaign broker and the runtime;
@@ -442,35 +445,43 @@ row.
 ### 2.6 Structural governance, merge delegation and release governance: Designed, not built (D-N5, D-N9)
 
 **Structural controls come first.** No writing identity is added, and none gains authority, until
-these are verified on both repositories:
+these are verified on both repositories. (The lanes' own identities on squad-ops come sooner: each takes the
+place of the owner's account on a lane's machine, and may do less than it.) For squad-ops the table
+follows SquadOps's approved change control, `docs/plans/2-11-change-control-design.md` there. §9.4 says what
+that changed, and why G6 is no weaker (D-N23).
 
 | Control | squad-ops (the setting is SquadOps's, squad-ops #3538) | Nostromo (the owner's setting) |
 |---|---|---|
-| An independent non-author approval on the exact proposed revision | Required | Required: the owner's, on pull requests authored by the Claude Code sessions' own identity (D-N17). Until it exists, the owner's merge is the approval |
-| Stale approvals invalidated by a later push | Required; the last push must be approved | The same |
-| Required CI checks | Required | Required: the suite and the guard check below |
-| Direct pushes and unauthorized merges restricted | Only the owner and, if granted, the delegation's executor | Only the owner |
-| Branch policy, security controls and governance configuration protected | The operator branch policy is an admin variable; its workflow is guarded (#2975) | The guarded set below, enforced by code owners |
+| An independent non-author approval on the exact proposed revision | **Every change the crew writes:** its reviewing identity's and, through the ladder and exercise D, the owner's, both on the exact commit. **A lane's own change, until the handover:** the owner's on a protected path; on any other, the required checks alone. The owner's own change needs nobody else's | Required: the owner's, on pull requests authored by the Claude Code sessions' own identity (D-N17). Until it exists, the owner's merge is the approval |
+| Stale approvals invalidated by a later push | Required: the check's result belongs to one commit, so a new commit has none, and that blocks the merge | Required; the last push must be approved |
+| Required CI checks | Required, and with them `change control`, accepted from its own App only | Required: the suite and the guard check below |
+| Direct pushes and unauthorized merges restricted | Only the owner; until the handover each lane, for its own change that touches no protected path; and, once granted, the delegation's executor. No App of the crew's or of a vendor's, and no workflow | Only the owner |
+| Branch policy, security controls and governance configuration protected | `change control`, its policy and its key are in a repository that only the owner can write to, and protected paths need the owner's approval. The operator branch check (#2975) stays until `change control` is required | The guarded set below, enforced by code owners |
 | No implementing App can bypass the controls | Verified by negative tests | Verified by negative tests |
 | A deterministic, auditable merge path | The merge executor (below) | The owner's merge |
 
 **The negative tests run in an isolated test repository** in the organization, with the same
-settings and the same Apps installed. They never run against a production `main`. Every case is paired:
+settings and the same Apps installed. They never run against a production `main`. For squad-ops, SquadOps ran
+them on scratch repositories: 266 attempts from 2026-12-24 to 27, and each ended as it had to, two of them
+only after a correction of the merge program (squad-ops #3538). Before 0.3 counts them, their record is
+read against the cases here, and the Apps they used against the real ones. Every case is paired:
 - **Allowed:** an approved, green pull request merged by the authorized path.
 - **Refused:**
   - a merge by each implementing App;
   - a direct push to `main`;
   - a merge with a stale approval;
   - a self-approval;
-  - an approval by an identity whose review GitHub doesn't count.
+  - an approval by an identity whose review doesn't count.
 
-  It must be measured, not assumed, that an App review counts toward required approvals: Dallas's App
-  has `contents: read`.
+  Dallas's App has `contents: read`, and GitHub may not count its review toward a required approval. On
+  squad-ops it doesn't have to: `change control` reads the reviews itself, and accepts only the identities
+  that its policy names.
 
 **The isolated repository proves the mechanism. A production readback proves the configuration.**
 For each production repository, the effective settings are read back and recorded as evidence:
 - branch protection and rulesets, including organization-level rules;
-- required checks and review requirements, stale-approval dismissal and code-owner review;
+- required checks and review requirements, stale-approval dismissal and code-owner review; for
+  squad-ops, the policy of `change control` in their place, read by the owner if nobody else can;
 - push and merge restrictions, and every bypass identity;
 - each App's installation, its repository access and its permissions;
 - protected tags, where they apply.
@@ -529,8 +540,8 @@ it. So the guarded set is computed, not hand-listed:
 **The merge executor (D-N5): built and tested before graduation, with its production delegation
 off.** SquadOps builds it (D-N22). Nostromo checks it against each condition here, on its own tests and
 on the live configuration.
-- **On the broker's pattern:** a deterministic service holds the only merge-capable credential, and
-  no model reads it.
+- **It is a small program in SquadOps's owner-only repository,** under an identity of its own (D-N23). As
+  with the broker, no model runs in it, and none reads its credential. No identity of the crew's can merge.
 - **It merges only when every condition holds:**
   - a non-author approval on the exact head;
   - every required check green;
@@ -538,9 +549,16 @@ on the live configuration.
   - no guarded path touched;
   - a class the delegation names;
   - an owner grant in force.
+- **Its design doesn't name the open release.** SquadOps's draft of the delegation recommends it as one more
+  condition. The grant isn't switched on before the built program has refused a merge while a release
+  pull request is open (#131).
+- **Material architecture stays the owner's, and no path shows it.** Dallas doesn't approve such a change,
+  or one that might be, before the owner has approved that commit. SquadOps's draft says the same of its
+  reviewer.
 - **It binds the exact revision.** It merges only the head SHA that was approved and checked, through
   GitHub's expected-head condition, so a push between the check and the merge makes the merge fail.
-  It records the reviewed head, the resulting merge commit and, later, the deployed revision.
+  Its record names the reviewed head and the pull request. From those the merge commit is read on GitHub and,
+  later, the deployed revision on SquadOps's deploy record.
 - **The owner can revoke it without the crew.** The grant is a setting the owner controls: removing
   the executor's App permission, or switching off its grant. Either stops every merge at once, with
   no crew role's cooperation. If the executor can't verify a grant in force, it refuses.
@@ -554,11 +572,12 @@ on the live configuration.
 - **review:** Dallas, bound to the exact commit;
 - **merge:** the owner, until the graduation grant;
 - **deploy:** the owner authorizes each named revision. The delegation, once granted, is never wider
-  than the merge delegation. A rollback to the known-good revision needs no fresh approval.
+  than the merge delegation. A rollback to the known-good revision that leaves the database alone needs no
+  fresh approval. One that restores a backup needs the owner's, each time (the owner, 2026-12-21).
 - **public release:** the owner's.
 
-**The delegation's draft** (`docs/ops/standing-delegation.md`) is written during the ladder. It
-names:
+**The delegation's draft** is in SquadOps's 2.11 handover record (D-N22), its §2. During the ladder the crew
+reads it against this list, and comments (#131). The delegation names:
 - the owner who grants it, the executing identity, and the repository and environment;
 - its classes, its exclusions, and the guarded paths it never covers;
 - its required review and checks, and its budget and operational conditions;
@@ -571,8 +590,7 @@ names:
 **At graduation,** the owner switches the production grant on. One safe, allowed merge then proves
 the grant works before the crew relies on it.
 
-It is the crew's draft of the authority matrix's merge and deploy rows, and the owner sets the bounds
-at graduation.
+The owner sets the bounds at graduation.
 
 **Nostromo's own deployment remains an owner-authorized operation** (D-N9).
 
@@ -1198,7 +1216,7 @@ Nothing is left ambiguous.
 | Issue | What |
 |---|---|
 | squad-ops #3531 | The matrix and its gate |
-| squad-ops #3532, #3533 | The deploy route; the worker |
+| squad-ops #3532, #3533 | The deploy route; the worker's first three parts (the rest left 2.11 on 2026-12-24) |
 | squad-ops #3534, #3535 | Held-out custody; the reviewer's play |
 | squad-ops #3536 | Evidence without a shell |
 | squad-ops #3537 | The rules in the repository |
@@ -1215,7 +1233,7 @@ Nothing is left ambiguous.
 |---|---|---|---|
 | Counted isolation | The lease, the engine reading (#3541) | Transition checks and admission (#1) | C |
 | The workspace | The test environment | Accounts, clones, admission; D-N15 | Rung 2 |
-| Review and merge | `main`'s protection (#3538) | Dallas's review; the executor; negative tests | Rungs 1–4, D |
+| Review and merge | `main`'s protection and the executor (#3538) | Dallas's review; the check of both against §2.6 | Rungs 1–4, D |
 | Deploy and rollback | The route (#3532) | The broker command; the post-deploy read | Rung 4, B onward |
 | The feedback loop | The evidence routes (#3536) | The Finding Record and the fix | D |
 | The supervisor's authority | #2760, #3525 | The broker's clients | A |
@@ -1450,6 +1468,44 @@ Seven rulings, when this plan was reconciled with the backlog.
 - the held-out and deploy designs.
 
 **At graduation:** the delegation's bounds.
+
+### 9.4 Proposed on 2026-12-27 (D-N23)
+
+**Adopted by the merge of its pull request, and not before.** For squad-ops, §2.6 follows the change
+control that the owner approved there on 2026-12-22 (`docs/plans/2-11-change-control-design.md`, revision
+3). Nostromo's own controls don't change, and neither do G6, G12 or the invariants in §6. **None of it is
+set on squad-ops yet:** each setting waits for the owner's word there. 0.3 still needs them made and read
+back.
+
+The roadmap's conflict 6 lists eight differences, and one more:
+
+| | Settled | What holds the control |
+|---|---|---|
+| 1. Who approves a change to `main` | As SquadOps has it. The crew's changes need Dallas's approval and, through exercise D, the owner's | G6 asks for a non-author approval on every crew merge, and `change control` requires it on the exact commit. Lanes' changes: the first point below |
+| 2. Who merges | The lanes too, until the handover | No identity of the crew's can merge, before the handover or after it. A crew change that a lane merged would still need both approvals |
+| 3. While a release is open | The plan's condition stays | The built executor has to refuse it before the grant is switched on (#131) |
+| 4. Material architecture | Stays the owner's | Dallas approves none before the owner has. It is a rule for the reviewer and not a program's, and the plan had nothing stronger |
+| 5. Where the executor is, and who builds it | In SquadOps's owner-only repository, built by SquadOps (D-N22) | No model runs in it or reads its key. The owner ends the grant alone, or suspends its App |
+| 6. What its record holds | What SquadOps's design names | The merge commit and the deployed revision are read from GitHub and from the deploy record (#131) |
+| 7. The operator branch check | Goes once `change control` is required, and not sooner | The new check is stricter. It reads who pushed each commit by the account's number, and every path. The old one passes any branch without a role's prefix |
+| 8. When a writing identity is added | The rule stays for the crew's. The lanes' come sooner | A lane's identity may do less than the owner's account, which it replaces |
+| A rollback that restores a backup | Needs the owner's approval, each time | Stricter than the plan was |
+
+**Two points are narrower than the plan was, and the merge accepts them:**
+- **A lane's change on an unprotected path has no second approval until the handover,** by the owner's
+  ruling for squad-ops of 2026-12-21, and a change of the owner's own never has. *Recommended: accept it.*
+  Neither is a crew merge, which is what G6 reads, and the lanes' ends at the handover.
+- **An approval that is withdrawn counts until the check has run again,** by SquadOps's estimate usually
+  under a minute. A merge made with its script, or by the executor, reads a fresh state first. One made by
+  hand on GitHub's page doesn't. *Recommended: accept it.* Until graduation the owner makes or approves
+  each merge of the crew's.
+
+**One is the owner's to settle before 0.3, and this amendment doesn't settle it.** The design's first step
+limits the vendors' Apps to named repositories, squad-ops and the owner-only ones not among them. Until
+then no repository there is the owner's alone, and the check's own code and policy could be written by an
+App. On 2026-12-22 the owner decided to keep ChatGPT's connector on all of the organization's repositories
+(`GOVERNANCE.md` §1). *Recommended: limit it as the design says.* Whether it keeps its access to Nostromo is
+a separate choice.
 
 ---
 

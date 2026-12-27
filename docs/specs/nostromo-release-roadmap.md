@@ -47,9 +47,9 @@ are its §7.
 |---|---|---|---|---|---|
 | **0.1 Governed crew foundation** | N0a, N0b, N1 and the gap-assessment gate | **N0a:** the Buzz rebuild, the README's command, the stale copy removed. **N0b:** B0's five conditions (§2.2), CI for the suite, `main`'s protection verified in the isolated test repository, `GOVERNANCE.md` and `AGENTS.md`, the Constitution 1.0 loaded by every active role (shown in the launch logs), and the operative conflicts resolved. **N1:** the crew's half of the matrix with live readings, the answer to squad-ops #2760, the crew's baseline cost and throughput for gate item 6, #3's probe, and the owner's pre-link checks. **The gate:** the owner's ruling on its six items. | G5 (B0), G9 (the crew's half), G10 (the Constitution), G11 (#3) | none | B0, #3; squad-ops #3531, #2760 |
 | **0.2 Durable engineering organization** | N2 | `crewctl work` with D-N2's App: its authority checks and the seven negative tests (§2.1). The three contracts. The budget ledger with admission, reservation, failing closed and each turn's exposure bounded (§2.10). One price table, with Claude session reporting. The Claude credits aren't a condition (D-N22). | G3 (§2.1's done-when, in part), G7 (the ledger's measures begin) | 0.1; the owner's App step | #16 is not due until B |
-| **0.3 Controlled engineering** | N3 (with N3L alongside, never as a condition) | §2.6's structural controls on both repositories, with negative tests and a production readback. The guard manifest and `CODEOWNERS`. The workspace with lease admission (#1's admission half). D-N15's execution boundary. Implementing roles kept away from held-out material. | G6 (the controls), G4 (admission half) | 0.2; the owner's settings; the sessions' own GitHub App (D-N17, D-N22); §2.6 amended for squad-ops (conflict 6); squad-ops #3538, #3601 (the place to work; #3537 closed as docs only) | #1 (admission half) |
+| **0.3 Controlled engineering** | N3 (with N3L alongside, never as a condition) | §2.6's structural controls on both repositories, with negative tests and a production readback. The guard manifest and `CODEOWNERS`. The workspace with lease admission (#1's admission half). D-N15's execution boundary. Implementing roles kept away from held-out material. | G6 (the controls), G4 (admission half) | 0.2; the owner's settings; the sessions' own GitHub App (D-N17, D-N22); §2.6 as amended for squad-ops (D-N23, conflict 6); squad-ops #3538, #3601 (the place to work; #3537 closed as docs only) | #1 (admission half) |
 | **0.4 Guided engineering and Exercise A** | N4, N5 | The engineering loop on real issues, rungs 1–3: Ripley files, Parker or Lambert implements on a card, Dallas reviews the commit, the owner merges, a lane deploys rung 3. Exercise A passed. #56's bounded measurement. The broker re-read against the 2.11 API. The delegation draft begun. The crew-side lines of 2.11.0's floor read. | G1 (A), G6 (a non-author approval on every crew merge so far), G5 (#56) | 0.3 | #56; squad-ops #3539, #3540 |
-| **0.5 Operational independence and Exercise B** | N6, N7 | The broker's deploy command, with the crew's own failed deploy, rollback and recovery. #16. The restart drill, the reboot and the backup. Dallas's identity built for R1 and D8. Exercise B passed, with Mother measured and B0's signal live. | G1 (B), G3 (one Spark reboot recovered from the record), G5 (Mother inside the bound through B; every detection reached the owner), G12 (the deploy command) | 0.4; squad-ops #3532 (the route) | #16; squad-ops #3532, #3533, #3536 |
+| **0.5 Operational independence and Exercise B** | N6, N7 | The broker's deploy command, with the crew's own failed deploy, rollback and recovery. #16. The restart drill, the reboot and the backup. Dallas's identity built for R1 and D8. Exercise B passed, with Mother measured and B0's signal live. | G1 (B), G3 (one Spark reboot recovered from the record), G5 (Mother inside the bound through B; every detection reached the owner), G12 (the deploy command) | 0.4; squad-ops #3532 (the route) | #16; squad-ops #3532, #3536 |
 | **0.6 Independent evaluation and Exercise C** | N8 | #1 complete before C's pre-registration. Held-out custody and Dallas's play under the gate's design. Exercise C passed. | G1 (C), G4 (#1 in full) | 0.5; squad-ops #3541, #3534, #3535 | #1 |
 | **0.7 Independent framework improvement and Exercise D** | N9 | Rung 4 and Exercise D, both deployed by the crew's route. The reviewer challenge. The merge executor built and tested, its grant disabled. The delegation draft final. | G1 (D), G6 (Dallas caught a planted defect), G12 (the executor) | 0.6 | squad-ops #3538 |
 | *(0.8 unused)* | — | The plan has no step between N9 and N10. Numbering stays as directed rather than inventing one. | — | — | — |
@@ -117,8 +117,9 @@ in at least a minor Nostromo release.
    matrix's reading (2.11 §4; squad-ops #3531).
 6. **Gate item 3 changes how 0.3 is met on squad-ops, and gives the merge executor a place. The owner
    approved its design on 2026-12-22.** That is SquadOps's `docs/plans/2-11-change-control-design.md`, at
-   revision 3 (squad-ops #3664). None of it is in force, and each step that sets something up still waits
-   for the owner's explicit word.
+   revision 3 (squad-ops #3664). It was tried on scratch repositories from 2026-12-24 to 27 and held
+   (squad-ops #3538). None of it is in force, and each step that sets something up still waits for the owner's
+   explicit word.
    - **Release authority:** official releases come from a public repository of their own, which only the
      owner can write to.
      - The owner alone creates, moves or deletes a release tag, starts a publication and completes it. That
@@ -145,9 +146,9 @@ in at least a minor Nostromo release.
        with the grant or without it.
      - The lanes' temporary merges end at the handover, and never pass to the crew.
    - **Review, merge, deployment and publication stay four separate authorizations.**
-   - **Still open: the plan's §2.6, for squad-ops.** It needs an amendment of its own, for the owner to
-     approve, and 0.3 is accepted on §2.6 as it then stands. G6 is read on §2.6's controls, so the
-     amendment has to show that it doesn't weaken that row. These differ, as read on 2026-12-22:
+   - **Settled by D-N23: the plan's §2.6, for squad-ops.** The plan's §9.4 says how each difference is
+     settled, and why G6 is no weaker. 0.3 is accepted on §2.6 as amended. These differed, as read on
+     2026-12-22:
 
      | | The plan | SquadOps's approved design |
      |---|---|---|
@@ -161,10 +162,9 @@ in at least a minor Nostromo release.
      | When a writing identity is added | Not before the controls are verified on both repositories (§2.6) | The lanes get theirs before `main` is restricted (its §4) |
 
      - **One more, from 2.11's plan (§5):** a rollback that restores a backup needs the owner's approval each
-       time. §2.6 says that a rollback to the known-good revision needs none.
+       time. §2.6 said that a rollback to the known-good revision needs none, and now says the same as 2.11's.
      - **A stale reference, corrected:** D-N15 cited "squad-ops #3537/#3538's workspace", which is squad-ops
        #3601. No separate runner is built there (D-N22).
 
 Nothing here adds a graduation requirement or weakens one. Conflicts 1 and 2 are resolved here, and 3 to 5
-are how the roadmap stays inside the plan. Conflict 6 stays open until the plan's §2.6 is amended for
-squad-ops, and that amendment may not weaken a graduation row either.
+are how the roadmap stays inside the plan. Conflict 6 is settled by the plan's amendment (D-N23).
