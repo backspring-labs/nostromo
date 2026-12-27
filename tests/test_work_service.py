@@ -13,6 +13,7 @@ import textwrap
 import threading
 import time
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from test_work_record import EDITS, ITEM, PROOF, Work
@@ -105,6 +106,34 @@ def test_the_socket_says_who_is_calling_and_the_request_can_not(crew):
     with pytest.raises(client.Failed, match="unexpected: caller"):
         client.call({"command": "open", "args": ITEM, "request_id": "x", "caller": "ripley"})
     opened(crew)
+
+
+@pytest.mark.parametrize("size", [0, 4_000_000], ids=["before the request is sent", "in the middle of it"])
+@pytest.mark.parametrize("answer, said", [(b'{"error":"Unix caller is not admitted","ok":false}\n', "Unix caller is not admitted"), (b"", "no answer")], ids=["a refusal", "nothing"])
+def test_a_service_that_hangs_up_first_is_still_heard(monkeypatch, size, answer, said):
+    """It refuses an unknown caller without reading, so sending can fail while the reason is there to be read."""
+    hung_up = threading.Event()
+    with tempfile.TemporaryDirectory(prefix="nw-", dir="/tmp") as folder, socket.socket(socket.AF_UNIX) as listener:
+        listener.bind(folder + "/s")
+        listener.listen(1)
+
+        def refuse():
+            connection, _ = listener.accept()
+            if size:
+                time.sleep(0.2)  # the client is by now blocked, part-way through a large send
+            connection.sendall(answer)
+            connection.close()
+            hung_up.set()
+
+        def after_the_hang_up(request):
+            assert size or hung_up.wait(5)
+            return json.dumps(request)
+        monkeypatch.setattr(client, "json", SimpleNamespace(dumps=after_the_hang_up, loads=json.loads))
+        thread = threading.Thread(target=refuse, daemon=True)
+        thread.start()
+        with pytest.raises(client.Failed, match=said):
+            client.call({"command": "list", "args": {"pad": "x" * size}}, folder + "/s")
+        thread.join(5)
 
 
 @pytest.mark.skipif(sys.platform != "linux", reason="SO_PEERCRED is the production Linux boundary")
