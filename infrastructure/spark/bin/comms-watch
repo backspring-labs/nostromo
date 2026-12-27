@@ -214,7 +214,7 @@ def new_tracker(invocation: str, started: float) -> dict:
             "failing": {},    # conversation -> [where its deadline counts from, how often it has failed]
             "requeued": False,
             "last_admitted": None, "last_returned": None, "metric_refused": 0,
-            "spans": [],      # [when it began, when it ended, its conversation] of the last turns, however they ended
+            "spans": [],      # [when it began, when it ended, its conversation, whether its messages are tried again] of the last turns
             "admissions": [],      # [when a message was admitted, its conversation, since when a turn had it] of the last ones
             "pending": {}, "credits": {}, "known": {}}
 
@@ -233,7 +233,7 @@ def feed(t: dict, ts: float, message: str) -> None:
         t["busy"] = [a for a in t["busy"] if a != int(m.group(1))]
         work, began = t["turns"].pop(m.group(1), (None, None))
         t["last_returned"] = ts
-        t["spans"] = [*t.get("spans", []), [began, ts, work]][-200:]
+        t["spans"] = [*t.get("spans", []), [began, ts, work, t["requeued"]]][-200:]
         if m.group(2) == "ok":
             t["last_progress"] = ts
             t["failing"].pop(work, None)
@@ -444,14 +444,20 @@ def judge_answer(t: dict, key: str, owner: str, row: dict, events: list[dict], n
     _, scope, since = min((h for h in t.get("admissions", []) if h[1] in its and h[0] >= received - ANSWER_SLACK),
                           key=lambda h: abs(h[0] - received), default=(None, None, None))
 
+    # The turn that was claimed for the message or took it in. If that fails and the harness tries its messages again, the next one too.
+    had, again = [], False
+    for began, ended, work, *requeued in t.get("spans", []):
+        if not scope or since is None or work == scope and (again or began <= since <= ended):
+            had.append((began or 0, ended))
+            again = any(requeued)
+
     def own(e: dict) -> bool:
-        """Posted in a turn that had the message: its conversation's, from when it was claimed for it or took it in.
+        """Posted in a turn that had the message. Another turn of its conversation may have answered another message.
         What was posted before the harness's last start is in no turn known here, so what it says has to do."""
         at = e["created_at"]
         if received < t["started"] and received - ANSWER_SLACK <= at <= t["started"]:
             return not AUTOMATED.match(e["content"])
-        return at >= (since or received - ANSWER_SLACK) and any(
-            (began or 0) - 1 <= at <= ended + 1 and (not scope or work == scope) for began, ended, work in t.get("spans", []))
+        return at >= (since or received - ANSWER_SLACK) and any(began - 1 <= at <= ended + 1 for began, ended in had)
 
     def stops(e: dict) -> bool:
         """Buzz stops the conversation that the command is in, or with `!shutdown` the role."""

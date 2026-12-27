@@ -4,7 +4,7 @@ import json
 import re
 
 import pytest
-from test_comms_watch import T0, cw, ping, progress
+from test_comms_watch import REQUEUE, T0, cw, ping, progress
 
 OWNER, KEYS, _, _ = cw.crew()
 CHANNELS = cw.readable_channels()
@@ -31,6 +31,12 @@ def begins(ts, root="e" * 8):
 def ends(ts, how="ok"):
     return [(ts, f'DEBUG buzz_acp: agent_returned agent=0 outcome="{how}"', f"{ts}r"),
             (ts, "DEBUG buzz_acp: dispatch_pending dispatched=0 queue_depth=0", f"{ts}e")]
+
+
+def fails(ts, again):
+    """A turn that ends in an error. The harness tries its messages again, or gives them up."""
+    return [*([(ts, REQUEUE, f"{ts}q")] if again else []), (ts, 'DEBUG buzz_acp: agent_returned agent=0 outcome="error"', f"{ts}r"),
+            (ts, f"DEBUG buzz_acp: dispatch_pending dispatched=0 queue_depth={int(again)}", f"{ts}e")]
 
 
 def stops(ts, command, root=None):
@@ -196,6 +202,56 @@ def test_a_message_that_waited_is_answered_by_its_own_turn(crew, second):
         crew.says(KEYS["mother"], 93, "To the second.", thread=first)
     told = crew.until(1200)
     assert [cw.et(T0 + 71.2) in one for one in told] == ([] if second == "answers" else [True])
+
+
+def in_the_channel(crew, role):
+    """The role has one session for the whole channel, as Brett has."""
+    crew.lines[role] = [(ts, re.sub(r"scope=thread:\w+ thread_scoped=true|scope=thread:\w+", "scope=conversation", line), c) for ts, line, c in crew.lines[role]]
+
+
+@pytest.mark.parametrize("second", ["is answered", "is met with silence too"])
+@pytest.mark.parametrize("role", ["ripley", "brett"])
+def test_an_answer_to_a_later_question_does_not_answer_the_one_before(crew, role, second):
+    """Each was its own turn's (outside review, 27 December 2026)."""
+    first = crew.says(OWNER, 70, "Did the migration complete?", to=(role,))
+    crew.says(OWNER, 93, "Who is on call?", thread=first, to=(role,))
+    if second == "is answered":
+        crew.says(KEYS[role], 104, "Dallas is on call.", thread=first)
+    crew.lines[role] = [*begins(T0 + 71, first), *ends(T0 + 80), *begins(T0 + 94, first), *ends(T0 + 107)]
+    if role == "brett":
+        in_the_channel(crew, role)
+    silent = [70.2] if second == "is answered" else [70.2, 93.2]
+    told = crew.until(1200)
+    assert len(told) == len(silent) and all(cw.et(T0 + at) in one for at, one in zip(silent, told))
+
+
+def test_a_turn_that_fails_and_is_tried_again_had_the_message_both_times(crew):
+    first = crew.says(OWNER, 70, "Did the migration complete?", to=("ripley",))
+    crew.lines["ripley"] = [*begins(T0 + 71, first), *fails(T0 + 75, again=True), *claims(T0 + 79, first), *fails(T0 + 82, again=True),
+                            *claims(T0 + 91, first), *ends(T0 + 99), *begins(T0 + 110, first), *ends(T0 + 120)]
+    crew.says(KEYS["ripley"], 97, "It did.", thread=first)
+    crew.says(OWNER, 109, "Who is on call?", thread=first, to=("ripley",))
+    told, = crew.until(1200)
+    assert cw.et(T0 + 109.2) in told
+
+
+@pytest.mark.parametrize("how", ["was tried again in silence", "was given up"])
+def test_the_turn_after_the_last_try_did_not_have_the_message(crew, how):
+    first = crew.says(OWNER, 70, "Did the migration complete?", to=("ripley",))
+    tried = [*fails(T0 + 75, again=True), *claims(T0 + 79, first), *ends(T0 + 88)] if how == "was tried again in silence" else fails(T0 + 75, again=False)
+    crew.says(OWNER, 93, "Who is on call?", thread=first, to=("ripley",))
+    crew.says(KEYS["ripley"], 104, "Dallas is on call.", thread=first)
+    crew.lines["ripley"] = [*begins(T0 + 71, first), *tried, *begins(T0 + 94, first), *ends(T0 + 107)]
+    told, = crew.until(1200)
+    assert cw.et(T0 + 70.2) in told
+
+
+def test_a_turn_that_a_new_message_replaced_hands_on_what_it_had(crew):
+    first = crew.says(OWNER, 70, "Did the migration complete?", to=("ripley",))
+    crew.says(OWNER, 80, "And who is on call?", thread=first, to=("ripley",))
+    crew.says(KEYS["ripley"], 95, "It did, and Dallas is.", thread=first)
+    crew.lines["ripley"] = [*begins(T0 + 71, first), *comes(T0 + 80.2, first, waits=1), *ends(T0 + 80.4, "cancelled")[:1], *claims(T0 + 80.4, first), *ends(T0 + 99)]
+    assert crew.until(1200) == []
 
 
 def test_a_message_that_went_into_the_running_turn_is_answered_by_it(crew):
@@ -393,7 +449,7 @@ def test_a_role_with_one_session_for_the_channel_is_stopped_in_all_of_it(crew):
     crew.says(OWNER, 90, "!cancel", to=("brett",))
     crew.works("brett", 70, 91, "cancelled")
     crew.lines["brett"] += stops(T0 + 90.3, "!cancel", "e" * 8)
-    crew.lines["brett"] = [(ts, re.sub(r"scope=thread:\w+ thread_scoped=true|scope=thread:\w+", "scope=conversation", line), c) for ts, line, c in crew.lines["brett"]]
+    in_the_channel(crew, "brett")
     assert crew.until(1200) == []
 
 

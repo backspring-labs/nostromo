@@ -119,7 +119,9 @@ started ended so, and all nine were real questions.
 - **What is an answer:** a post of the role's own in that thread, or at the top of the channel, made in a turn that had
   the message. The harness's journal names the conversation of each message that it admits and of each turn. A message
   belongs to the next turn that is claimed for its conversation, or, when nothing is left waiting, to the one that is
-  running. An answer to the question before therefore isn't an answer to this one.
+  running. If that turn fails and the harness tries its messages again, it belongs to the next one as well. A post in
+  any other turn of the thread answers another question, whether that came before or after this one. So if the owner
+  asks again within the three minutes and only the second message is answered, the first is still told of.
 - **After a restart,** the turns from before it aren't known. A post made between the message and the restart counts,
   unless it reads like one of the programs' that post with a role's key (`AUTOMATED` in the script). After the restart
   only a post in a turn counts.
