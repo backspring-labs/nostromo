@@ -395,6 +395,7 @@ esac
 # readable under $LOGDIR, so it can be judged on evidence rather than assumed to be a risk.
 TEAM_INSTRUCTIONS="$(cat "$INSTRUCTIONS")"
 
+# No apostrophe inside a ${VAR:-text} here: bash takes it as an opening quote, and the launch ends.
 cat <<INFO
 launch-$ROLE: resolved configuration
   repo            $REPO @ $(python3 -I -c 'import json,sys; r=json.load(open(sys.argv[1])); print(r["commit"][:12], r["subject"])' "$REPO/RELEASE.json" 2>/dev/null || git -c safe.directory="$REPO" -C "$REPO" log --oneline -1 2>/dev/null || echo unknown)
@@ -412,7 +413,7 @@ launch-$ROLE: resolved configuration
   session         $([[ "$TURNS_PER_SESSION" == 0 ]] && echo "never rotates" || echo "rotates every $TURNS_PER_SESSION turns")
   effort          ${EFFORT_LEVEL:-adapter default}
   session scope   ${SESSION_POLICY:-channel (one session for every topic)}
-  thread context  ${CONTEXT_MESSAGES:-12 (the harness's default)} earlier messages
+  thread context  ${CONTEXT_MESSAGES:-12 (the harness default)} earlier messages
   idle reset      $([[ ${#IDLE_POOL_ARG[@]} -gt 0 ]] && echo "new sessions after ${IDLE_POOL_SLEEP}s wholly idle" || echo "none")
   mid-turn events $EVENT_HANDLING
   workdir         $WORKDIR
