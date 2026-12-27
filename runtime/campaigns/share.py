@@ -9,8 +9,8 @@ The broker lets every one of these calls go, so its own jobs say what the month 
 - any other that was let go counts at its whole reservation, because nobody can say what it cost.
 
 The role's whole month bounds them as well: its conversations count in it, no reservation holds those back, and the
-recovery allowance isn't a Campaign's. Of that the spend record tells, and of each call that was let go and that it
-doesn't have yet, these jobs do.
+recovery allowance isn't a Campaign's. Of that the spend record tells. Of each call that was let go and that it doesn't
+have yet, or has without all that it used, these jobs do.
 
 An allowance is something else. It bounds one Campaign, and it counts reservations alone.
 """
@@ -60,15 +60,22 @@ def split(calls):
     return {"ripley": calls - checks, "dallas": checks}
 
 
-def came_to(role, job):
-    """What one call that was let go counts for."""
+def told(role, job):
+    """What the call cost, if its answer said all that it used."""
     try:
-        call = checked(observed({"model": MODELS[role], "usage": json.loads(job["usage"])}))
-        if call["input"] and call["output"]:
+        usage = json.loads(job["usage"])
+        call = checked(observed({"model": MODELS[role], "usage": usage}))
+        if {"input_tokens", "output_tokens"} <= set(usage) and call["input"] and call["output"]:
             return math.ceil(cost(call, PRICES[MODELS[role]]) * 1_000_000)
     except (Refused, TypeError, ValueError, KeyError, AttributeError):
-        pass  # no answer, or one that doesn't say what it used
-    return job["reserved"]
+        pass
+    return None
+
+
+def came_to(role, job):
+    """What one call that was let go counts for."""
+    known = told(role, job)
+    return job["reserved"] if known is None else known
 
 
 class Unknown(Refused):
@@ -89,12 +96,16 @@ class Share:
         return micro(budgets()[role].get("protected_usd", 0)) - sum(came_to(role, job) for job in self.jobs(role))
 
     def month(self, role):
-        """Of the role's whole month, without the recovery allowance. Each call counts once: as the spend record has
-        it, or until it does, as its job says."""
+        """Of the role's whole month, without the recovery allowance: less all that the spend record has, and what the
+        calls that were let go can still add to that. Each counts once."""
         recorded, its = spent(role, self.now, reviews=True), budgets()[role]
         if not recorded["current"]:
             raise Unknown(f"what {role.capitalize()} has spent this month isn't known")
-        coming = sum(came_to(role, job) for job in self.jobs(role) if job["id"] not in recorded["reviews"])
+        coming = 0
+        for job in self.jobs(role):
+            usd, whole = recorded["reviews"].get(job["id"], (0, False))
+            if not whole or job["usage"] and told(role, job) is None:  # not recorded yet, or without all that it used
+                coming += max(came_to(role, job) - micro(usd), 0)
         return micro(its["amount_usd"] - its.get("recovery_usd", 0) - recorded["usd"]) - coming
 
     def admits(self, calls):

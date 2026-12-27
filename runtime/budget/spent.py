@@ -25,7 +25,8 @@ def month_start(now):
 
 
 def spent(role, now, state=None, reviews=False):
-    """The role's month so far, as one moment's reading. With `reviews`, also which Campaign reviews the record holds."""
+    """The role's month so far, as one moment's reading. With `reviews`, also what the record has of each
+    Campaign review: its dollars, and whether its answer said all that it used."""
     path = (state or STATE) / role / "calls.sqlite3"
     row = {"role": role, "usd": None, "calls": None, "unpriced": None, "read_at": None, "failed": None, "current": False}
     try:
@@ -37,7 +38,8 @@ def spent(role, now, state=None, reviews=False):
             reading = db.execute("SELECT at FROM reading").fetchone()
             failure = db.execute("SELECT at, why FROM failure").fetchone()
             if reviews:
-                row["reviews"] = {key.partition(":")[2] for key, in db.execute("SELECT key FROM calls WHERE kind='review'")}
+                row["reviews"] = {key.partition(":")[2]: (usd, bool(whole)) for key, usd, whole in db.execute(
+                    "SELECT key, COALESCE(usd,0), input>0 AND output>0 FROM calls WHERE kind='review'")}
         finally:
             db.close()
     except sqlite3.Error as error:

@@ -269,8 +269,9 @@ items, so neither side can use up the other's money (`runtime/campaigns/share.py
   closing analysis stays possible. If the money doesn't suffice, the Campaign is paused for the owner with that
   reason.
 - **The role's whole month has to hold it as well,** at the start and before each review. That is its budget less
-  the recovery allowance, all that the spend record has, and each review that was let go and isn't in it yet. A
-  conversation can use up the month although the share is untouched.
+  the recovery allowance, all that the spend record has, and each review that was let go and isn't in it yet. A review
+  whose answer didn't say all that it used keeps its reservation. A conversation can use up the month although the
+  share is untouched.
 - **It needs a current spend record.** Without one no Campaign starts. A running one waits up to ten minutes for the
   next reading, and is then paused for the owner.
 - **The proposal says it** when the share isn't sure to cover all of the reviews. A usual one costs far less than
