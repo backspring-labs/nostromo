@@ -32,3 +32,6 @@ One row for each attempt, failed ones too. The cost is what `token-report.sh` gi
 
 | Date and time (ET) | Test | Release commit | Result | Cost | Thread |
 |---|---|---|---|---|---|
+| 2026-12-26, 14:18 | 1 | `6b85fca` | Five of six answered. Ash wrote an answer and didn't send it: the message said to use no tools, and a role is only heard when it runs a command to post | $0.55 | [thread](buzz://message?channel=9f4ab953-d3ce-4335-be39-3a5f6db007c3&id=eab263ea9554eb6a6ce367087d01c5801b8396e495faf8f157443c52d70a33d0) |
+| 2026-12-26, 14:22 | 1, Ash alone | `6b85fca` | Ash answered. **Passed:** the owner has seen all six | $0 | the same |
+| 2026-12-26, 14:25 | 1 again | `6b85fca` | Four answered. Ripley and Parker read it and posted nothing, and only the owner noticed ([#146](https://github.com/backspring-labs/nostromo/issues/146)) | $0.31 | the same |
