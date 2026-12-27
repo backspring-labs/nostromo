@@ -180,6 +180,36 @@ def test_campaign_reviews_draw_on_their_protected_share_first(work):
     assert work.month("dallas")["free"] == before["free"] - 200 and work.month("dallas")["protected"] == 0
 
 
+@pytest.mark.parametrize("asks", ["reserve", "budget"])
+def test_a_review_recorded_in_the_middle_of_a_request_makes_no_room(tmp_path, monkeypatch, asks):
+    """The spend record is another program's, and it doesn't wait for the ledger. Dallas has $15 before
+    whichever of the request's readings of her record the review's fifty cents arrive."""
+    connect, asked, readings = sqlite3.connect, 0, 1
+    while asked < readings:
+        (tmp_path / str(asked)).mkdir()
+        w, readings = Budget(tmp_path / str(asked)), 0
+
+        def reads(where, *args, **kwargs):
+            nonlocal readings
+            if "dallas/calls.sqlite3?mode=ro" in str(where):
+                if readings == asked:
+                    w.spends("dallas", 0.50, "review")
+                readings += 1
+            return connect(where, *args, **kwargs)
+        monkeypatch.setattr(sqlite3, "connect", reads)
+        if asks == "budget":
+            assert w.month("dallas")["free"] == 1500, f"recorded before reading {asked}"
+        else:
+            with refused(r"\$15\.50 for Dallas don't fit. There is room for \$15\.00"):
+                w.reserve(parker=1, dallas=15.50)
+        monkeypatch.setattr(sqlite3, "connect", connect)
+        assert w.month("dallas")["free"] == 1500
+        w.ledger.close()
+        w.writer.close()
+        asked += 1
+    assert asked > 1
+
+
 def test_the_recovery_allowance_is_never_given_out(work):
     work.spends("ripley", 20, kind="review")
     assert work.month("ripley")["protected"] == 300 and work.month("ripley")["free"] < 0

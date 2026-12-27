@@ -16,6 +16,7 @@ It is an estimate from the roles' own logs. The limits in the providers' console
 """
 import bisect
 import datetime
+import functools
 import itertools
 import json
 import math
@@ -215,25 +216,35 @@ class Ledger:
         if not row["current"]:
             raise Refused(f"what {name(role)} has spent isn't known ({why(row)}), so nothing is admitted. `crewctl spend` says more")
 
-    def calls(self, role, kind=None):
-        """How to ask for the dollars that the role's calls came to between two times."""
+    def calls(self, role):
+        """How to ask for the dollars that the role's calls came to between two times: all of them, or one kind's.
+        The record is read once, so that whatever is asked of one reading belongs to the same moment."""
         try:
             db = sqlite3.connect(f"file:{self.state / role / 'calls.sqlite3'}?mode=ro", uri=True)
             try:
-                rows = db.execute("SELECT at,coalesce(usd,0) FROM calls WHERE ? IS NULL OR kind=? ORDER BY at", (kind, kind)).fetchall()
+                rows = db.execute("SELECT at,coalesce(usd,0),kind FROM calls ORDER BY at").fetchall()
             finally:
                 db.close()
         except sqlite3.Error as error:
             raise Refused(f"what {name(role)} has spent isn't known (no readable record: {error}), so nothing is admitted") from None
-        times, sums = [at for at, _usd in rows], [0, *itertools.accumulate(usd for _at, usd in rows)]
-        return lambda since, until: sums[bisect.bisect_left(times, until)] - sums[bisect.bisect_left(times, since)]
+
+        @functools.cache
+        def series(kind):
+            its = [(at, usd) for at, usd, its_kind in rows if kind in (None, its_kind)]
+            return [at for at, _usd in its], [0, *itertools.accumulate(usd for _at, usd in its)]
+
+        def between(since, until, kind=None):
+            times, sums = series(kind)
+            return sums[bisect.bisect_left(times, until)] - sums[bisect.bisect_left(times, since)]
+        return between
 
     def month(self, role, used):
         """The role's month, in cents."""
-        its, start, end = self.roles[role], month_start(self.now()), math.inf
+        its, start = self.roles[role], month_start(self.now())
         if its["turn_usd"] is None:
             raise Refused(f"nothing says what one turn of {name(role)}'s can cost at most (max_turn_usd in crew/manifest.yaml)")
-        month = {"budget": cents(its["amount_usd"]), "spent": cents(self.calls(role)(start, end)), "reviews": cents(self.calls(role, "review")(start, end)),
+        calls = self.calls(role)  # one reading: a review that only one of the two sums had would be money that isn't there
+        month = {"budget": cents(its["amount_usd"]), "spent": cents(calls(start, math.inf)), "reviews": cents(calls(start, math.inf, "review")),
                  "turn": cents(its["turn_usd"])}
         # What Campaigns' reviews have used of their share is spent already, so it isn't held a second time.
         month["protected"] = max(cents(its.get("protected_usd", 0)) - month["reviews"], 0) + cents(its.get("recovery_usd", 0))
@@ -307,9 +318,9 @@ class Ledger:
         turns, found = {}, {}
         for item, role, since, until in self.stretches():
             if role not in turns:
-                turns[role] = self.calls(role, "turn")
+                turns[role] = self.calls(role)
             if until > start:
-                found[key(item, role)] = found.get(key(item, role), 0) + turns[role](max(since, start), until)
+                found[key(item, role)] = found.get(key(item, role), 0) + turns[role](max(since, start), until, "turn")
         return {k: cents(usd) for k, usd in found.items()}
 
     # ---- the reading -----------------------------------------------------------------------------
