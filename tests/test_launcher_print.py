@@ -40,7 +40,8 @@ def _print(role, tmp_path, **env):
     _program(programs / "id", f"echo {role}")
     _program(programs / "stat", "echo 600")  # GNU's -c, which the Mac's stat doesn't have
     models = json.dumps({"data": [{"id": agent.get("model")}]})
-    _program(programs / "curl", f"""case "$*" in */models*) printf '%s\\n200' '{models}' ;; esac""")
+    # It reads its input, as curl does with --config -: the launcher's pipe would fail now and then otherwise.
+    _program(programs / "curl", f"""case "$*" in */models*) cat >/dev/null; printf '%s\\n200' '{models}' ;; esac""")
     env_sh = tmp_path / "env.sh"
     env_sh.write_text(f'export PATH="{programs}:$PATH"\n')
     return subprocess.run(
