@@ -32,6 +32,11 @@ grants no authority. Where it seems to, [GOVERNANCE.md](GOVERNANCE.md) governs.
   are idle. Say so before starting it.
 - A restart cancels a role's in-flight turn. Check the journal for activity first.
 
+**Leave nothing behind.** What you made for a task goes when the task ends, unless it holds the only copy
+of something: say then what it is and where. After a merge that is the branch and its worktree. After a
+rehearsal it is its containers, networks and folders, even when it failed. Remove only what you can name,
+never by a pattern or a `prune`. See [leftovers](docs/runbooks/leftovers.md).
+
 **Across repositories.**
 - SquadOps knows nothing of Nostromo. Put no Nostromo names, files or rules in squad-ops. In its
   issues, say "the operator" or "the operator's crew".
