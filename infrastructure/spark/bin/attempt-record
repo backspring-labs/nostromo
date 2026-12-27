@@ -87,7 +87,8 @@ def squadops(**_):
 
 def deploy_record():
     """None only if SquadOps says that nothing was recorded, or is older than the record (squad-ops #3532) and has
-    no such page. No answer, or one that isn't understood, says nothing of the deploy, and that isn't the same."""
+    no such page. No answer, or one that contradicts itself or isn't as SquadOps gives it (its DeployHealthResponse),
+    says nothing of the deploy, and that isn't the same."""
     try:
         told = fetched(SQUADOPS + "/health/deploy")
     except urllib.error.HTTPError as error:
@@ -96,14 +97,30 @@ def deploy_record():
         raise Unread(f"HTTP {error.code}") from None
     except Exception as error:
         raise Unread(type(error).__name__) from None
-    kinds = {"deploy_id": str, "recorded_at": str, "revision": str, "services": dict, "verification": dict}
-    if not isinstance(told, dict) or not set(kinds) <= set(told):
+    fields, says = ("deploy_id", "recorded_at", "revision", "services"), ("result", "role", "at")
+    if not isinstance(told, dict) or not {*fields, "verification"} <= set(told):
         raise Unread("the answer isn't a deploy record")
-    if all(told[k] is None for k in ("deploy_id", "recorded_at", "revision", "services")):
+    checked = told["verification"]
+    if not isinstance(checked, dict) or not set(says) <= set(checked):
+        raise Unread("it doesn't say whether it was verified")
+    unverified = [checked[k] for k in says] == ["none", None, None]
+    if all(told[k] is None for k in fields):
+        if not unverified:
+            raise Unread("it names no deploy, and a verification of one")
         return None
-    if not all(told[k] and isinstance(told[k], kind) for k, kind in kinds.items()):
+    if not (all(told[k] and isinstance(told[k], str) for k in ("deploy_id", "revision")) and is_time(told["recorded_at"])
+            and told["services"] and isinstance(told["services"], dict) and all(v is None or v and isinstance(v, str) for v in told["services"].values())):
         raise Unread("it is incomplete")
-    return {k: told[k] for k in kinds}
+    if not unverified and not (checked["result"] in ("matched", "not_matched") and checked["role"] and isinstance(checked["role"], str) and is_time(checked["at"])):
+        raise Unread("its verification is incomplete")
+    return {k: told[k] for k in (*fields, "verification")}
+
+
+def is_time(text):
+    try:
+        return datetime.datetime.fromisoformat(text.replace("Z", "+00:00")).tzinfo is not None
+    except (AttributeError, ValueError):
+        return False
 
 
 def buzz(**_):

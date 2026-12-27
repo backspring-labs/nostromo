@@ -15,8 +15,9 @@ TOOL = ROOT / "infrastructure/spark/bin/attempt-record"
 COMMIT = "6b85fca" + "0" * 33
 NOW = 1798325304.0  # 2026-12-26, 5:48 pm ET
 RULES = {"id": 7, "name": "main", "enforcement": "active", "updated_at": "2026-12-24T22:21:04Z", "conditions": {}, "rules": [{"type": "deletion"}]}
-DEPLOY = {"deploy_id": "dep-1", "recorded_at": "x", "revision": "45b53d9a2", "services": {"runtime": "45b53d9a2"},
-          "verification": {"result": "passed", "role": "deployer", "at": "x"}, "hold": None}
+# As SquadOps answers (squad-ops 45b53d9a2, DeployHealthResponse).
+DEPLOY = {"deploy_id": "dep_1", "recorded_at": "2026-12-27T05:19:25.639592Z", "revision": "45b53d9a2", "services": {"runtime-api": "45b53d9a2", "caddy": None},
+          "verification": {"result": "matched", "role": "deploy-verifier", "at": "2026-12-27T05:30:00Z"}, "hold": None}
 
 
 def since(epoch):
@@ -117,7 +118,8 @@ def says(code):
     return urllib.error.HTTPError("http://squadops/health/deploy", code, "x", {}, None)
 
 
-NOTHING = {"deploy_id": None, "recorded_at": None, "revision": None, "services": None, "verification": {"result": "none", "role": None, "at": None}, "hold": None}
+UNVERIFIED = {"result": "none", "role": None, "at": None}
+NOTHING = {"deploy_id": None, "recorded_at": None, "revision": None, "services": None, "verification": UNVERIFIED, "hold": None}
 
 
 @pytest.mark.parametrize("answer", [says(404), NOTHING], ids=["a SquadOps from before the record", "one that recorded nothing"])
@@ -127,12 +129,26 @@ def test_a_squadops_without_a_deploy_record_still_names_its_agents(spark, monkey
     assert out["squadops"] == {"deploy": None, "agents": {"max": "45b53d9a2"}} and "squadops" not in out["attention"]
 
 
+@pytest.mark.parametrize("verification", [UNVERIFIED, DEPLOY["verification"], {**DEPLOY["verification"], "result": "not_matched"}], ids=lambda v: v["result"])
+def test_a_deploy_record_is_given_with_what_its_verification_read(spark, monkeypatch, verification):
+    monkeypatch.setattr(type(spark), "web", {**spark.web, "/health/deploy": {**DEPLOY, "verification": verification}})
+    out = spark.record()
+    assert out["squadops"]["deploy"] == {k: v for k, v in {**DEPLOY, "verification": verification}.items() if k != "hold"} and "squadops" not in out["attention"]
+
+
 @pytest.mark.parametrize("answer,why", [
     (says(503), "HTTP 503"), (says(500), "HTTP 500"), (TimeoutError(), "TimeoutError"), (urllib.error.URLError("refused"), "URLError"),
     (http.client.IncompleteRead(b""), "IncompleteRead"), (ValueError(), "ValueError"),
     ({}, "the answer isn't a deploy record"), (None, "the answer isn't a deploy record"), ([DEPLOY], "the answer isn't a deploy record"), ({k: v for k, v in DEPLOY.items() if k != "services"}, "the answer isn't a deploy record"),
-    ({**DEPLOY, "revision": None}, "it is incomplete"), ({**DEPLOY, "services": ["runtime"]}, "it is incomplete"),
+    ({**DEPLOY, "revision": None}, "it is incomplete"), ({**DEPLOY, "services": ["runtime"]}, "it is incomplete"), ({**DEPLOY, "services": {}}, "it is incomplete"),
+    ({**DEPLOY, "services": {"runtime-api": 7}}, "it is incomplete"), ({**DEPLOY, "recorded_at": "yesterday"}, "it is incomplete"),
     ({**NOTHING, "revision": "45b53d9a2"}, "it is incomplete"),
+    ({**NOTHING, "verification": DEPLOY["verification"]}, "it names no deploy, and a verification of one"),
+    ({**NOTHING, "verification": {**UNVERIFIED, "at": DEPLOY["recorded_at"]}}, "it names no deploy, and a verification of one"),
+    *[({**record, "verification": verification}, "it doesn't say whether it was verified")
+      for record in (NOTHING, DEPLOY) for verification in (None, {}, "none", {"result": "none"})],
+    *[({**DEPLOY, "verification": {**DEPLOY["verification"], **change}}, "its verification is incomplete")
+      for change in ({"result": "none"}, {"result": "passed"}, {"result": None}, {"role": None}, {"role": ""}, {"at": None}, {"at": "yesterday"})],
 ], ids=lambda v: v if isinstance(v, str) else type(v).__name__)
 def test_a_deploy_record_that_cannot_be_read_is_not_an_absent_one(spark, monkeypatch, capsys, answer, why):
     monkeypatch.setattr(type(spark), "web", {**spark.web, "/health/deploy": answer})
