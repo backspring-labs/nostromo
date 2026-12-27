@@ -1,0 +1,13 @@
+#!/usr/bin/python3 -I
+"""The entry point of nostromo-work-posts.service: what is new in the work record, posted in Buzz once."""
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
+from runtime.work.client import Failed  # noqa: E402
+from runtime.work.posts import main  # noqa: E402
+
+try:
+    sys.exit(main())
+except Failed as error:
+    sys.exit(f"work-posts: {error}")

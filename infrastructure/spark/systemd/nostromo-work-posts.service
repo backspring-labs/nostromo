@@ -1,0 +1,27 @@
+# The steps of the crew's work items in Buzz (docs/runbooks/work-record.md). No model runs, and nothing is decided.
+#
+# Install:  install-work-record.sh does it, with the work record itself
+
+[Unit]
+Description=Nostromo work posts (what is new in the work record, posted as Mother)
+After=nostromo-work.service network-online.target
+
+[Service]
+Type=oneshot
+User=mother
+Group=nostromo
+ExecStart=/opt/nostromo/current/infrastructure/spark/bin/work-posts
+TimeoutStartSec=300
+StateDirectory=nostromo-work-posts
+StateDirectoryMode=0700
+UMask=0077
+Environment=PYTHONDONTWRITEBYTECODE=1
+NoNewPrivileges=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectSystem=strict
+ProtectHome=read-only
+ProtectKernelTunables=yes
+ProtectControlGroups=yes
+MemoryMax=256M
+TasksMax=32

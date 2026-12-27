@@ -60,6 +60,7 @@ Neither ID is a secret. The key is: never paste it anywhere.
    admitted: ash, brett, dallas, lambert, mother, owner, parker, ripley
    right: nostromo-work-record[bot] can write issues in backspring-labs/nostromo, and nothing else
    nostromo-work: active
+   nostromo-work-posts: every minute
    The key is in /etc/nostromo/work/app-....pem, and /home/.../work-app.pem is deleted. Delete the copy on the Mac as well.
    ```
 
@@ -117,7 +118,21 @@ crewctl work --help                                      # the others
   ```
 
   `lane` is `a` for design and architecture, and `b` for findings and defects. The repository is public, so
-  nothing private goes into an item.
+  nothing private goes into an item. One more field may be there: `"thread"`, the id of the message in
+  `#squadops-dev` that the item came from (64 characters). The item is then followed in that thread.
+
+### Follow it in Buzz
+
+Each item has one thread in `#squadops-dev`. Within about a minute of each step, Mother's account posts there who did
+what, the reason, and whose move is next. No model runs for it. It posts only what GitHub has confirmed.
+
+- **You are mentioned** when an item begins to wait for you: to accept it, or to rule on an edit made by hand.
+- **Nobody of the crew is ever mentioned,** because a mention starts a paid turn. A name or a key that a role wrote
+  into a reason or a title is made harmless first.
+- **A used-up amount** is posted once.
+- **The record is the issue.** What happened while Buzz was away is posted when it is back. If that is too long for one
+  message, the rest follows a minute later. If the program is cut off between posting and noting it, one post comes
+  twice.
 
 ## 4. The budget ledger: `crewctl budget`
 
@@ -168,6 +183,8 @@ too much.
 | `Dallas has no room for another turn this month` | The month's money outside the protected share is spent. The item waits for the next month (in UTC), or the owner changes the figures |
 | `the work record isn't reachable` | `systemctl status nostromo-work` and `journalctl -u nostromo-work -n 50`. The journal names the place of an error, and never what was asked |
 | `GitHub refused the writer's request (HTTP 403)` | The App was suspended, or lost its permission. Ask GitHub what it can do, as below |
+| Nothing comes in Buzz, and `crewctl work show` has the step | `journalctl -u nostromo-work-posts -n 20`. It says what failed, with Buzz's own reason, and tries again every minute. The record doesn't depend on it |
+| An item's thread isn't the one named in its `thread` | Three tries said that `#squadops-dev` has no such message, so the item got a thread of its own |
 | `another work writer is running on this journal` | A second copy was started by hand. Only the service opens the journal |
 
 **To ask GitHub again what the App can do,** run the installer again without its three arguments, from a new
@@ -181,6 +198,8 @@ built, so stop the service and bring it to a session.
 
 - **At once:** `sudo systemctl disable --now nostromo-work`. Nothing else depends on it, and the issues stay. Only
   the owner can: the supervisor's account may restart the service for a deploy, and neither stop nor start it.
+- **Only the posts in Buzz:** `sudo systemctl disable --now nostromo-work-posts.timer`. With `enable --now` they go on
+  from where they stopped.
 - **The App:** the organization's **Settings → Third-party Access → GitHub Apps → Configure**, then **Suspend**.
 - **If the key is lost or leaks:** make a new one as in step 6 of section 1, run section 2 with it, then delete the
   old one on the page where you made it.
@@ -194,3 +213,7 @@ was cut off, and a service that didn't stay up: each time the installation befor
 
 The ledger and `crewctl budget` were run there too, with the real spend record, its installer and its timers, on logs
 made for the trial. Not tried: the monthly comparison with a real bill.
+
+The posts were run there with the real timer and account, and a stand-in for the `buzz` command: Mother's key missing,
+Buzz away, the record away, an item followed in a thread that exists, an edit by hand and a used-up amount. Not tried:
+Buzz itself. What counts as a mention was read in the source of the build that runs here (`cc28660`).

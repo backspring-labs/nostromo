@@ -113,6 +113,17 @@ sleep 3
 systemctl is-active --quiet "$SVC" || back
 echo "$SVC: active"
 
+# Its posts in Buzz. The record doesn't depend on them, so nothing of it is taken back if they fail.
+install -m 644 "$REPO/infrastructure/spark/systemd/nostromo-work-posts.service" "$REPO/infrastructure/spark/systemd/nostromo-work-posts.timer" /etc/systemd/system/
+systemctl daemon-reload
+systemctl enable --now nostromo-work-posts.timer
+if systemctl start nostromo-work-posts.service; then
+  echo "nostromo-work-posts: every minute"
+else
+  journalctl -u nostromo-work-posts -n 5 --no-pager -o cat || true
+  echo "nostromo-work-posts: the first try FAILED, and it is tried again every minute. The work record itself is in use" >&2
+fi
+
 USED="$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))["key_file"])' "$CONFIG")"
 find "$KEYS" -mindepth 1 -maxdepth 1 -name '*.pem' ! -path "$USED" -delete  # an earlier App's or an earlier key
 if [[ $# == 3 ]]; then

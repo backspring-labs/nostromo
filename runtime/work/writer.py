@@ -25,7 +25,7 @@ from .github import SQUADOPS, Away
 
 LABEL = "crew-item"
 CREW = Path(__file__).resolve().parents[2] / "crew"
-READS = {"show", "list"}
+READS = {"show", "list", "history"}
 WRITES = {"open", "move", "assign", "amend", "link", "restore"}
 TEXTS = {"objective": 1200, "scope": 2000, "excluded": 1200, "reservation": 120}
 LISTS = {"acceptance": 12, "validation": 12, "evidence_required": 12, "escalate_when": 12}
@@ -84,7 +84,7 @@ class Writer:
         if command in self.ledger.commands:
             return self.ledger.handle(caller, request)
         if command in READS:
-            return self.show(caller, args) if command == "show" else self.list(args)
+            return self.show(caller, args) if command == "show" else getattr(self, command)(args)
         if command not in WRITES:
             raise Refused("unknown command; the work record takes " + ", ".join(sorted(READS | WRITES)))
         rid, fingerprint = identifier(request.get("request_id")), digest([caller, command, args])
@@ -151,6 +151,22 @@ class Writer:
                 for i, number, blocked in found if i["state"] != "CLOSED" or args.get("state") == "CLOSED"
                 if all(i[k] == v for k, v in args.items())]
 
+    def history(self, args):
+        """An item as GitHub has it, with every confirmed change after the revision that the caller knows."""
+        exact(args, {"item", "after"})
+        row = self.db.execute("SELECT * FROM items WHERE id=?", (identifier(args["item"]),)).fetchone()
+        if row is None or type(args["after"]) is not int:
+            raise Refused("there is no such item, or its opening isn't confirmed" if row is None else "name the last revision that you know")
+        item, changes = json.loads(row["body"]), []
+        for made in self.db.execute("SELECT after,note FROM journal WHERE item=? AND state='done' ORDER BY seq", (item["id"],)):
+            after, note = json.loads(made["after"]), json.loads(made["note"])
+            if after["revision"] > args["after"]:
+                changes.append({"revision": after["revision"], "state": after["state"], **{k: note.get(k) for k in ("by", "said", "reason")}})
+        steps = self.lanes[item["lane"]]["states"].get(item["state"]) or (self.moves(item) if item["state"] == "BLOCKED" else {})
+        return {"item": item, "issue": row["number"], "changes": changes, "blocked_by_an_edit": row["blocked"],
+                "edit": edit(json.loads(row["found"])) if row["blocked"] else None,
+                "waits_for": sorted(self.people(item, {who for step in steps.values() for who in step["by"]}))}
+
     def pending(self, item):
         return self.db.execute("SELECT 1 FROM journal WHERE item=? AND state='pending'", (item,)).fetchone() is not None
 
@@ -183,7 +199,7 @@ class Writer:
 
     def open(self, caller, args):
         fields = {"title", "lane", "squadops_issue", "authorized_by", "accountable", "holder", "reviewers", "acceptor", "class", *TEXTS, *LISTS}
-        exact(args, fields)
+        exact(args, fields, {"thread"})
         planner, args = self.rules["planner"], copy.deepcopy(args)
         if caller not in {planner, "owner"}:
             raise Refused(f"only {planner} or the owner opens an item")
@@ -197,6 +213,8 @@ class Writer:
             raise Refused("the lane is a (design and architecture) or b (findings and defects)")
         if type(args["squadops_issue"]) is not int or args["squadops_issue"] < 1:
             raise Refused("name the SquadOps issue by its number")
+        if "thread" in args and not (isinstance(args["thread"], str) and re.fullmatch(r"[0-9a-f]{64}", args["thread"])):
+            raise Refused("the thread is the id of a Buzz message, 64 characters of 0-9 and a-f")
         text("title", args["title"], 120, lines=False)
         item = {**args, "id": f"NW-{1 + self.db.execute('SELECT count(DISTINCT item) FROM journal').fetchone()[0]}",
                 "state": self.lanes[args["lane"]]["initial"], "held_by": [args["holder"]], "links": [], "revision": 0}
