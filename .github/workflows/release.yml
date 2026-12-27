@@ -1,0 +1,21 @@
+# The second of a release's two checks (docs/specs/nostromo-release-roadmap.md, "Mechanics"), on the tag that the
+# owner pushed. It can't stop a tag that exists: it reports a wrong one. It holds no secrets and only reads.
+name: release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+jobs:
+  completed:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - run: python3 infrastructure/github/bin/check-release.py completed "$GITHUB_REF_NAME"

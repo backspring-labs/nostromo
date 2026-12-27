@@ -46,3 +46,15 @@ infrastructure/github/bin/verify-main-protection.py readback backspring-labs/nos
 **It is the interim control of D-N17 (plan §9.2), not the full one.** It requires no approval, because the
 sessions that write pull requests use the owner's own login, and GitHub doesn't let an author approve
 their own. That login can also change the ruleset. Both end when the sessions have their own identity.
+
+## Release tags
+
+`nostromo/release-tags.json` keeps tags named `v*` to the organization's owner: nobody else may make, move or
+delete one. It is written here first, too. **It isn't applied yet.** The owner applies it before tagging 0.1:
+
+```sh
+gh api -X POST repos/backspring-labs/nostromo/rulesets --input infrastructure/github/rulesets/nostromo/release-tags.json
+```
+
+**It doesn't hold the sessions back while they use the owner's login.** It does once they have their own App
+(D-N17). Until then it holds back every other App that may write to this repository.

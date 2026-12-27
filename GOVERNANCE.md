@@ -24,6 +24,9 @@ Adopted with revision 4 of the [1.0 Commissioning Plan](docs/specs/nostromo-1-0-
     a dedicated App with `issues: write` on this repository and nothing else. Its credential stays
     outside every model session. It performs only the writer's defined transitions, and it is never a
     general GitHub proxy.
+  - **One accepted risk.** ChatGPT's GitHub connector (`chatgpt-codex-connector`) is installed on all of the
+    organization's repositories, and may write contents and workflows. The owner decided on 2026-12-22 to keep that
+    access. On `main` it is held to the ruleset in §3, which asks for passing checks and not for an approval.
 - **Nostromo doesn't reimplement SquadOps.** A capability that belongs in SquadOps is proposed to
   SquadOps, through its own issues, pull requests and review. It isn't built here because that is
   more convenient. Work in SquadOps follows SquadOps's own rules, conventions and protections.
@@ -79,7 +82,7 @@ Where a row's maturity is below *enforced*, the plan step that raises it is name
 | Evaluate it against held-out scenarios | A deterministic custodian holds the scenarios; Dallas is the reviewing identity; no implementing role sees them | Custodian (designed) | Adopted | Plan §2.13 row 10; squad-ops #3534, #3535. Raised before exercise C. |
 | Accept a deliverable | The owner, until graduation sets the delegation's bounds | Owner act | Adopted | Plan §8.2 |
 | Merge to squad-ops `main` | The owner. From graduation, the merge executor, for the delegated classes. | Convention | Adopted | Ripley, Parker and Brett hold `contents: write`, and nothing restricts merging. Raised at N3 (#3538); the executor at N9. |
-| Merge to Nostromo `main` | The owner, or a session the owner approves for that merge | Owner approval in the conversation | Adopted, **interim** | `main` is unprotected, and no separate non-author approval is recorded (D-N17). Not equivalent to a structural control. |
+| Merge to Nostromo `main` | The owner, or a session the owner approves for that merge | Owner approval in the conversation, and a ruleset | The ruleset: verified. The approval: adopted, **interim** | Ruleset 30457462, active since 2026-12-24, lets a change onto `main` only through a pull request, as a merge commit, with the `tests` and `secrets` checks passed. It refuses force-pushes and deletion, and nobody bypasses it. Proved in an isolated repository, and read back live on 2026-12-26 (`verify-main-protection.py`). **It requires no approval:** the sessions use the owner's login, and nobody can approve their own pull request (D-N17). That login can also change the ruleset. Raised when the sessions have their own App (#124). |
 | Deploy SquadOps | A lane today; then the crew, through the broker's deploy command | Deploy route (N6) | Documented | Plan §2.7 |
 | Deploy Nostromo | The owner, or a session on the owner's request | Owner act | Adopted | Plan D-N9 |
 | Rule a Campaign's plan and increment gates | Ripley rules; Dallas independently reviews Ripley's exact decision. The owner approves each Campaign's definition and budget, and any exceptional recovery, by signed Buzz reply. | The broker | Verified for role refusals | Live probes on 2026-10-24: Mother couldn't submit a gate; Ripley, Dallas and Brett couldn't issue Campaign operations; Ripley couldn't submit an unsigned gate decision (`infrastructure/spark/evidence/campaign-control-2026-10-24.md`). Caller spoofing and wrong-role writes are also covered by `tests/test_campaign_broker.py` and `tests/test_campaign_socket.py`. No crew client holds `campaigns:control`. |
