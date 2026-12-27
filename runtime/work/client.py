@@ -39,7 +39,10 @@ def call(request, path=None):
         except OSError as error:
             raise Failed(f"the work record isn't reachable ({error.strerror}); nothing was asked") from None
         try:
-            sock.sendall(json.dumps(request).encode() + b"\n")
+            try:
+                sock.sendall(json.dumps(request).encode() + b"\n")
+            except (BrokenPipeError, ConnectionResetError):
+                pass  # the service refused this caller and hung up before reading: its answer is still there
             with sock.makefile("rb") as stream:
                 answer = json.loads(stream.readline())
         except (OSError, ValueError):
