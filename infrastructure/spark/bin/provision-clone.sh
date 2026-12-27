@@ -54,6 +54,15 @@ fi
 
 if [[ -d "$DEST/.git" ]]; then
   echo "provision-clone: $DEST already exists"
+  # Nothing else brings it up to date. On 2026-12-26 three roles' clones were from 5 October, and git said
+  # nothing about it, because nobody had fetched. Only a clean main is moved: any other checkout is work.
+  git -C "$DEST" fetch --quiet origin main || die "main couldn't be fetched from $(git -C "$DEST" remote get-url origin)"
+  if [[ "$(git -C "$DEST" rev-parse --abbrev-ref HEAD)" == main && -z "$(git -C "$DEST" status --porcelain)" ]]; then
+    git -C "$DEST" merge --quiet --ff-only FETCH_HEAD || die "$DEST's main has commits of its own"
+  else
+    behind="$(git -C "$DEST" rev-list --count HEAD..FETCH_HEAD)"
+    [[ "$behind" == 0 ]] || echo "provision-clone: THIS CHECKOUT IS BEHIND: it lacks $behind commit(s) of main, and it isn't a clean main, so it stays as it is"
+  fi
 else
   install -d -m 700 "$(dirname "$DEST")"
   echo "provision-clone: cloning $UPSTREAM → $DEST"
@@ -99,6 +108,12 @@ if [[ "${NOSTROMO_SKIP_VENV:-}" == "" ]]; then
   for tool in ruff pytest; do
     [[ -x ".venv/bin/$tool" ]] || die "$tool missing after install — the checkout cannot verify anything"
   done
+  # Lune runs squad-ops's Luau tests; without it they skip or fail. squad-ops's own installer pins it by
+  # digest. Into the venv, because that is on PATH whenever the tests run; ~/.local/bin is on no role's.
+  [[ -f scripts/dev/install_lune.py ]] \
+    || die "this checkout is older than squad-ops's Lune installer — bring main up to date, then run this again"
+  .venv/bin/python scripts/dev/install_lune.py --dest "$PWD/.venv/bin" 2>/dev/null \
+    || die "Lune install failed: .venv/bin/python scripts/dev/install_lune.py --dest .venv/bin says why"
 fi
 
 cat <<INFO
@@ -109,6 +124,7 @@ provision-clone: $ROLE
   branch      $(git rev-parse --abbrev-ref HEAD) @ $(git log --oneline -1)
   commits as  $(git config user.name) <$(git config user.email)>
   python      $([[ -x .venv/bin/python ]] && .venv/bin/python --version || echo "no venv")
+  lune        $([[ -x .venv/bin/lune ]] && .venv/bin/lune --version || echo "none")
   size        $(du -sh "$DEST" | cut -f1)
 
 INFO

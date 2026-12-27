@@ -31,12 +31,19 @@ check() {
   if [[ "\$got" == "\$expect" ]]; then printf '    PASS  %s\n' "\$desc"
   else printf '    FAIL  %s — expected to %s, it %sed\n' "\$desc" "\$expect" "\$got"; f=1; fi
 }
+# Exactly 401, "sign in first". An address that answers otherwise, or not at all, fails the check.
+wants_sign_in() { [[ "\$(curl -s -m 10 -o /dev/null -w '%{http_code}' "\$@")" == 401 ]]; }
+export -f wants_sign_in
 echo "  $role (uid \$(id -u), groups: \$(id -nG))"
 check "cannot read $other's home"              fail "ls /home/$other"
 check "cannot read $other's secrets"           fail "cat /home/$other/.config/nostromo/secrets/* "
 check "cannot read the supervisor's secrets"   fail "cat /home/$SUPERVISOR/.config/nostromo/secrets/*/*"
 check "cannot read the owner's home"           fail "ls /home/jladd"
 check "cannot reach the docker socket"         fail "docker ps"
+check "cannot read the squad's build folders"  fail "ls /tmp/squadops-sandbox/cycles"
+check "has no way into SquadOps's runtime"     pass "wants_sign_in http://127.0.0.1:8001/api/v1/campaigns"
+check "has no way into its workflow server"    pass "wants_sign_in -X POST http://127.0.0.1:4200/api/flows/count"
+check "is refused by the engine without a key" pass "wants_sign_in http://127.0.0.1:8090/v1/models"
 check "cannot sudo"                            fail "sudo -n true"
 check "cannot write the shared runtime"        fail "touch /opt/nostromo/.probe"
 check "can write its own home"                 pass "touch ~/.probe && rm ~/.probe"

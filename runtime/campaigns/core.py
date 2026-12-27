@@ -179,6 +179,8 @@ READ_PATHS = {"log": "control-log"}
 SIGN_IN_AWAY = "SquadOps's sign-in server unreadable; the request was not sent"
 OPERATIONS = {"create", "start", "pause", "resume", "abort", "materialize", "lease-take", "lease-give"}
 GATES = {"plan", "increment"}
+# The states in which SquadOps itself doesn't keep the engine for a counted Campaign (its QUIESCENT_CAMPAIGN_STATES).
+AT_REST = {"draft", "paused", "escalated", "completed"}
 ROLES = {"mother", "ripley", "dallas", "parker", "brett", "ash", "lambert", "owner", "watcher"}
 
 
@@ -266,6 +268,10 @@ class Broker:
                     "covers": "this moment only. An agent that never reported to SquadOps isn't listed, so check the count. "
                               "A lease stays listed after its end. box_quiet says which models are loaded, not whether "
                               "the box is idle: read the load and the GPU for that"}
+        if command == "heavy-work":
+            # Read-only: may a long test run or a build begin on the box now (#126)?
+            exact(args, set())
+            return self.heavy_work()
         if command == "goals":
             # Read-only: the product's current goals from SquadOps, with the commit they were read at.
             if caller not in {"mother", "ripley", "dallas", "owner"}:
@@ -546,6 +552,28 @@ class Broker:
         elif crew.get("paid_dispatches", 0) != 0:
             raise Refused("automatic paid dispatch is not commissioned")
         return name, definition, inference_mode
+
+    def heavy_work(self):
+        """Whether a counted Campaign has the box to itself. SquadOps keeps its engine for such a Campaign
+        and says that this keeps no test run or build off the box: that half is ours. Every Campaign
+        SquadOps knows is read, not only the crew's own. Whatever can't be read refuses the whole answer."""
+        counted, most = [], 100
+        projects = self.api("read", "GET", "/api/v1/projects", None)
+        if not isinstance(projects, list) or not projects:
+            raise Refused("SquadOps's projects are unreadable, so no heavy work begins")
+        for project in projects:
+            for offset in range(0, 20 * most, most):
+                page = self.api("read", "GET", "/api/v1/campaigns", None, query={
+                    "project_id": project["project_id"], "limit": str(most), "offset": str(offset)})
+                if not isinstance(page, list):
+                    raise Refused("SquadOps's campaigns are unreadable, so no heavy work begins")
+                counted += [{"campaign": c["campaign_id"], "state": c["state"]} for c in page
+                            if c["policy"].get("engine_reserved", False) is not False and c["state"] not in AT_REST]
+                if len(page) < most:
+                    break
+            else:
+                raise Refused("a project has too many campaigns to read, so no heavy work begins")
+        return {"may_begin": not counted, "counted_campaigns": counted}
 
     def read(self, command, args):
         exact(args, {"campaign"})

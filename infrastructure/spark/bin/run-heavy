@@ -1,0 +1,50 @@
+#!/usr/bin/env bash
+# Run a long test run or a build on the Spark, unless a counted Campaign has the box. Runs AS a role,
+# from its clone (docs/runbooks/workspace.md).
+#
+#   run-heavy <command> [argument ...]
+#
+# SquadOps keeps its engine for a counted Campaign, and says that this keeps no test run or build off
+# the box (its CAMPAIGN_RUNBOOK.md, SIP-0109 §24fv). So a new one waits. One that runs is never killed.
+#
+# Exit 75: nothing was started, because a counted Campaign runs or that can't be read. Try again later.
+# Otherwise the exit code is the command's own.
+set -uo pipefail
+
+say() { echo "run-heavy: $*" >&2; }
+[[ $# -gt 0 ]] || { say "usage: run-heavy <command> [argument ...]"; exit 64; }
+
+# Only the exact answer lets it begin. No answer, or one in another shape, is no permission.
+answer="$(campaignctl heavy-work --args - <<<'{}' 2>&1)"
+if ! told="$(python3 -c '
+import json, sys
+try:
+    answer = json.loads(sys.argv[1])
+    result = answer["result"]
+    if answer["ok"] is True and result["may_begin"] is True:
+        sys.exit(0)
+    print("a counted Campaign has the box: " + ", ".join(c["campaign"] + " (" + c["state"] + ")" for c in result["counted_campaigns"]))
+except (ValueError, KeyError, TypeError):
+    print("whether a counted Campaign runs can not be read: " + " ".join(sys.argv[1].split())[:300])
+sys.exit(1)' "$answer")"; then
+  say "${told:-whether a counted Campaign runs can not be read}"
+  say "nothing was started. Say in your thread that this waits, and try again later."
+  exit 75
+fi
+
+# A result belongs to one commit, and a stale one proves little: say which commit this is, and what of
+# main it lacks. Neither stops the run.
+if head="$(git rev-parse --short=12 HEAD 2>/dev/null)"; then
+  say "at $head$([[ -z "$(git status --porcelain 2>/dev/null)" ]] || echo ", with uncommitted changes")"
+  if timeout 60 git fetch --quiet origin main 2>/dev/null; then
+    behind="$(git rev-list --count HEAD..FETCH_HEAD)"
+    [[ "$behind" == 0 ]] || say "THIS CHECKOUT IS BEHIND: it lacks $behind commit(s) of main"
+  else
+    say "main couldn't be fetched, so this checkout may be behind it"
+  fi
+fi
+
+# The run shares its memory limit with the role's own program. If the limit is reached, the kernel
+# should end the run, not the role.
+{ echo 500 > /proc/self/oom_score_adj; } 2>/dev/null || true
+exec "$@"
