@@ -1,9 +1,11 @@
 """What an exercise's attempt ran on, in one document (plan §6, issue #101)."""
 import hashlib
+import http.client
 import json
 import os
 import runpy
 import time
+import urllib.error
 from pathlib import Path
 
 import pytest
@@ -60,6 +62,7 @@ def spark(tmp_path):
             tool["record"].__globals__.update(HOME=tmp_path, fetched=fetched, crewctl=lambda _release, what:
                                               {"crew": list(self.crew.values())} if what == "status" else {"roles": self.spend})
             return tool["record"](dict(held_out), NOW)
+    Spark.tool = tool
     return Spark()
 
 
@@ -110,10 +113,35 @@ def test_what_cannot_be_read_is_said_and_stops_nothing_else(spark, monkeypatch, 
     assert out["attention"] == sorted(["guarded_paths", part], key=list(out).index) and set(out[part]) == {"unread"} and out[part]["unread"]
 
 
-def test_a_squadops_without_a_deploy_record_still_names_its_agents(spark, monkeypatch):
-    monkeypatch.setattr(type(spark), "web", {**spark.web, "/health/deploy": OSError()})
+def says(code):
+    return urllib.error.HTTPError("http://squadops/health/deploy", code, "x", {}, None)
+
+
+NOTHING = {"deploy_id": None, "recorded_at": None, "revision": None, "services": None, "verification": {"result": "none", "role": None, "at": None}, "hold": None}
+
+
+@pytest.mark.parametrize("answer", [says(404), NOTHING], ids=["a SquadOps from before the record", "one that recorded nothing"])
+def test_a_squadops_without_a_deploy_record_still_names_its_agents(spark, monkeypatch, answer):
+    monkeypatch.setattr(type(spark), "web", {**spark.web, "/health/deploy": answer})
     out = spark.record()
     assert out["squadops"] == {"deploy": None, "agents": {"max": "45b53d9a2"}} and "squadops" not in out["attention"]
+
+
+@pytest.mark.parametrize("answer,why", [
+    (says(503), "HTTP 503"), (says(500), "HTTP 500"), (TimeoutError(), "TimeoutError"), (urllib.error.URLError("refused"), "URLError"),
+    (http.client.IncompleteRead(b""), "IncompleteRead"), (ValueError(), "ValueError"),
+    ({}, "the answer isn't a deploy record"), (None, "the answer isn't a deploy record"), ([DEPLOY], "the answer isn't a deploy record"), ({k: v for k, v in DEPLOY.items() if k != "services"}, "the answer isn't a deploy record"),
+    ({**DEPLOY, "revision": None}, "it is incomplete"), ({**DEPLOY, "services": ["runtime"]}, "it is incomplete"),
+    ({**NOTHING, "revision": "45b53d9a2"}, "it is incomplete"),
+], ids=lambda v: v if isinstance(v, str) else type(v).__name__)
+def test_a_deploy_record_that_cannot_be_read_is_not_an_absent_one(spark, monkeypatch, capsys, answer, why):
+    monkeypatch.setattr(type(spark), "web", {**spark.web, "/health/deploy": answer})
+    out = spark.record()
+    assert out["squadops"] == {"agents": {"max": "45b53d9a2"}, "unread": f"its deploy record: {why}"}
+    assert out["attention"] == ["squadops", "guarded_paths"]
+    spark.tool["main"].__globals__.update(record=lambda _held_out: out)
+    monkeypatch.setattr("sys.argv", ["attempt-record"])
+    assert spark.tool["main"]() == 1 and f"squadops: its deploy record: {why}" in capsys.readouterr().err
 
 
 @pytest.mark.parametrize("text", ["s1", "s1=abc", "=" + "a" * 64, "a b=" + "a" * 64, "s1=" + "A" * 64])

@@ -7,9 +7,9 @@ Run it on the Spark, as nostromo, when an attempt opens and again when it closes
 the attempt's entry in the handover record: if they differ in anything but the times and the spending, the
 attempt didn't run on one configuration.
 
-It only reads, and it prints no secret. A part that it can't read says so (`unread`), and one that isn't as
-it should be says that beside what was found (`wrong`): another build than the recorded one, say, or a role
-that still runs an earlier release. Both are listed under `attention`, and the exit code is then 1.
+It only reads, and it prints no secret. A part that it can't read, or not all of, says so (`unread`), and one
+that isn't as it should be says that beside what was found (`wrong`): another build than the recorded one, say,
+or a role that still runs an earlier release. Both are listed under `attention`, and the exit code is then 1.
 """
 import argparse
 import datetime
@@ -20,6 +20,7 @@ import re
 import subprocess
 import sys
 import time
+import urllib.error
 import urllib.request
 from pathlib import Path
 from zoneinfo import ZoneInfo
@@ -79,11 +80,30 @@ def squadops(**_):
     if not agents:
         raise Unread("SquadOps names no agent")
     try:
-        deploy = fetched(SQUADOPS + "/health/deploy")
-        deploy = {k: deploy[k] for k in ("deploy_id", "recorded_at", "revision", "services", "verification")}
-    except (OSError, ValueError, KeyError):
-        deploy = None  # before squad-ops #3532 there is no such record
-    return {"deploy": deploy, "agents": agents}
+        return {"deploy": deploy_record(), "agents": agents}
+    except Unread as error:
+        return {"agents": agents, "unread": f"its deploy record: {error}"}
+
+
+def deploy_record():
+    """None only if SquadOps says that nothing was recorded, or is older than the record (squad-ops #3532) and has
+    no such page. No answer, or one that isn't understood, says nothing of the deploy, and that isn't the same."""
+    try:
+        told = fetched(SQUADOPS + "/health/deploy")
+    except urllib.error.HTTPError as error:
+        if error.code == 404:
+            return None
+        raise Unread(f"HTTP {error.code}") from None
+    except Exception as error:
+        raise Unread(type(error).__name__) from None
+    kinds = {"deploy_id": str, "recorded_at": str, "revision": str, "services": dict, "verification": dict}
+    if not isinstance(told, dict) or not set(kinds) <= set(told):
+        raise Unread("the answer isn't a deploy record")
+    if all(told[k] is None for k in ("deploy_id", "recorded_at", "revision", "services")):
+        return None
+    if not all(told[k] and isinstance(told[k], kind) for k, kind in kinds.items()):
+        raise Unread("it is incomplete")
+    return {k: told[k] for k in kinds}
 
 
 def buzz(**_):
