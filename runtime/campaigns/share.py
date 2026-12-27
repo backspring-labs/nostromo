@@ -63,9 +63,8 @@ def split(calls):
 def told(role, job):
     """What the call cost, if its answer said all that it used."""
     try:
-        usage = json.loads(job["usage"])
-        call = checked(observed({"model": MODELS[role], "usage": usage}))
-        if {"input_tokens", "output_tokens"} <= set(usage) and call["input"] and call["output"]:
+        call = checked(observed({"model": MODELS[role], "usage": json.loads(job["usage"])}))
+        if call["whole"]:
             return math.ceil(cost(call, PRICES[MODELS[role]]) * 1_000_000)
     except (Refused, TypeError, ValueError, KeyError, AttributeError):
         pass
@@ -104,7 +103,7 @@ class Share:
         coming = 0
         for job in self.jobs(role):
             usd, whole = recorded["reviews"].get(job["id"], (0, False))
-            if not whole or job["usage"] and told(role, job) is None:  # not recorded yet, or without all that it used
+            if not whole:  # not recorded yet, or without all that it used
                 coming += max(came_to(role, job) - micro(usd), 0)
         return micro(its["amount_usd"] - its.get("recovery_usd", 0) - recorded["usd"]) - coming
 

@@ -3,6 +3,7 @@ from .core import Refused
 
 
 def observed(record):
+    """What is missing counts as nothing, so `whole` says whether the answer gave both what went in and what came out."""
     model, u = record["model"], record["usage"]
     if model == "gpt-5.6-sol":
         result = {"model": model, "input": u.get("input_tokens", 0),
@@ -23,4 +24,5 @@ def observed(record):
     for name in ("input", "cached", "write5", "write1h", "output", "reasoning"):
         if type(result[name]) is not int or result[name] < 0:
             raise Refused("invalid observed token count")
+    result["whole"] = {"input_tokens", "output_tokens"} <= set(u) and result["input"] > 0 and result["output"] > 0
     return result

@@ -60,7 +60,7 @@ class Budget(Work):
         self.calls += 1
         db = sr.connect(self.spend / role / "calls.sqlite3")
         with db:
-            db.execute("INSERT INTO calls VALUES(?,?,?,'m',0,0,0,0,0,0,NULL,NULL,?,NULL)", (f"k{self.calls}", self.clock if when is None else when, kind, usd))
+            db.execute("INSERT INTO calls VALUES(?,?,?,'m',0,0,0,0,0,0,NULL,NULL,NULL,?,NULL)", (f"k{self.calls}", self.clock if when is None else when, kind, usd))
         db.close()
 
     def later(self, seconds=60):

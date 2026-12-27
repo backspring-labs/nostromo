@@ -394,7 +394,7 @@ def test_nothing_that_was_said_is_kept(crew):
     crew.record("ripley")
     assert b"private words" not in (crew.state / "ripley/calls.sqlite3").read_bytes()
     columns = [c[1] for c in sqlite3.connect(crew.state / "ripley/calls.sqlite3").execute("PRAGMA table_info(calls)")]
-    assert columns == ["key", "at", "kind", "model", "input", "cached", "write5", "write1h", "output", "reasoning", "geo", "speed", "usd", "price"]
+    assert columns == ["key", "at", "kind", "model", "input", "cached", "write5", "write1h", "output", "reasoning", "geo", "speed", "whole", "usd", "price"]
 
 
 @pytest.mark.parametrize("call,price,want", [

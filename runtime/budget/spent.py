@@ -39,7 +39,7 @@ def spent(role, now, state=None, reviews=False):
             failure = db.execute("SELECT at, why FROM failure").fetchone()
             if reviews:
                 row["reviews"] = {key.partition(":")[2]: (usd, bool(whole)) for key, usd, whole in db.execute(
-                    "SELECT key, COALESCE(usd,0), input>0 AND output>0 FROM calls WHERE kind='review'")}
+                    "SELECT key, COALESCE(usd,0), whole FROM calls WHERE kind='review'")}
         finally:
             db.close()
     except sqlite3.Error as error:

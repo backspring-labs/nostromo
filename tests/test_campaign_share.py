@@ -1,6 +1,7 @@
 """The month's money for Campaigns (runtime/campaigns/share.py), at the real broker and over a real spend record.
 
 The clock stands at 25 October 2026. Money is in millionths of a dollar."""
+import contextlib
 import importlib.machinery
 import importlib.util
 import json
@@ -20,7 +21,7 @@ from runtime.campaigns import share
 from runtime.campaigns.core import Refused, Store, canonical
 from runtime.campaigns.review import reservation_microusd, timestamp
 from runtime.campaigns.share import FIRST, Share, split
-from runtime.campaigns.worker import run
+from runtime.campaigns.worker import WorkerFailure, run
 
 ROOT = Path(__file__).resolve().parents[1]
 _loader = importlib.machinery.SourceFileLoader("spend_record_for_share", str(ROOT / "infrastructure/spark/bin/spend-record"))
@@ -56,7 +57,7 @@ class Record:
     def spends(self, role, usd, review=None):
         """A turn, or the review that this job was."""
         self.calls += 1
-        self.do(role, "INSERT INTO calls VALUES(?,?,?,'m',10000,0,0,0,1000,0,NULL,NULL,?,NULL)",
+        self.do(role, "INSERT INTO calls VALUES(?,?,?,'m',10000,0,0,0,1000,0,NULL,NULL,1,?,NULL)",
                 (f"review:{review}" if review else f"k{self.calls}", NOW - 60, "review" if review else "turn", usd))
 
 
@@ -215,34 +216,42 @@ def test_a_call_counts_once_in_the_month_before_and_after_it_is_recorded(world, 
     assert month("ripley") == 21 * DOLLAR - COST["ripley"] - 310_000
 
 
-def answers(broker, record, home, role, result, usage):
-    """The role's worker makes its call and keeps the answer, and then spend-record reads that."""
+def answers(broker, record, home, role, result, usage, published=True):
+    """The role's worker makes its call and keeps the answer, and then spend-record reads that. If Buzz doesn't take
+    the answer, the broker never learns what it used."""
     kept = home / ".local/state/nostromo-reviews"
     kept.mkdir(parents=True)
 
     def persist(jid, answer):
         (kept / f"{jid}.json").write_text(canonical(answer))
         os.utime(kept / f"{jid}.json", (NOW, NOW))
-    run(role, lambda request: broker.handle(role, request), lambda *_: (result, usage), proof, persist)
+
+    def refused(*_):
+        raise WorkerFailure("buzz_publication", "BuzzRelayError")
+    with contextlib.nullcontext() if published else pytest.raises(WorkerFailure):
+        run(role, lambda request: broker.handle(role, request), lambda *_: (result, usage), proof if published else refused, persist)
     before = Share(broker.store.db, NOW).month(role)
     assert sr.record(role, home, NOW, record.folder) == 1
     return before, Share(broker.store.db, NOW).month(role)
 
 
-@pytest.mark.parametrize("role", ["ripley", "dallas"])
-@pytest.mark.parametrize("usage,whole", [({}, False), ({"output_tokens": 1000}, False), ({"input_tokens": 10000}, False),
-                                         ({"input_tokens": 0, "output_tokens": 1000}, False), (USAGE["ripley"], True)],
-                         ids=["nothing", "output alone", "input alone", "no input", "all of it"])
-def test_an_answer_that_does_not_say_all_that_it_used_keeps_its_reservation_when_it_is_recorded(world, record, tmp_path, role, usage, whole):
+CACHED = {"cache_read_input_tokens": 10000, "output_tokens": 1000}  # Dallas's: what was read from the cache, and not what was new
+
+
+@pytest.mark.parametrize("published", [True, False], ids=["published", "not published"])
+@pytest.mark.parametrize("role,usage,whole", [
+    *[(role, usage, False) for role in ("ripley", "dallas") for usage in ({}, {"output_tokens": 1000}, {"input_tokens": 10000}, {"input_tokens": 0, "output_tokens": 1000})],
+    ("ripley", {"input_tokens_details": {"cached_tokens": 10000}, "output_tokens": 1000}, False), ("dallas", CACHED, False),
+    ("dallas", {**CACHED, "input_tokens": 0}, True), ("ripley", USAGE["ripley"], True), ("dallas", USAGE["dallas"], True)])
+def test_an_answer_that_does_not_say_all_that_it_used_keeps_its_reservation_when_it_is_recorded(world, record, tmp_path, role, usage, whole, published):
     broker, api, store = world
     step = "decision" if role == "ripley" else "review"
     to(broker, api, step)
-    if role == "dallas" and usage.get("input_tokens") == 0:
-        usage = {"cache_read_input_tokens": 10000, "output_tokens": 1000}  # what was read from the cache, and not what was new
     room = Share(store.db, NOW).month(role)
-    before, after = answers(broker, record, tmp_path / "home", role, DECISION if role == "ripley" else REVIEW, usage)
-    assert room - before == (COST[role] if whole else size(store, step))
-    assert after == pytest.approx(before, abs=1)
+    before, after = answers(broker, record, tmp_path / "home", role, DECISION if role == "ripley" else REVIEW, usage, published)
+    cost = 22_000 if "cache_read_input_tokens" in usage else COST[role]
+    assert room - before == (cost if whole and published else size(store, step))
+    assert room - after == pytest.approx(cost if whole else size(store, step), abs=1)
 
 
 @pytest.mark.parametrize("usage,goes_on", [({}, False), ({"output_tokens": 1000}, False), (USAGE["ripley"], True)], ids=["nothing", "output alone", "all of it"])
@@ -255,6 +264,20 @@ def test_no_check_is_let_go_on_money_that_an_unknown_cost_may_have_used(world, r
     assert (rpc(broker, "dallas", "review-claim") is not None) == goes_on
     if not goes_on:
         assert "Ripley has $0.56 left of the whole month and the next step can need $0.75" in store.db.execute("SELECT reason FROM automation").fetchone()[0]
+
+
+@pytest.mark.parametrize("usage,admitted", [(CACHED, False), (USAGE["dallas"], True)], ids=["cached input alone", "all of it"])
+def test_no_campaign_starts_on_money_that_an_unpublished_check_may_have_used(world, record, tmp_path, usage, admitted):
+    """The outside review's third case of 27 December 2026: $23.40 of other spending, and a check that Buzz didn't take."""
+    broker, api, store = world
+    to(broker, api, "review")
+    record.spends("dallas", 23.40)
+    answers(broker, record, tmp_path / "home", "dallas", REVIEW, usage, published=False)
+    if admitted:
+        assert Share(store.db, NOW).admits(6) == 6
+    else:
+        with pytest.raises(Refused, match=r"^Dallas has \$1\.2\d left for campaigns this month, .* can need \$1\.50$"):
+            Share(store.db, NOW).admits(6)
 
 
 def test_a_call_that_is_recorded_during_the_reading_still_counts(world, record, monkeypatch):
@@ -273,7 +296,7 @@ def test_a_call_that_is_recorded_during_the_reading_still_counts(world, record, 
                 other = connect(record.folder / "ripley/calls.sqlite3", timeout=0)
                 try:
                     with other:
-                        other.execute("INSERT INTO calls VALUES('review:job_other_0',?,'review','m',10000,0,0,0,1000,0,NULL,NULL,0.08,NULL)", (NOW,))
+                        other.execute("INSERT INTO calls VALUES('review:job_other_0',?,'review','m',10000,0,0,0,1000,0,NULL,NULL,1,0.08,NULL)", (NOW,))
                 except sqlite3.OperationalError:
                     pass  # it waits until the reader is done
                 other.close()
