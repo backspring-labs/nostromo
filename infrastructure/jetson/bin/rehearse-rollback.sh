@@ -57,8 +57,8 @@ dc() {
     -f "$T/compose.yml" -f "$T/compose.nostromo.yml" -f "$T/compose.rehearsal.yml" "$@"
 }
 cleanup() {
+  docker rm -f -v "$P-front" >/dev/null 2>&1 || true  # first: Compose can't remove a network that it is still in
   dc down -v --remove-orphans >/dev/null 2>&1 || true
-  docker rm -f "$P-front" >/dev/null 2>&1 || true
   rm -rf "$T"
 }
 trap cleanup EXIT
