@@ -199,7 +199,8 @@ def expired(item, event):
     """The owner's "approve" that couldn't be used in time. Said once, as a hint is."""
     return {"id": "expired-" + event["id"], "phase": "hint", "channel": item["channel"], "thread": item["thread"],
             "content": "I couldn't act on your **approve** within ten minutes, so it no longer counts. Nothing was launched. "
-                       "The usual reason is that SquadOps was away. To go ahead, reply **approve** to the card again.",
+                       "The usual reason is that SquadOps was away, or that this month's money for campaigns isn't enough. "
+                       "To go ahead, reply **approve** to the card again.",
             "mention_owner": True}
 
 

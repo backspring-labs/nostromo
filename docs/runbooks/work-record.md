@@ -147,7 +147,7 @@ crewctl budget release NB-4 --reason "..."
   the review by Dallas included. The answer names the reservation, and the item carries that name.
 - **There is room only for what is left** after this month's spending, Campaigns' protected share, the recovery
   allowance, the open reservations, and one turn that goes to its limit. The figures are in `crew/budgets.yaml` and
-  `crew/manifest.yaml`. They are the owner's.
+  `crew/manifest.yaml`. They are the owner's. Campaigns stay within their share in turn: the broker sees to that.
 - **At every step that spends, the ledger is asked again.** When an amount is used up, the item stops, and its holder
   asks Ripley or the owner, who can `add` to it. It can always be blocked or dropped.
 - **An escalation waits for Ripley, so Ripley needs an amount too** before the item goes back to `INVESTIGATING`. It

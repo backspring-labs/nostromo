@@ -329,8 +329,12 @@ applies to her next turn. Validate with fault tests before attempting another lo
 
 ## Bounded review opt-in
 
-Before commissioning, verify the provider projects have enough remaining headroom within the
-monthly owner budget. The role keys cannot read provider billing administration; local usage
+The broker starts a Campaign only if this month's money for Campaigns covers its first increment, and
+pauses it for you when that money, or the role's whole month, is used up
+([the harness](../campaign-execution-harness.md), "The month's share"). `crewctl budget` shows the month. The
+spend record has to be installed and current (`install-spend-record.sh`, [deployment.md](deployment.md)). Without
+it no Campaign starts, and a running one is paused after ten minutes.
+The role keys cannot read provider billing administration; local usage
 reports are estimates, not proof of remaining credits. No claim here extends to unrelated
 manual harness usage on the same provider project.
 

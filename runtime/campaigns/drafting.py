@@ -180,6 +180,7 @@ def campaign_number(store, project_id):
 def draft(broker, args, now=None):
     from .automation import MAX_ALLOWANCE_MICROUSD
     from .review import price_basis, reservation_microusd
+    from .share import Share
     now = time.time() if now is None else now
     exact(args, {"project", "goal", "thread", "goals_commit"}, {"size", "hours"})
     identifier(args["thread"])
@@ -243,17 +244,19 @@ def draft(broker, args, now=None):
     broker.check_definition(approval, allowance=allowance)
     # SquadOps's own check too, so that the owner is never shown a card that can't be launched.
     broker.squadops_check(name, definition)
+    # Nor one that this month's money can't start.
+    paid = Share(broker.store.db, now).admits(reviews)
     card = render_card(registered, approval, allowance, campaign_number(broker.store, registered["project_id"]),
                        goal["title"].strip(), hours, items[increments:], source,
-                       covered=cap // reservation_microusd(now), doubled=bool(price_basis(now)))
+                       covered=cap // reservation_microusd(now), doubled=bool(price_basis(now)), paid=paid)
     return {"card": card, "approval": approval, "allowance": allowance}
 
 
-def render_card(registered, approval, allowance, number, title, hours, left_out, source, covered, doubled):
+def render_card(registered, approval, allowance, number, title, hours, left_out, source, covered, doubled, paid):
     """The proposal the owner reads and approves. A pure function of what it describes, so that
     approval-by-reply can re-render it and check the signed card says exactly this. `covered` is how many
-    reviews the allowance pays for if each has the largest size, and `doubled` whether each reserves
-    twice its price."""
+    reviews the allowance pays for if each has the largest size, `paid` how many this month's money for
+    Campaigns does, and `doubled` whether each reserves twice its price."""
     objective = approval["definition"]["objective"]
     cutoff = datetime.strptime(approval["definition"]["crew"]["automation"]["not_after"],
                                "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc).timestamp()
@@ -266,6 +269,9 @@ def render_card(registered, approval, allowance, number, title, hours, left_out,
              + (f" That is the most an allowance may be, and it's sure to cover only {covered} of them. If it runs out, "
                 "no more reviews are made and the campaign stops for you." if covered < allowance["max_dispatches"] else "")
              + (" Each review is held at twice its price, because a model's price is due for a new check." if doubled else ""),
+             *([f"- **This month's money for campaigns** is sure to cover {paid} of those reviews. A review usually costs far less "
+                "than what is held for it. If the money runs out, no more reviews are made and the campaign stops for you."]
+               if paid < min(covered, allowance["max_dispatches"]) else []),
              f"- **Scope:** {shown(', '.join(objective['allowed_scope']))}.",
              f"- **Goals:** from {shown(source['path'])} at {source['commit'][:7]}.",
              f"- **Time:** runs for up to {hours:g} hours once started. Approve it by {et(cutoff - hours * 3600)}.",

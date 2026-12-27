@@ -3,7 +3,8 @@
 version: 1
 
 # What the budget ledger (runtime/budget/ledger.py) keeps out of the reach of engineering items, each month:
-#   protected_usd  for the rulings, reviews and closing analyses of Campaigns
+#   protected_usd  for the rulings, reviews and closing analyses of Campaigns, which get this much and no more
+#                  (runtime/campaigns/share.py)
 #   recovery_usd   the one allowance for supervision, a safe stop and recovery
 # It also keeps one whole turn free for each role: max_turn_usd in manifest.yaml.
 

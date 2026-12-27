@@ -269,7 +269,7 @@ def test_the_card_states_its_terms_first_and_shows_goal_text_as_written(world):
     lines = card.splitlines()
     assert "tags \\*and\\* \\[ratings\\](x)" in lines[0]
     assert lines[-3].startswith("**Goal:** ")
-    assert lines[2].startswith("- **Reviews:**") and lines[3].startswith("- **Scope:**")
+    assert lines[2].startswith("- **Reviews:**") and lines[3].startswith("- **This month's money") and lines[4].startswith("- **Scope:**")
 
 
 def test_superseded_earlier_says_whether_a_card_was_replaced(world):

@@ -112,7 +112,9 @@ class Launches:
         crew = approved["definition"].get("crew", {})
         if crew.get("automation"):
             from .automation import Automation
+            from .share import Share
             Automation(self.b).validate_spec(crew["automation"], crew)
+            Share(self.db, self.now).admits(crew["paid_dispatches"])
             deadline = min(deadline, timestamp(crew["automation"]["not_after"]))
         if deadline <= self.now + NOTICE_LEASE_SECONDS:
             raise Refused("insufficient approved time to complete launch")

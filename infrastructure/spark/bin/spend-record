@@ -13,7 +13,8 @@ How. nostromo-spend@<role>.timer runs it as the role every five minutes, because
 closed to everyone else. It writes token counts, times and dollars to
 /opt/nostromo/state/spend/<role>/calls.sqlite3, and nothing that was said. A call is kept once however
 often its log is read. The price that held when it was first read is kept with it, and still holds when
-the log later has more of the call's tokens.
+the log later has more of the call's tokens. A Campaign's review is also kept with whether its answer gave
+both of its token counts (`whole`): without them its dollars are too low, and its reservation has to stay.
 
 What it isn't. It stops nothing and reserves nothing: that is the rest of the ledger (issue #115). It
 is an estimate at the prices in crew/prices.yaml, not the provider's bill, and a role could change its
@@ -81,7 +82,8 @@ def found(agent, home, since, now):
 def connect(path):
     db = sqlite3.connect(path)
     db.execute(f"""CREATE TABLE IF NOT EXISTS calls(key TEXT PRIMARY KEY, at REAL NOT NULL, kind TEXT NOT NULL,
-        model TEXT NOT NULL, {', '.join(f'{t} INTEGER NOT NULL' for t in TOKENS)}, geo TEXT, speed TEXT, usd REAL, price TEXT)""")
+        model TEXT NOT NULL, {', '.join(f'{t} INTEGER NOT NULL' for t in TOKENS)}, geo TEXT, speed TEXT, whole INTEGER,
+        usd REAL, price TEXT)""")
     db.execute("CREATE TABLE IF NOT EXISTS reading(one INTEGER PRIMARY KEY CHECK(one=1), at REAL NOT NULL)")
     db.execute("CREATE TABLE IF NOT EXISTS failure(one INTEGER PRIMARY KEY CHECK(one=1), at REAL NOT NULL, why TEXT NOT NULL)")
     return db
@@ -89,8 +91,8 @@ def connect(path):
 
 def keep(db, prices, key, at, kind, call):
     """Keep a call that is new, or one whose log now has more of it. Whether it is new."""
-    kept = db.execute(f"SELECT model,{','.join(TOKENS)},geo,speed,price,output FROM calls WHERE key=?", (key,)).fetchone()
-    used = (call["model"], *(call[t] for t in TOKENS), call.get("geo"), call.get("speed"))
+    kept = db.execute(f"SELECT model,{','.join(TOKENS)},geo,speed,whole,price,output FROM calls WHERE key=?", (key,)).fetchone()
+    used = (call["model"], *(call[t] for t in TOKENS), call.get("geo"), call.get("speed"), call.get("whole"))
     if kept and (kept[:-2] == used or call["output"] < kept[-1]):
         return False  # known, or an older copy of it from before its answer was whole
     # A call keeps its first price: the table's today may have changed since.
