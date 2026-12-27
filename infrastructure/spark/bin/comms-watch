@@ -53,6 +53,18 @@ Incidents. A failing state opens an incident (or changes the one open). Only `he
 missing evidence (`degraded`), a pause or a lowered log level never does. Each opening and change is
 notified, an open incident is re-notified hourly, and its closing once.
 
+Unanswered messages. A turn that ends `ok` may have posted nothing: on 2026-12-26 two roles read a
+message of the owner's, ended with an empty answer, and nothing said so. So once a role is healthy and
+idle, each message of the owner's that mentions it, received after this watch first ran, is looked up in
+its channel with Mother's key. It is answered by a post of the role's own, in its thread or at the top
+of the channel, made in a turn that had the message: one of its conversation, from when it was claimed for
+the message or took it in. Programs post with Mother's key too, and theirs aren't her answer. The turns from
+before the harness's last start aren't known here: until then a post after the message counts, unless it
+reads like a program's. After 3 min without an answer, the owner is told, once for each message, and that is
+all: it is no incident, and no turn is started. A message whose conversation the owner then stopped
+(`!cancel`, `!rotate`; `!shutdown` stops all of the role's) isn't told of. One that can't be found or read
+isn't judged. While a role works, it waits.
+
 Missing evidence. Each read is a source that can fail on its own: the relay, and for each role its
 journal and systemd's record of its unit (its state, start time and invocation). A read that fails or
 times out marks that one source unreadable for the tick; the other roles are still judged and the
@@ -138,6 +150,8 @@ KNOWN_LIFE = 2 * 86400     # mention ids remembered, so one counted is never cou
 OUTBOX_CAP = 200
 PUSH_BACKOFF = (60, 900)   # ntfy retries: the first wait, doubling to this cap
 READ_TIMEOUT = 30          # one journalctl or systemctl call
+ANSWER_BOUND = 180         # a message of the owner's, with its role idle again
+ANSWER_SLACK = 2           # the relay's clock and the Spark's, less than 1 s apart, and a post's whole seconds
 FAILURES = ("unreachable", "not_receiving", "not_consuming")
 WATCH = "comms-watch"
 TICKS = "its own ticks"     # the blindness source for ticks that fail outright
@@ -157,7 +171,10 @@ LOG_LEVEL = re.compile(r"^launch-[a-z]+: log level (\S+)")
 PING = re.compile(r"sent ping to relay")
 LOST = re.compile(r"relay connection lost|relay event stream ended|relay reconnect failed")
 CONNECTED = re.compile(r"connected to relay at")
-ADMITTED = re.compile(r"admitted event.*?channel_id=([0-9a-f-]{36})")
+ADMITTED = re.compile(r"admitted event.*?channel_id=([0-9a-f-]{36})(?: (scope=\S+))?")
+# The owner's stop commands. The harness acts on them itself, so they are never admitted.
+STOPPED = re.compile(r"(?:!cancel received|!rotate received|control signal sent to in-flight task \(scope-exact\)(?=.* mode=Cancel))"
+                     r".*? channel(?:_id)?=([0-9a-f-]{36})")
 CLAIMED = re.compile(r"agent_claimed agent=(\d+)(?: (channel=\S+ scope=\S+))?")
 # Every way a turn ends: "agent_returned", "agent_returned (cancelled)", "agent_returned — respawning", …
 # and a transport error, the one that doesn't say "returned".
@@ -166,6 +183,9 @@ REQUEUED = re.compile(r"requeueing failed batch with backoff")  # just before th
 DISPATCH = re.compile(r"dispatch_pending dispatched=(\d+) queue_depth=(\d+)")
 PROGRESS = re.compile(r"idle clock reset|llm: call completed")
 CANCELLED = ("cancelled", "cancel_drain_timeout")
+STOPS = ("!cancel", "!rotate", "!shutdown")  # what the owner can say to a harness (buzz-acp, lib.rs)
+# What the programs that post with a role's key say: this watch, campaign-watch and the launches, the cards, the hints.
+AUTOMATED = re.compile(r"\[[\w-]+, automated\]|(?:@jladd )?\*\*|I couldn't act on your|I didn't take that as|.*\bNext: ", re.S)
 METRIC_REFUSED = re.compile(r"POST /events returned non-retriable HTTP 403|NIP-AM: publish failed")
 
 
@@ -194,6 +214,8 @@ def new_tracker(invocation: str, started: float) -> dict:
             "failing": {},    # conversation -> [where its deadline counts from, how often it has failed]
             "requeued": False,
             "last_admitted": None, "last_returned": None, "metric_refused": 0,
+            "spans": [],      # [when it began, when it ended, its conversation, whether its messages are tried again] of the last turns
+            "admissions": [],      # [when a message was admitted, its conversation, since when a turn had it] of the last ones
             "pending": {}, "credits": {}, "known": {}}
 
 
@@ -211,6 +233,7 @@ def feed(t: dict, ts: float, message: str) -> None:
         t["busy"] = [a for a in t["busy"] if a != int(m.group(1))]
         work, began = t["turns"].pop(m.group(1), (None, None))
         t["last_returned"] = ts
+        t["spans"] = [*t.get("spans", []), [began, ts, work, t["requeued"]]][-200:]
         if m.group(2) == "ok":
             t["last_progress"] = ts
             t["failing"].pop(work, None)
@@ -241,11 +264,17 @@ def feed(t: dict, ts: float, message: str) -> None:
     elif (m := ADMITTED.search(message)):
         t["last_admitted"] = ts
         t["credits"].setdefault(m.group(1), []).append(ts)
+        t["admissions"] = [*t.get("admissions", []), [ts, f"channel={m.group(1)} {m.group(2)}", None]][-200:]
         t["undispatched"] = True
+    elif (m := STOPPED.search(message)):
+        t["credits"].setdefault(m.group(1), []).append(ts)
     elif (m := CLAIMED.search(message)):
         if int(m.group(1)) not in t["busy"]:
             t["busy"].append(int(m.group(1)))
         t["turns"][m.group(1)] = [m.group(2), t["replaced"].pop(m.group(2), [ts])[0]]
+        for one in t.get("admissions", []):
+            if one[1] == m.group(2) and one[2] is None:
+                one[2] = ts
         t["undispatched"] = False
     elif (m := DISPATCH.search(message)):
         t["queue_depth"] = int(m.group(2))
@@ -254,6 +283,8 @@ def feed(t: dict, ts: float, message: str) -> None:
             running = [work for work, _ in t["turns"].values()]
             t["failing"] = {work: failed for work, failed in t["failing"].items() if work in running}
             t["replaced"] = {}
+            for one in t.get("admissions", []):  # and what no turn was claimed for went into its conversation's running one
+                one[2] = one[2] or one[0]
     elif PROGRESS.search(message):
         t["last_progress"] = ts
     else:
@@ -371,6 +402,101 @@ def evaluate(t: dict | None, unit: dict, now: float, journal_ok: bool, relay_ok:
     return "healthy", ""
 
 
+# --- the owner's messages that nobody answered ----------------------------------------------------------
+
+def awaiting(state: dict, relay: list | None, keys: dict, owner: str, channels: dict, now: float) -> list[tuple[str, dict]]:
+    """(role, row) for each message of the owner's not settled yet, whose role is healthy and idle."""
+    since = state.setdefault("answers_since", now)  # the first run judges nothing that came before it
+    state["settled"] = {k: v for k, v in state.get("settled", {}).items() if now - v < KNOWN_LIFE}
+    found = []
+    for role, key in keys.items():
+        rec = state["roles"].get(role) or {}
+        if rec.get("state") == "healthy" and rec.get("tracker") and not outstanding(rec["tracker"]):
+            found += [(role, r) for r in relay or [] if r["recipient"] == key and r["author"] == owner and r["received"] >= since
+                      and r["channel"] in channels and f"{role} {r['id']}" not in state["settled"]]
+    return found
+
+
+def tags(event: dict, name: str) -> list[list]:
+    return [tag for tag in event["tags"] if tag[0] == name and len(tag) > 1]
+
+
+def thread_of(event: dict) -> set[str]:
+    """The messages that it answers, by its thread markers. None of them: it stands at the top of the channel."""
+    return {tag[1] for tag in tags(event, "e") if (tag[3] if len(tag) > 3 else "") in ("root", "reply", "")}
+
+
+def root_of(event: dict) -> str:
+    """The message that its thread hangs from, as Buzz reads it (nip10.rs). At the top of the channel, itself."""
+    marked = {tag[3]: tag[1] for tag in tags(event, "e") if len(tag) > 3}
+    return marked.get("root", marked["reply"]) if "reply" in marked else event["id"]
+
+
+def judge_answer(t: dict, key: str, owner: str, row: dict, events: list[dict], now: float) -> str | None:
+    """"answered", "stopped" or "unanswered"; None while it can't be said."""
+    asked = next((e for e in events if e["id"] == row["id"]), None)
+    if asked is None:
+        return None
+    thread, received = {asked["id"]} | thread_of(asked), row["received"]
+    # The message in the harness's own journal, by its conversation (its thread, or the channel) and its time there.
+    whole = f"channel={row['channel']} scope=conversation"
+    its = (whole, f"channel={row['channel']} scope=thread:{root_of(asked)[:8].lower()}")
+    _, scope, since = min((h for h in t.get("admissions", []) if h[1] in its and h[0] >= received - ANSWER_SLACK),
+                          key=lambda h: abs(h[0] - received), default=(None, None, None))
+
+    # The turn that was claimed for the message or took it in. If that fails and the harness tries its messages again, the next one too.
+    had, again = [], False
+    for began, ended, work, *requeued in t.get("spans", []):
+        if not scope or since is None or work == scope and (again or began <= since <= ended):
+            had.append((began or 0, ended))
+            again = any(requeued)
+
+    def own(e: dict) -> bool:
+        """Posted in a turn that had the message. Another turn of its conversation may have answered another message.
+        What was posted before the harness's last start is in no turn known here, so what it says has to do."""
+        at = e["created_at"]
+        if received < t["started"] and received - ANSWER_SLACK <= at <= t["started"]:
+            return not AUTOMATED.match(e["content"])
+        return at >= (since or received - ANSWER_SLACK) and any(began - 1 <= at <= ended + 1 for began, ended in had)
+
+    def stops(e: dict) -> bool:
+        """Buzz stops the conversation that the command is in, or with `!shutdown` the role."""
+        return (e["content"].strip() in STOPS and key in [tag[1] for tag in tags(e, "p")]
+                and (e["content"].strip() == "!shutdown" or scope == whole or root_of(e) == root_of(asked)))
+    for e in events:
+        if e["pubkey"] == key and (thread & thread_of(e) or not thread_of(e)) and own(e):
+            return "answered"
+        if e["pubkey"] == owner and e["created_at"] >= asked["created_at"] and stops(e):
+            return "stopped"
+    return "unanswered" if now - row["received"] > ANSWER_BOUND else None
+
+
+def answers_step(state: dict, due: list[tuple[str, dict]], events: dict, keys: dict, owner: str, channels: dict,
+                 now: float) -> None:
+    """Settle what is answered, and queue one notice for each message that isn't. events: channel -> its
+    messages since the oldest one due, or None when they couldn't be read."""
+    silent = {}
+    for role, row in due:
+        if events.get(row["channel"]) is None:
+            continue
+        verdict = judge_answer(state["roles"][role]["tracker"], keys[role], owner, row, events[row["channel"]], now)
+        if verdict:
+            state["settled"][f"{role} {row['id']}"] = row["received"]
+        if verdict == "unanswered":
+            silent.setdefault(row["id"], (row, []))[1].append(role.capitalize())
+    for row, roles in silent.values():
+        who = " and ".join(filter(None, [", ".join(roles[:-1]), roles[-1]]))
+        root = next((tag[1] for tag in tags(next(e for e in events[row["channel"]] if e["id"] == row["id"]), "e")), row["id"])
+        state["outbox"].append(notice(
+            who, "unanswered", "unanswered", now,
+            f"[comms-watch, automated] {who} posted nothing in answer to your message of {et(row['received'])} in "
+            f"#{channels[row['channel']]}, and nothing of theirs is running or waiting. If it needs an answer, ask again there: "
+            f"buzz://message?channel={row['channel']}&id={row['id']}&thread={root}",
+            f"{who} unanswered since {et(row['received'])} (at {et(now)})"))
+    # A source like the others: unreadable for long, it makes the watch blind.
+    state["watch"]["messages_unread"] = any(events.get(row["channel"]) is None for _, row in due)
+
+
 # --- incidents and notifications -----------------------------------------------------------------
 
 def full_text(subject: str, kind: str, state: str, evidence: str, since: float, now: float) -> str:
@@ -404,15 +530,19 @@ def push_text(subject: str, kind: str, state: str, since: float, now: float) -> 
     return f"{subject} {state} since {et(since)} (at {et(now)})"
 
 
+def notice(subject: str, kind: str, state: str, now: float, text: str, push: str) -> dict:
+    """One item of the outbox."""
+    return {"subject": subject, "kind": kind, "state": state, "created": now, "text": text, "push": push,
+            "delivered_at": None, "attempts": 0, "last_attempt": None,
+            "push_attempts": 0, "push_next": None, "pushed_at": None}
+
+
 def incident_step(incident: dict | None, state: str, evidence: str, subject: str, now: float,
                   outbox: list[dict]) -> dict | None:
     """Open, change, repeat or close the subject's incident, queueing what to notify."""
     def queue(kind, inc_state, since):
-        outbox.append({"subject": subject, "kind": kind, "state": inc_state, "created": now,
-                       "text": full_text(subject, kind, inc_state, evidence, since, now),
-                       "push": push_text(subject, kind, inc_state, since, now),
-                       "delivered_at": None, "attempts": 0, "last_attempt": None,
-                       "push_attempts": 0, "push_next": None, "pushed_at": None})
+        outbox.append(notice(subject, kind, inc_state, now, full_text(subject, kind, inc_state, evidence, since, now),
+                             push_text(subject, kind, inc_state, since, now)))
     if state in ALERTS:
         if incident is None or incident["state"] != state:
             since = incident["since"] if incident else now
@@ -499,6 +629,8 @@ def tick_state(state: dict, now: float, roles: dict, units: dict, journals: dict
         relay_ok = relay is not None
         if not relay_ok:
             unreadable.add("the relay")
+        if watch.get("messages_unread"):
+            unreadable.add("the channels' messages")
         for role in roles:
             unit, started, invocation = units.get(role) or (None, None, "")
             rec = state["roles"].setdefault(role, {"tracker": None, "incident": None})
@@ -703,24 +835,46 @@ def crew() -> tuple[str, dict[str, str], dict[str, set[str]], set[str]]:
     return owner, keys, answered, local
 
 
-def channel(name: str) -> str:
+def readable_channels() -> dict[str, str]:
+    """id -> name of the crew's channels that Mother, whose key this reads with, is a member of."""
     import yaml
-    for c in yaml.safe_load((ROOT / "crew/channels.yaml").read_text())["channels"]:
-        if c["name"] == name:
-            return c["id"]
+    return {c["id"]: c["name"] for c in yaml.safe_load((ROOT / "crew/channels.yaml").read_text())["channels"]
+            if "mother" in c["members"]}
+
+
+def channel(name: str) -> str:
+    for number, known in readable_channels().items():
+        if known == name:
+            return number
     raise RuntimeError(f"#{name} is not in crew/channels.yaml")
 
 
-def post_buzz(text: str, owner: str) -> None:
+def buzz(arguments: list[str], text: str | None = None) -> str:
     env = dict(os.environ)
     env["BUZZ_RELAY_URL"] = RELAY_URL
     env["BUZZ_PRIVATE_KEY"] = (SECRETS / "buzz.key").read_text().strip()
     config = json.loads(pathlib.Path("/etc/nostromo/campaign-broker.json").read_text())
     env["BUZZ_AUTH_TAG"] = config["watcher_auth_tag"]
+    proc = subprocess.run([BUZZ, "messages", *arguments], input=text, text=True, capture_output=True, env=env, timeout=30)
+    if proc.returncode:
+        raise RuntimeError(f"Buzz answered {proc.returncode}: {proc.stderr.strip()[:200]}")
+    return proc.stdout
+
+
+def messages(channel_id: str, since: float) -> list[dict] | None:
+    """A channel's messages from a little before `since`, threads included, the newest 200 at most."""
+    try:
+        return [{**e, "tags": [tag for tag in e["tags"] if tag]} for e in json.loads(
+            buzz(["get", "--channel", channel_id, "--since", str(int(since) - 300), "--limit", "200"]))]
+    except Exception as e:  # noqa: BLE001
+        log(f"the messages of channel {channel_id} can't be read: {e}")
+        return None
+
+
+def post_buzz(text: str, owner: str) -> None:
     # The owner only: a crew mention would start a turn.
-    proc = subprocess.run([BUZZ, "messages", "send", "--channel", channel("nostromo"), "--mention", owner,
-                           "--content", "-"], input=text, text=True, capture_output=True, env=env, timeout=30)
-    if proc.returncode or json.loads(proc.stdout or "{}").get("accepted") is not True:
+    said = buzz(["send", "--channel", channel("nostromo"), "--mention", owner, "--content", "-"], text)
+    if json.loads(said or "{}").get("accepted") is not True:
         raise RuntimeError("Buzz did not accept the post")
 
 
@@ -748,6 +902,10 @@ def tick(now: float, write: bool, out=None) -> dict:
         journals[r] = read_journal(r, (state.get("roles", {}).get(r) or {}).get("tracker"), started, invocation)
     state = tick_state(state, now, keys, units, journals, relay, keys, answered)
     state["owner"] = owner
+    channels = readable_channels()
+    due = awaiting(state, relay, keys, owner, channels, now)
+    oldest = {row["channel"]: row["received"] for _, row in sorted(due, key=lambda d: d[1]["received"], reverse=True)}
+    answers_step(state, due, {c: messages(c, since) for c, since in oldest.items()}, keys, owner, channels, now)
     if write:
         state["outbox"] = deliver(state["outbox"], lambda text: post_buzz(text, owner), post_ntfy, now)
         persist(path, state)
