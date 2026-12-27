@@ -726,8 +726,9 @@ waits for the current diagnostic before testing two lanes and restoring the loca
 ## Closing record
 
 The watcher polls every five minutes without model calls. It posts state changes in the
-approved campaign thread without agent mentions. After three failed readings it explicitly
-reports UNREADABLE. It upserts a stable Buzz long-form post, `closing-CAMPAIGN_ID`, on closure;
+approved campaign thread without agent mentions. After three failed readings in a row of an open
+Campaign it tells the owner once, in its thread and by its name, that it can't read it. A closed one
+is left out, so an outage of SquadOps is news only for what is open. It upserts a stable Buzz long-form post, `closing-CAMPAIGN_ID`, on closure;
 restarts update the same coordinate.
 
 **What the closing record holds.** First, in plain words: the outcome, the goal, why it ended and

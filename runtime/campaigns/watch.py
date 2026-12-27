@@ -365,7 +365,7 @@ class Watcher:
                         pass
             except Exception as error:
                 unread[item["id"]] = error
-        names = labels(packets)
+        names, closed = self.known(tracked, packets)
         for item in tracked:
             cid = item["id"]
             old = self.db.execute("SELECT fingerprint,failures,report FROM watched WHERE id=?", (cid,)).fetchone()
@@ -407,8 +407,8 @@ class Watcher:
                     self.publish(item, "@jladd " + notice(packet, names[cid])[0] + " I couldn't put its closing record together three "
                                        "times in a row, so it isn't in this channel's notes yet. I keep trying.", True)
                     previous = current
-                elif failures == 3:
-                    self.publish(item, "@jladd I couldn't read this campaign's state three times in a row, so nothing is "
+                elif failures == 3 and cid not in closed:
+                    self.publish(item, f"@jladd I couldn't read the state of {names[cid]} three times in a row, so nothing is "
                                        "assumed about whether it is still working. Next: you.", True)
                 self.db.execute("INSERT OR REPLACE INTO watched VALUES(?,?,?,?)", (cid, previous, failures, posted))
             self.db.commit()
@@ -417,6 +417,31 @@ class Watcher:
             self.db.commit()
             self.adopting = False
         self.refresh_canvas(tracked, packets, names)
+
+    def known(self, tracked, packets):
+        """Every tracked campaign's name, and which of them have closed, read now or remembered.
+
+        A campaign that can't be read is still named, and one that had closed is no news. On 2026-12-27 SquadOps was
+        away for three minutes, and the owner got 15 posts about "this campaign", every one of them closed.
+        """
+        names = labels(packets)
+        if len(packets) < len(tracked):
+            # Numbers count a product's campaigns in order, so they are right only when all were read.
+            names = {item["id"]: f"the campaign {item.get('definition') or item['id']}" for item in tracked}
+        closed = {cid for cid, packet in packets.items() if packet["campaign"]["state"] == "completed"}
+        for item in tracked:
+            cid = item["id"]
+            row = self.db.execute("SELECT value FROM watcher_meta WHERE key=?", ("known:" + cid,)).fetchone()
+            was = json.loads(row[0]) if row else {}
+            if len(packets) < len(tracked):
+                names[cid] = was.get("name") or names[cid]
+            if cid not in packets and was.get("closed"):
+                closed.add(cid)
+            now = {"name": names[cid] if len(packets) == len(tracked) else was.get("name"), "closed": cid in closed}
+            if now != was:
+                self.db.execute("INSERT OR REPLACE INTO watcher_meta VALUES(?,?)", ("known:" + cid, json.dumps(now)))
+        self.db.commit()
+        return names, closed
 
     def unfinished(self, cid):
         """The digest of a published report that still lacked a part, or None."""
