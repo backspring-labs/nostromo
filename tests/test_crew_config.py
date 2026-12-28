@@ -451,6 +451,14 @@ def test_brett_holds_no_concluding_capability(capabilities):
     assert not held & concluding, f"brett holds {sorted(held & concluding)}"
 
 
+def test_bretts_turn_is_bounded_and_the_instructions_say_the_same(agents):
+    """The owner's figures of 2026-12-27. Brett reads them in the prompt, and the launcher takes them from the manifest."""
+    brett = agents["brett"]
+    assert (brett["max_rounds"], brett["max_turn_duration"]) == (80, 900)
+    prompt = " ".join((ROOT / "crew/prompts/base-brett.md").read_text().split())
+    assert f"{brett['max_rounds']} model rounds per turn and a {brett['max_turn_duration'] // 60}-minute turn bound" in prompt
+
+
 # --- Budgets (NSTR-BUD-001 .. NSTR-BUD-005, D-017) -----------------------------------
 
 
