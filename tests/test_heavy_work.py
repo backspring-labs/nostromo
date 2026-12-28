@@ -224,3 +224,8 @@ def test_brett_whose_turn_is_too_short_is_not_told_to_run_it():
 def test_a_run_that_is_ended_for_memory_does_not_take_the_role_with_it():
     unit = (ROOT / "infrastructure/spark/systemd/nostromo@.service").read_text().splitlines()
     assert "OOMPolicy=continue" in unit and "MemoryMax=4G" in unit
+
+
+def test_what_does_not_fit_in_a_roles_memory_ends_and_does_not_go_to_the_hosts_swap():
+    unit = (ROOT / "infrastructure/spark/systemd/nostromo@.service").read_text().splitlines()
+    assert [line for line in unit if line.startswith("MemorySwapMax")] == ["MemorySwapMax=0"]
