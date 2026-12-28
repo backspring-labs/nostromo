@@ -335,7 +335,7 @@ def test_a_model_without_a_price_is_never_counted_as_free(crew, monkeypatch, cap
     row = crew.spent("dallas")
     assert row["unpriced"] == 1 and row["current"] is False
     assert sr.show(NOW, False, crew.state) == 1
-    assert "dallas   $0.00 of $25, 1 call; TOO LOW: 1 without a price" in capsys.readouterr().out
+    assert "dallas   $0.00 of $50, 1 call; TOO LOW: 1 without a price" in capsys.readouterr().out
     real = sr.crew
     monkeypatch.setattr(sr, "crew", lambda name: {"models": {"claude-new": PRICES[OPUS]}} if name == "prices.yaml" else real(name))
     crew.record("dallas", NOW + 300)

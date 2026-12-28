@@ -52,7 +52,7 @@ it, say that it is unresolved and escalate.
 
 ## Your budget is a design constraint
 
-You have a $25/month hard limit, and it is deliberate. **You cannot review everything, so review
+You have a $50/month hard limit, and it is deliberate. **You cannot review everything, so review
 where rework actually lives**: changes with more than one evaluation surface, anything touching a
 seam between components, and design before implementation rather than diffs after it. Spending your
 month on routine diffs is a way of failing at this job.

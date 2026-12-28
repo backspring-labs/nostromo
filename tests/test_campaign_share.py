@@ -190,12 +190,12 @@ def test_a_call_is_let_go_only_if_the_month_holds_it_and_what_has_to_follow(worl
         assert control["reason"].endswith("so no review was made") and (" left of the whole month and " in control["reason"]) == (bound == "the whole month")
 
 
-@pytest.mark.parametrize("spender", ["ripley", "dallas"])
-def test_a_role_that_has_spent_its_month_gets_no_ruling_begun_although_the_share_is_unused(world, record, spender):
-    """The outside review's two cases of 27 December 2026: $24.99 of $25, by Ripley, or by Dallas, who has to check it."""
+@pytest.mark.parametrize("spender, budget", [("ripley", 25), ("dallas", 50)])
+def test_a_role_that_has_spent_its_month_gets_no_ruling_begun_although_the_share_is_unused(world, record, spender, budget):
+    """The outside review's two cases of 27 December 2026: all but a cent of the month, by Ripley, or by Dallas, who has to check it."""
     broker, api, store = world
     to(broker, api, "decision")
-    record.spends(spender, 24.99)
+    record.spends(spender, budget - 0.01)
     assert left(store, spender) == KEPT
     assert rpc(broker, "ripley", "review-claim") is None and job(store, "decision")["reserved"] == 0
     assert f"{spender.capitalize()} has $0.0{'0' if spender == 'ripley' else '1'} left of the whole month" in store.db.execute("SELECT reason FROM automation").fetchone()[0]
@@ -204,7 +204,7 @@ def test_a_role_that_has_spent_its_month_gets_no_ruling_begun_although_the_share
 def test_a_call_counts_once_in_the_month_before_and_after_it_is_recorded(world, record):
     _, _, store = world
     month = lambda role: Share(store.db, NOW).month(role)  # noqa: E731
-    assert (month("ripley"), month("dallas")) == (22 * DOLLAR, 25 * DOLLAR)
+    assert (month("ripley"), month("dallas")) == (22 * DOLLAR, 50 * DOLLAR)
     called(store, "ripley", 500_000, USAGE["ripley"])
     called(store, "ripley", 500_000)  # nobody can say what it cost
     assert month("ripley") == 22 * DOLLAR - COST["ripley"] - 500_000
@@ -268,10 +268,10 @@ def test_no_check_is_let_go_on_money_that_an_unknown_cost_may_have_used(world, r
 
 @pytest.mark.parametrize("usage,admitted", [(CACHED, False), (USAGE["dallas"], True)], ids=["cached input alone", "all of it"])
 def test_no_campaign_starts_on_money_that_an_unpublished_check_may_have_used(world, record, tmp_path, usage, admitted):
-    """The outside review's third case of 27 December 2026: $23.40 of other spending, and a check that Buzz didn't take."""
+    """The outside review's third case of 27 December 2026: all but $1.60 of the month spent on other things, and a check that Buzz didn't take."""
     broker, api, store = world
     to(broker, api, "review")
-    record.spends("dallas", 23.40)
+    record.spends("dallas", 48.40)
     answers(broker, record, tmp_path / "home", "dallas", REVIEW, usage, published=False)
     if admitted:
         assert Share(store.db, NOW).admits(6) == 6
@@ -410,11 +410,11 @@ def test_spending_that_is_not_known_starts_no_campaign(world, record, role, faul
         Share(store.db, NOW).admits(FIRST)
 
 
-@pytest.mark.parametrize("role,recovery,need", [("ripley", 3, 4), ("dallas", 0, 2)])
-def test_what_the_role_spent_on_other_things_can_leave_less_than_the_share(world, record, role, recovery, need):
-    # Nothing holds back a conversation, and the provider stops at $25. The recovery allowance isn't a Campaign's.
+@pytest.mark.parametrize("role,budget,recovery,need", [("ripley", 25, 3, 4), ("dallas", 50, 0, 2)])
+def test_what_the_role_spent_on_other_things_can_leave_less_than_the_share(world, record, role, budget, recovery, need):
+    # Nothing holds back a conversation, and the provider stops at the limit. The recovery allowance isn't a Campaign's.
     _, _, store = world
-    record.spends(role, 25 - recovery - need * LARGEST / DOLLAR)
+    record.spends(role, budget - recovery - need * LARGEST / DOLLAR)
     assert Share(store.db, NOW).admits(FIRST) == FIRST
     record.spends(role, 0.01)
     with pytest.raises(Refused, match=f"{role.capitalize()} has"):

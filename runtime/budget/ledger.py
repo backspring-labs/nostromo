@@ -346,7 +346,7 @@ class Ledger:
         for role in self.roles:
             row = spent(role, self.now(), self.state)
             try:
-                roles[role] = {**self.month(role, used or {}), "unknown": None if row["current"] else why(row)}
+                roles[role] = {**self.month(role, used or {}), "paid_from": self.roles[role].get("paid_from", "cash"), "unknown": None if row["current"] else why(row)}
             except Refused as error:
                 roles[role] = {"unknown": str(error) if row["current"] else why(row)}
                 continue

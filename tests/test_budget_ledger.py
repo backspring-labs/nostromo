@@ -102,6 +102,14 @@ def test_the_owners_figures_are_the_ones_in_the_files(work):
     assert work.month("parker")["free"] == 6000
 
 
+def test_cash_and_the_claude_credits_are_shown_apart(work):
+    seen = _asked(work)
+    assert {role: month["paid_from"] for role, month in seen["roles"].items()} == {"ripley": "cash", "dallas": "claude_credits", "parker": "cash"}
+    shown = client.shown(seen).splitlines()
+    assert [line.split()[0] for line in shown if line.endswith("Paid from the Claude credits")] == ["dallas"]
+    assert sum(line.endswith("Paid from cash") for line in shown) == 2
+
+
 def test_a_paid_role_without_a_limit_for_its_turns_gets_nothing(tmp_path):
     crew = tmp_path / "crew"
     shutil.copytree(ROOT / "crew", crew)
@@ -132,7 +140,7 @@ def test_a_reservation_takes_the_room_and_its_release_gives_it_back(work):
 def test_two_reservations_cannot_take_the_same_money(work):
     room = work.month("dallas")["free"] / 100
     work.reserve(parker=1, dallas=room - 1)
-    with refused(rf"\$1\.01 for Dallas don't fit\. There is room for \$1\.00 this month: \$0\.00 of \$25\.00 spent, \$6\.00 kept .* \$4\.00 for a turn"):
+    with refused(rf"\$1\.01 for Dallas don't fit\. There is room for \$1\.00 this month: \$0\.00 of \$50\.00 spent, \$6\.00 kept .* \$4\.00 for a turn"):
         work.reserve(what="Another", parker=1, dallas=1.01)
     work.reserve(what="Another", parker=1, dallas=1)
     assert work.month("dallas")["free"] == 0
@@ -142,7 +150,7 @@ def test_two_reservations_cannot_take_the_same_money(work):
 
 def test_what_is_refused_reserves_nothing(work):
     with refused("for Dallas don't fit"):
-        work.reserve(parker=1, dallas=24)
+        work.reserve(parker=1, dallas=49)
     assert work.month("parker")["reserved"] == 0 and work.writer.handle("ripley", {"command": "budget", "args": {}})["reservations"] == []
     assert work.reserve() == "NB-1"
 
@@ -182,7 +190,7 @@ def test_campaign_reviews_draw_on_their_protected_share_first(work):
 
 @pytest.mark.parametrize("asks", ["reserve", "budget"])
 def test_a_review_recorded_in_the_middle_of_a_request_makes_no_room(tmp_path, monkeypatch, asks):
-    """The spend record is another program's, and it doesn't wait for the ledger. Dallas has $15 before
+    """The spend record is another program's, and it doesn't wait for the ledger. Dallas has $40 before
     whichever of the request's readings of her record the review's fifty cents arrive."""
     connect, asked, readings = sqlite3.connect, 0, 1
     while asked < readings:
@@ -198,12 +206,12 @@ def test_a_review_recorded_in_the_middle_of_a_request_makes_no_room(tmp_path, mo
             return connect(where, *args, **kwargs)
         monkeypatch.setattr(sqlite3, "connect", reads)
         if asks == "budget":
-            assert w.month("dallas")["free"] == 1500, f"recorded before reading {asked}"
+            assert w.month("dallas")["free"] == 4000, f"recorded before reading {asked}"
         else:
-            with refused(r"\$15\.50 for Dallas don't fit. There is room for \$15\.00"):
-                w.reserve(parker=1, dallas=15.50)
+            with refused(r"\$40\.50 for Dallas don't fit. There is room for \$40\.00"):
+                w.reserve(parker=1, dallas=40.50)
         monkeypatch.setattr(sqlite3, "connect", connect)
-        assert w.month("dallas")["free"] == 1500
+        assert w.month("dallas")["free"] == 4000
         w.ledger.close()
         w.writer.close()
         asked += 1
@@ -387,7 +395,7 @@ def test_no_step_begins_a_turn_that_could_reach_the_protected_share(work):
     work.spends("dallas", (room["free"] + room["reserved"]) / 100)
     assert work.to("parker", "INVESTIGATING")["state"] == "INVESTIGATING"
     work.spends("dallas", 0.01)
-    with refused(r"Dallas has no room for another turn this month: \$15\.01 of \$25\.00 spent"):
+    with refused(r"Dallas has no room for another turn this month: \$40\.01 of \$50\.00 spent"):
         work.to("parker", "DIAGNOSED")
 
 

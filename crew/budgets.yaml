@@ -8,7 +8,10 @@ version: 1
 #   recovery_usd   the one allowance for supervision, a safe stop and recovery
 # It also keeps one whole turn free for each role: max_turn_usd in manifest.yaml.
 
+# The ceiling is on cash. A profile with `paid_from: claude_credits` is outside it: the credits come each month with the
+# owner's Claude plan, into the Console organization that Dallas's workspace is in (plan §2.14, D-N24).
 monthly_incremental_ceiling_usd: 150
+monthly_claude_credits_usd: 100
 
 profiles:
   chatgpt-plus:
@@ -34,7 +37,8 @@ profiles:
     type: provider_hard_limit
     provider: anthropic
     boundary: nostromo-dallas
-    amount_usd: 25
+    amount_usd: 50
+    paid_from: claude_credits
     protected_usd: 6
 
   local:

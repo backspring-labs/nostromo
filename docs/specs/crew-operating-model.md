@@ -2692,7 +2692,7 @@ Every row names the actual current file. `R` = required before commissioning. `F
 > - **Brett implements** (§2.1, owner decision): `capability: bounded_implementation`, `github_identity: nostromo-brett`, `branch_namespace: nostromo/brett`,
 >   App registered 2026-09-14 (`c743809`), branch ruleset probed 201 own / 422 another's. His harness moved to `buzz-agent` on `qwen3.8-27b` (§35.1's experiment, `6812528`).
 > - **`nostromo-dallas`** App registered 2026-09-14 with no content write; **Parker and Ripley gained Issues read/write**.
-> - **The $140 envelope** (§35.3) is `crew/budgets.yaml`.
+> - **The envelope** (§35.3) is `crew/budgets.yaml`: $115 in cash, and Dallas's $50 from the Claude credits (since 2026-12-27).
 > - **Supervisor is systemd, not Herdr.** Where the rows below say `supervisor: herdr`, the Bootstrap Plan's WP-6
 >   amendment (2026-09-15) overrides them.
 > - **Lambert is the Navigator** (§10A): `capability: navigation`.

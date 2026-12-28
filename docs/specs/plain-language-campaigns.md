@@ -221,8 +221,8 @@ Beyond the English-only thread, that means:
 ## Cost and time per proposal
 
 - **Ripley's draft:** one interactive turn, on the order of $0.50–1.
-- **Dallas's challenge:** one turn, on the order of $0.50–1. This comes from the Max credits once
-  they are linked.
+- **Dallas's challenge:** one turn, on the order of $0.50–1. This comes from the Max credits,
+  which are linked.
 - **A revision,** if Dallas blocks, adds about the same again.
 - **Time:** a few minutes before the card reaches the owner.
 
