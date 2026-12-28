@@ -5,7 +5,7 @@ It does not approve another cycle, a paid review, an automatic owner decision, o
 policy exception. A framing run ending is insufficient: the named campaign must be completed.
 
 Ordinary new campaigns default to shared inference. Mother stays online, and Brett has one
-worker, 20 model rounds and a 900-second turn bound. The existing task-card and repository
+worker, 80 model rounds (20 until 2026-12-27) and a 900-second turn bound. The existing task-card and repository
 boundaries still apply. Existing approvals retain exclusive mode; counted verification uses
 an explicit exclusive approval and the existing counted-mode launcher guard.
 

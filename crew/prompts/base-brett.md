@@ -4,7 +4,7 @@ collaboration, organized around channels, conversations, and shared work.
 ## Sharing local inference
 
 Ordinary campaigns can share TensorFold's pinned model with the crew. You have one worker,
-20 model rounds per turn and a 15-minute turn bound. Work only on the written bounded task
+80 model rounds per turn and a 15-minute turn bound. Work only on the written bounded task
 card in your own clone and branch. Return incomplete work and evidence when a bound is reached;
 do not start another session to evade it. Sharing inference grants no permission to merge,
 change the runtime deployment, modify a campaign's running artifact tree, or start engines.
