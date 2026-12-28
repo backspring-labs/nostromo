@@ -236,6 +236,24 @@ def test_somebodys_work_is_left_alone_and_told_that_it_is_behind(tmp_path, clone
     assert git(clone, "rev-parse", "HEAD") == before and "lacks 1 commit(s) of main" in done.stdout
 
 
+def test_a_push_to_github_signs_in_as_the_role_and_to_nowhere_else(tmp_path, clone):
+    """Parker's `git push` of 2026-12-27 ended with "could not read Username": the clone had no way to sign in."""
+    assert provision(tmp_path, clone).returncode == 0
+    helper = git(clone, "config", "credential.https://github.com.helper")
+    script = ROOT / "infrastructure/github/credential-helper.sh"
+    assert helper == f"!{script} parker" and os.access(script, os.X_OK)
+    (tmp_path / "helper").write_text(script.read_text())   # the same program, beside a stand-in for the App
+    (tmp_path / "mint-token.sh").write_text('#!/bin/sh\necho "a-token-for-$1"\n')
+    for program in ("helper", "mint-token.sh"):
+        (tmp_path / program).chmod(0o755)
+    git(clone, "config", "credential.https://github.com.helper", f"!{tmp_path}/helper parker")
+    env = {"PATH": os.environ["PATH"], "HOME": str(tmp_path), "GIT_CONFIG_GLOBAL": "/dev/null", "GIT_CONFIG_NOSYSTEM": "1", "GIT_TERMINAL_PROMPT": "0"}
+    asks = lambda host: subprocess.run(["git", "credential", "fill"], cwd=clone, env=env, capture_output=True, text=True,  # noqa: E731
+                                       input=f"protocol=https\nhost={host}\n\n", timeout=60)
+    assert "username=x-access-token\npassword=a-token-for-parker\n" in asks("github.com").stdout
+    assert asks("example.org").returncode != 0
+
+
 def test_a_clone_that_cannot_ask_for_main_is_no_ready_clone(tmp_path, clone):
     git(clone, "remote", "set-url", "origin", str(tmp_path / "gone"))
     done = provision(tmp_path, clone)
