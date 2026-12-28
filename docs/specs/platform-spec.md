@@ -2141,6 +2141,7 @@ Ollama remains the local inference runtime; vLLM or another server is not added 
 ### D-013 — Cloud model specialization
 
 Ripley and Parker use GPT-5.6 Sol; Dallas uses Claude Opus for model-family independence.
+Exchanged on 2026-12-28 (commissioning plan §9.5, D-N24): Ripley uses Claude Opus 5.6 and Parker Claude Sonnet 5.6; Dallas uses GPT-5.6 Sol, for the same independence.
 
 ### D-014 — Ash uses ChatGPT Plus
 
@@ -2157,6 +2158,7 @@ Provider-side role-specific spend limits are mandatory for metered API agents.
 ### D-017 — $140 configured envelope
 
 Parker $70 + Ripley $25 + Dallas $25 + Plus $20 = $140. Revised 2026-09-13 from $65/$27/$27; see Operating Model §35.3.
+Since 2026-12-28 Ripley's $25 and Parker's $70 come from the Claude credits, outside the cash envelope, which is $45 (commissioning plan §2.10, D-N24).
 
 ### D-018 — Buzz identity is durable
 

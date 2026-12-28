@@ -1,5 +1,9 @@
 # WP-1 owner console steps: provider and GitHub boundaries
 
+**The first set-up, of September 2026.** Since 2026-12-28 Ripley and Parker are at Anthropic and Dallas is at OpenAI
+([the switch](model-switch-2026-12-28.md)). How a project, a workspace and a key are made still holds. That a Max plan carries
+no API credits no longer does ([the credits](claude-credits-checks.md)).
+
 Owner-side steps for Bootstrap Plan WP-1 (§8.1 to §8.9). Every item here is a browser action only the owner can take. Everything after it (key placement on the Spark, rulesets, attribution probes, evidence) is assistant work and is listed at the end. Verified against the provider documentation on 2026-09-09; console labels may drift, the intent does not.
 
 Rules that apply throughout:

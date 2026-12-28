@@ -31,13 +31,13 @@ Which source governs which subject is set out in [GOVERNANCE.md](GOVERNANCE.md) 
 |---|---|---|---|---|---:|
 | Mother | Orchestrator | Spark | buzz-agent | Qwen3.8 27B via TensorFold | local |
 | Ash | Read-only research and ideation | Spark | Codex ACP | GPT-6 Astra, ChatGPT Plus subscription | $20 fixed |
-| Ripley | Warrant Officer | Spark | Codex ACP | GPT-5.6 Sol, OpenAI project `nostromo-ripley` | $25 hard |
-| Dallas | Adversarial reviewer | Spark | Claude ACP | Claude Opus 5.5, Anthropic workspace `nostromo-dallas` | $25 hard |
-| Parker | Implementation engineer | Spark | Codex ACP | GPT-5.6 Sol, OpenAI project `nostromo-parker` | $70 hard |
+| Ripley | Warrant Officer | Spark | Claude ACP | Claude Opus 5.6, Anthropic workspace `nostromo-ripley` | $25 hard, from the Claude credits |
+| Dallas | Adversarial reviewer | Spark | Codex ACP | GPT-5.6 Sol, OpenAI project `nostromo-dallas` | $25 hard |
+| Parker | Implementation engineer | Spark | Claude ACP | Claude Sonnet 5.6, Anthropic workspace `nostromo-parker` | $70 hard, from the Claude credits |
 | Brett | Supporting engineer: bounded implementation, never concludes | Spark | buzz-agent | Qwen3.8 27B via TensorFold | local |
 | Lambert | Navigator: release and learning drafts over closed work — **deferred** | Spark | Gemini ACP | Existing Gemini subscription | $0 incremental |
 
-Configured envelope $140 against a $150 ceiling. Caps are enforced provider-side, never by prompt alone. Every role is hosted on the Spark as `nostromo@<role>`, in its own Unix account; the Mac runs no agents.
+Configured cash envelope $45 against a $150 ceiling, and $95 for Ripley and Parker from the $100 of monthly credits in the owner's Claude plan. Caps are enforced provider-side, never by prompt alone. Every role is hosted on the Spark as `nostromo@<role>`, in its own Unix account; the Mac runs no agents.
 
 These are repository assignments, not a live health report. `crew/manifest.yaml` is authoritative for
 runtime bindings; `crewctl status` on the Spark reports which roles are actually running. Lambert's

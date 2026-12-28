@@ -5,8 +5,8 @@ was shown, and its evidence is listed here. Merged or deployed work alone isn't 
 
 ## 0.1.0 (not released yet)
 
-**Governed crew foundation.** Two rows below are open, and both are the owner's to do. The owner tags `v0.1.0`
-once they are closed.
+**Governed crew foundation.** One row below is open, and it is the owner's to do. The owner tags `v0.1.0`
+once it is closed.
 
 - **Six roles of the crew run on the Spark,** and work with the owner in Buzz. Lambert, the seventh, waits for 0.3.
 - **A role that goes deaf is noticed.** `comms-watch` compares what each role received with what the relay holds,
@@ -40,6 +40,6 @@ passed.
 | The crew's half of the matrix, with live readings (N1) | [n1-crew-matrix-2026-12-16.md](infrastructure/spark/evidence/n1-crew-matrix-2026-12-16.md) | Done, accepted on 2026-12-22 |
 | The crew's baseline cost and throughput, for gate item 6 | The same file, "Follow-up, 2026-12-20" | Done, accepted on 2026-12-21 |
 | #3: the crew's keys outlive a change of SquadOps's credentials | [Its closing comment](https://github.com/backspring-labs/nostromo/issues/3), with what it doesn't show | Done, closed on 2026-12-25 with the owner's approval |
-| The owner's checks before linking the Claude credits | [Their runbook](docs/runbooks/claude-credits-checks.md) | **Open:** not made yet |
+| The owner's checks before linking the Claude credits | [What the owner read](docs/runbooks/claude-credits-checks.md), and what it changed (plan §9.5) | Done, 2026-12-27. The credits were linked already, to the organization that Dallas ran in |
 | The gate: the owner's ruling on its six items | [The status page](docs/specs/nostromo-1-0-status-2026-12-22.md), and [squad-ops #3531](https://redirect.github.com/backspring-labs/squad-ops/issues/3531) | Done, 2026-12-21 and 2026-12-22 |
 | The live test: all six roles answer the owner in Buzz | [live-tests.md](docs/runbooks/live-tests.md), test 1 | Done, 2026-12-26 at 2:22 pm ET, in two messages |

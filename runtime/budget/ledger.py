@@ -32,6 +32,9 @@ from .spent import STATE, dollars, metered, month_start, spent, told
 
 CREW = Path(__file__).resolve().parents[2] / "crew"
 MOST = 100_000  # cents, in one line of a reservation
+# A role's checks of Campaigns can be at another company than its turns (review_provider in crew/manifest.yaml), and what
+# Anthropic is paid comes from the credits (plan §9.5).
+REVIEWS_PAID_FROM = {"openai": "cash", "anthropic": "claude_credits"}
 
 
 def cents(usd):
@@ -62,7 +65,8 @@ class Ledger:
         self.state, self.now = Path(state or STATE), now
         read = {f: yaml.safe_load((crew / f"{f}.yaml").read_text()) for f in ("manifest", "budgets", "work", "lifecycle")}
         self.rules, self.lanes = read["work"], read["lifecycle"]["lanes"]
-        self.roles = {role: {**read["budgets"]["profiles"][agent["budget_profile"]], "turn_usd": agent.get("max_turn_usd")}
+        self.roles = {role: {**read["budgets"]["profiles"][agent["budget_profile"]], "turn_usd": agent.get("max_turn_usd"),
+                             "reviews_paid_from": REVIEWS_PAID_FROM.get(agent.get("review_provider"))}
                       for role, agent in metered(read["manifest"]).items()}
         self.db = sqlite3.connect(path, isolation_level=None)
         self.db.row_factory = sqlite3.Row
@@ -346,7 +350,8 @@ class Ledger:
         for role in self.roles:
             row = spent(role, self.now(), self.state)
             try:
-                roles[role] = {**self.month(role, used or {}), "unknown": None if row["current"] else why(row)}
+                roles[role] = {**self.month(role, used or {}), "paid_from": self.roles[role].get("paid_from", "cash"),
+                               "reviews_paid_from": self.roles[role]["reviews_paid_from"], "unknown": None if row["current"] else why(row)}
             except Refused as error:
                 roles[role] = {"unknown": str(error) if row["current"] else why(row)}
                 continue

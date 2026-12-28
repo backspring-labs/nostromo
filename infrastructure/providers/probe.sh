@@ -6,7 +6,6 @@ set -uo pipefail
 SECRETS="${NOSTROMO_SECRETS:-$HOME/.config/nostromo/secrets}"
 OPENAI_MODEL=gpt-5.6-sol
 OPENAI_BLOCKED=gpt-6-astra     # the negative control: must be refused
-ANTHROPIC_MODEL=claude-opus-5-5
 fail=0
 say() { printf '%-6s %-8s %-14s %s\n' "$1" "$2" "$3" "$4"; }
 
@@ -23,8 +22,8 @@ openai_probe() {            # role model expect_http label
   else say FAIL "$role" "$model" "$label — expected $want, got $code"; fail=1; fi
 }
 
-anthropic_probe() {         # role
-  local role="$1" key hdr code ws
+anthropic_probe() {         # role model
+  local role="$1" ANTHROPIC_MODEL="$2" key hdr code ws
   key="$SECRETS/$role/anthropic.key"
   [[ -s "$key" ]] || { say FAIL "$role" "$ANTHROPIC_MODEL" "no key at $key"; fail=1; return; }
   hdr=$(curl -sS -D - -o /tmp/nostromo_probe.json https://api.anthropic.com/v1/messages \
@@ -37,12 +36,11 @@ anthropic_probe() {         # role
 }
 
 echo "== positive: each role reaches its pinned model =="
-openai_probe parker "$OPENAI_MODEL" 200 "pinned model"
-openai_probe ripley "$OPENAI_MODEL" 200 "pinned model"
-anthropic_probe dallas
+anthropic_probe ripley claude-opus-5-6
+anthropic_probe parker claude-sonnet-5-6
+openai_probe dallas "$OPENAI_MODEL" 200 "pinned model"
 echo "== paired control: a non-pinned model must be refused =="
-openai_probe parker "$OPENAI_BLOCKED" 403 "must be refused"
-openai_probe ripley "$OPENAI_BLOCKED" 403 "must be refused"
+openai_probe dallas "$OPENAI_BLOCKED" 403 "must be refused"
 echo
 [[ $fail -eq 0 ]] && echo "all probes passed" || echo "PROBES FAILED"
 exit $fail

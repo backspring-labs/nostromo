@@ -23,9 +23,38 @@ models:
     source: https://developers.openai.com/api/docs/models/gpt-5.6-sol
     checked: 2026-12-24
 
-  # Anthropic, for Dallas (claude-agent-acp). The report prices each Claude call by the model the API
-  # recorded, so the model Dallas actually ran is the one billed here. A 1-hour cache write is 2x
+  # Anthropic, for Ripley and Parker (claude-agent-acp), and for Dallas's checks of Campaigns. The report
+  # prices each Claude call by the model the API recorded, so the model a role actually ran is the one billed here. A 1-hour cache write is 2x
   # input; US-only inference (inference_geo "us") is 1.1x everything; fast mode is priced below.
+  claude-opus-5-6:
+    input: 4.00
+    cached_input: 0.20             # "0.05x the base input price" on the 5.6 and 5.5 models
+    cache_write: 5.00              # 5-minute
+    cache_write_1h: 8.00
+    output: 20.00
+    fast_input_x: 2.0              # fast mode $8 / $40
+    fast_output_x: 2.0
+    source: https://platform.claude.com/docs/en/about-claude/pricing
+    checked: 2026-12-28
+  claude-sonnet-5-6:
+    input: 2.00
+    cached_input: 0.10
+    cache_write: 2.50              # 5-minute
+    cache_write_1h: 4.00
+    output: 10.00
+    source: https://platform.claude.com/docs/en/about-claude/pricing
+    checked: 2026-12-28
+  claude-haiku-5-5:                # Claude Code gives some of its helpers this one
+    input: 0.10
+    cached_input: 0.01
+    cache_write: 0.125             # 5-minute
+    cache_write_1h: 0.20
+    output: 0.50
+    long_context_over: 100000      # a longer prompt pays five times as much, for all of it
+    long_context_input_x: 5.0
+    long_context_output_x: 5.0
+    source: https://platform.claude.com/docs/en/about-claude/pricing
+    checked: 2026-12-28
   claude-opus-5-5:
     input: 4.00
     cached_input: 0.20             # "0.05x the base input price" on Opus 5.5

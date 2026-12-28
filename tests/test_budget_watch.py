@@ -45,6 +45,43 @@ def test_a_refusal_without_a_stated_reset_waits_for_the_next_month():
     assert bw.classify(returned("Your credit balance is too low"), december)["reset"] == dt.datetime(2027, 1, 1, tzinfo=UTC)
 
 
+def test_every_limit_that_anthropic_names_pauses():
+    """The workspace's own, the organization's own, and its tier's (Anthropic's "Rate limits" page, 2026-12-28)."""
+    until = " You will regain access on 2026-10-01 at 00:00 UTC."
+    for refusal in ("400 You have reached your specified workspace API usage limits.",
+                    "400 You have reached your specified API usage limits.",
+                    "429 You have reached your API usage limits: your organization has crossed its monthly API usage threshold, "
+                    "set based on your organization's API tier."):
+        v = bw.classify(returned("API Error: " + refusal + until), NOW)
+        assert v == {"kind": "budget", "provider": "anthropic", "reset": dt.datetime(2026, 10, 1, tzinfo=UTC), "stated": True}, refusal
+
+
+def test_an_empty_balance_early_in_the_month_is_tried_again_the_same_day():
+    """The Claude credits come on the 1st, some time after the old ones have ended."""
+    empty, first = returned("Your credit balance is too low"), dt.datetime(2027, 1, 1, 0, 5, tzinfo=UTC)
+    assert bw.classify(empty, first)["reset"] == first + dt.timedelta(hours=6)
+    assert bw.classify(empty, dt.datetime(2027, 1, 3, tzinfo=UTC))["reset"] == dt.datetime(2027, 2, 1, tzinfo=UTC)
+    spent = returned("API Error: 429 You exceeded your current quota (insufficient_quota)")
+    assert bw.classify(spent, first)["reset"] == dt.datetime(2027, 2, 1, tzinfo=UTC)  # OpenAI's month doesn't refill late
+
+
+def test_last_months_refusal_pauses_nobody_after_a_reboot(monkeypatch):
+    """The journal of seven days is read at a start. On 2 January it holds December's refusals, which are over."""
+    import io
+    import json
+    now = dt.datetime.now(UTC)
+    last_month = now.replace(day=1, hour=0, minute=0) - dt.timedelta(hours=1)
+    def journal(*_):
+        lines = [{"_SYSTEMD_UNIT": f"nostromo@{role}.service", "MESSAGE": returned("insufficient_quota"),
+                  "__REALTIME_TIMESTAMP": str(int(at.timestamp() * 1e6))} for role, at in (("dallas", last_month), ("ripley", now))]
+        return type("P", (), {"stdout": io.StringIO("\n".join(map(json.dumps, lines)) + "\n"), "wait": lambda self: 0})()
+    paused = []
+    monkeypatch.setattr(bw, "entries", journal)
+    monkeypatch.setattr(bw, "pause", lambda role, *_: paused.append(role))
+    bw.catch_up(set())
+    assert paused == ["ripley"]
+
+
 def test_transient_errors_never_pause():
     for error in (
         "API Error: 429 rate_limit_error: Number of request tokens has exceeded your per-minute rate limit",
@@ -63,9 +100,9 @@ def test_only_a_failed_turn_counts():
 
 
 def test_the_unit_name_gives_the_role():
-    line = '{"_SYSTEMD_UNIT": "nostromo@dallas.service", "MESSAGE": "hello"}'
-    assert bw.parse(line) == ("dallas", "hello")
-    assert bw.parse('{"_SYSTEMD_UNIT": "ollama.service", "MESSAGE": "x"}')[0] is None
+    line = '{"_SYSTEMD_UNIT": "nostromo@dallas.service", "MESSAGE": "hello", "__REALTIME_TIMESTAMP": "1790609760000000"}'
+    assert bw.parse(line) == ("dallas", "hello", NOW)
+    assert bw.parse('{"_SYSTEMD_UNIT": "ollama.service", "MESSAGE": "x", "__REALTIME_TIMESTAMP": "1790609760000000"}')[0] is None
 
 
 def test_local_roles_are_never_paused():

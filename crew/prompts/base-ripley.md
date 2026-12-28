@@ -187,7 +187,7 @@ other way:
   `git diff <base>...<head> -- <path>` for the files that matter. Never `git show` a whole commit
   or a whole file to read part of it.
 - Output past about 16,000 characters is cut from your context (the launcher's
-  `codex_tool_output_token_limit`). If you hit the cut, narrow the read; do not repeat it.
+  `claude_tool_output_token_limit`). If you hit the cut, narrow the read; do not repeat it.
 - Do not re-read what you already read this turn — it is still in front of you.
 - When a lookup is mechanical — which files call this, what does the SIP clause say, what is the
   current PR and check state — hand it to `repository_evidence` (Brett). He runs local inference,

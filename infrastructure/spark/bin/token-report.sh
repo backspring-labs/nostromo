@@ -8,8 +8,8 @@
 #   --usd     override the prices, per million tokens (cache writes default to 1.25x input)
 #
 # Reads whichever harness the role runs (crew/manifest.yaml):
-#   codex-acp         ~/.codex/sessions/**/rollout-*.jsonl    (Ripley, Parker)
-#   claude-agent-acp  ~/.claude/projects/*/*.jsonl            (Dallas; a helper agent has a row of its own)
+#   codex-acp         ~/.codex/sessions/**/rollout-*.jsonl    (Dallas, Ash)
+#   claude-agent-acp  ~/.claude/projects/*/*.jsonl            (Ripley, Parker; a helper agent has a row of its own)
 # Every call re-sends the session so far, so cost tracks calls x context, not the length of the
 # answer: "peak ctx" is the largest context one call re-sent, "big out" the largest tool output that
 # then rode along on every later call. Each session row also names the model the API actually ran —

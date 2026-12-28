@@ -90,17 +90,21 @@ def main(argv=None, as_json=False):
     return 0
 
 
+PAID_FROM = {"cash": "cash", "claude_credits": "the Claude credits"}
+
+
 def each(lines):
     return ", ".join(f"{role} {dollars(line)}" for role, line in lines.items())
 
 
 def shown(b):
-    lines = ["Paid in cash, by use, since the providers' month began. Estimated from the logs."]
+    lines = ["Paid by use, since the providers' month began. Estimated from the logs."]
     for role, m in b["roles"].items():
         if "budget" not in m:
             lines.append(f"  {role:<8} UNKNOWN, nothing is admitted: {m['unknown']}")
             continue
-        lines.append(f"  {role:<8} room for {dollars(max(m['free'], 0))}: {told(m)}")
+        lines.append(f"  {role:<8} room for {dollars(max(m['free'], 0))}: {told(m)}. Turns are paid from {PAID_FROM[m['paid_from']]}"
+                     + (f", checks of Campaigns from {PAID_FROM[m['reviews_paid_from']]}" if m["reviews_paid_from"] else ""))
         if m["unknown"]:
             lines.append(f"           NOT CURRENT, nothing is admitted: {m['unknown']}")
     lines.append("open reservations:" if b["reservations"] else "no open reservations")

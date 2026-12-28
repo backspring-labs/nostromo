@@ -87,7 +87,7 @@ for line in pathlib.Path(sys.argv[2]).read_text().splitlines():
         key,value=line.strip().split(':',1); agents[role][key]=value.strip().strip("'")
 expected={'ripley':('openai','gpt-5.6-sol'),'dallas':('anthropic','claude-opus-5-5')}
 for role,(provider,model) in expected.items():
-    if (agents[role]['provider'],agents[role]['model'])!=(provider,model):
+    if (agents[role].get('review_provider'),agents[role].get('review_model'))!=(provider,model):
         raise SystemExit('review worker model differs from manifest; refuse installation')
 c['review_auth_tags']={r:agents[r]['buzz_auth_tag'] for r in expected}
 c['review_personas']={r:'/usr/local/share/nostromo/campaign-'+r+'.md' for r in expected}

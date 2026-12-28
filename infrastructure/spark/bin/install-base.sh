@@ -108,8 +108,8 @@ if [[ "$("$BIN/opencode" --version 2>/dev/null | tr -d '[:space:]')" != "$OPENCO
 fi
 
 # --- claude-agent-acp -------------------------------------------------------------------------
-# Dallas's harness. Pinned like everything else: an ACP adapter changing underneath a review role
-# is a change to what review means. Version-checked separately from OpenCode — nesting it inside
+# Ripley's and Parker's harness. Pinned like everything else: an ACP adapter changing underneath a role
+# is a change to what its work means. Version-checked separately from OpenCode — nesting it inside
 # OpenCode's block meant it silently never installed once OpenCode was already current.
 if [[ "$("$BIN/claude-agent-acp" --version 2>/dev/null | tr -d '[:space:]')" != "$CLAUDE_AGENT_ACP_VERSION" ]]; then
   [[ $CHECK_ONLY == 1 ]] && { echo "MISSING claude-agent-acp ${CLAUDE_AGENT_ACP_VERSION}"; exit 1; }
@@ -120,8 +120,8 @@ if [[ "$("$BIN/claude-agent-acp" --version 2>/dev/null | tr -d '[:space:]')" != 
 fi
 
 # --- codex-acp --------------------------------------------------------------------------------
-# Ripley's and Parker's harness, pinned for the same reason as the rest: an ACP adapter changing
-# underneath an implementation role changes what "the accepted design was built" means.
+# Dallas's and Ash's harness, pinned for the same reason as the rest: an ACP adapter changing
+# underneath a review role is a change to what review means.
 if [[ "$("$BIN/codex-acp" --version 2>/dev/null | tr -d '[:space:]')" != "$CODEX_ACP_VERSION" ]]; then
   [[ $CHECK_ONLY == 1 ]] && { echo "MISSING codex-acp ${CODEX_ACP_VERSION}"; exit 1; }
   say "installing codex-acp ${CODEX_ACP_VERSION}"

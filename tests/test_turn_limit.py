@@ -1,7 +1,8 @@
 """turn-limit: a metered role's turn is stopped once it costs more than its limit, and no other turn is.
 
 The log lines have the shape that the pinned harnesses wrote on 2026-12-24 against a stand-in for the
-providers: codex-acp 1.12.0 (Codex 0.154.0) and claude-agent-acp 0.81.2 (Claude Code 2.1.280).
+providers: codex-acp 1.12.0 (Codex 0.154.0) and claude-agent-acp 0.81.2 (Claude Code 2.1.280). On 2026-12-28
+claude-agent-acp 0.120.1 (Claude Code 2.1.355) was tried the same way, and its logs have the same shape.
 """
 import importlib.machinery
 import importlib.util
@@ -85,7 +86,7 @@ class Claude:
     harness, model = "claude-agent-acp", OPUS
 
     def __init__(self, home, name=SESSION, folder=""):
-        self.path = home / ".claude/projects/-home-dallas-src-squad-ops" / folder / f"{name}.jsonl"
+        self.path = home / ".claude/projects/-home-ripley-src-squad-ops" / folder / f"{name}.jsonl"
         self.path.parent.mkdir(parents=True, exist_ok=True)
         self.calls = 0
 
@@ -619,9 +620,9 @@ def on_disk(log, home, clock, pause=lambda s: None):
 
 
 FOLDERS = {"codex-acp": (".codex", ".codex/sessions", ".codex/sessions/2026", ".codex/sessions/2026/12", ".codex/sessions/2026/12/24"),
-           "claude-agent-acp": (".claude", ".claude/projects", ".claude/projects/-home-dallas-src-squad-ops",
-                                f".claude/projects/-home-dallas-src-squad-ops/{SESSION}",
-                                f".claude/projects/-home-dallas-src-squad-ops/{SESSION}/subagents")}
+           "claude-agent-acp": (".claude", ".claude/projects", ".claude/projects/-home-ripley-src-squad-ops",
+                                f".claude/projects/-home-ripley-src-squad-ops/{SESSION}",
+                                f".claude/projects/-home-ripley-src-squad-ops/{SESSION}/subagents")}
 
 
 @pytest.mark.skipif(os.geteuid() == 0, reason="root reads any folder")
@@ -754,7 +755,7 @@ HARNESS = """
 import json, os, pathlib, sys, time
 stamp = lambda: __import__("datetime").datetime.now(__import__("datetime").timezone.utc).isoformat()
 home = pathlib.Path(os.environ["HOME"]); time.sleep(0.05)
-if ROLE == "ripley":
+if ROLE == "dallas":
     path = home / ".codex/sessions/2026/12/24/rollout-x.jsonl"
     begin = {"type": "event_msg", "payload": {"type": "task_started"}}
     call = lambda n: {"type": "event_msg", "payload": {"type": "token_count", "info": {"last_token_usage": {"input_tokens": 1000, "output_tokens": 50000},
@@ -775,7 +776,7 @@ def harness(role, calls):
     return HARNESS.replace("ROLE", repr(role)).replace("CALLS", str(calls))
 
 
-@pytest.mark.parametrize("role", ["ripley", "dallas"])
+@pytest.mark.parametrize("role", ["dallas", "ripley"])
 def test_the_role_is_stopped_and_stays_down(guard, tmp_path, capfd, role):
     ended = f"import signal\nsignal.signal(signal.SIGTERM, lambda *_: (open({str(tmp_path / 'told')!r}, 'w'), sys.exit(0)))"
     before = time.time()
@@ -791,35 +792,35 @@ def test_the_role_is_stopped_and_stays_down(guard, tmp_path, capfd, role):
     assert (tmp_path / "told").exists()
 
 
-@pytest.mark.parametrize("role", ["ripley", "dallas"])
+@pytest.mark.parametrize("role", ["dallas", "ripley"])
 def test_a_role_within_its_limit_is_left_alone(guard, capfd, role):
     assert guard(role, "4", harness(role, 2) + "time.sleep(0.5); sys.exit(3)") == 3
     assert "turn-limit" not in capfd.readouterr().err
 
 
 def test_the_harness_s_own_end_is_the_unit_s(guard):
-    assert guard("ripley", "4", "raise SystemExit(0)") == 0
-    assert guard("ripley", "4", "raise SystemExit(7)") == 7
-    assert guard("ripley", "4", "import os; os.kill(os.getpid(), 9)") == 137
+    assert guard("dallas", "4", "raise SystemExit(0)") == 0
+    assert guard("dallas", "4", "raise SystemExit(7)") == 7
+    assert guard("dallas", "4", "import os; os.kill(os.getpid(), 9)") == 137
 
 
 def test_only_the_guard_keeps_the_role_down(guard, capfd):
     """75 is the unit's "stay down". From the harness it is an exit like any other, and the unit restarts it."""
-    assert guard("ripley", "4", "raise SystemExit(75)") == 1
+    assert guard("dallas", "4", "raise SystemExit(75)") == 1
     said = capfd.readouterr().err
     assert "the harness ended with 75 by itself" in said and "stopping" not in said
 
 
 def test_a_stop_reaches_the_harness(tmp_path):
     code = ("import signal, sys, time; signal.signal(signal.SIGTERM, lambda *_: sys.exit(4)); print('up', flush=True); time.sleep(30)")
-    p = subprocess.Popen([sys.executable, str(BIN / "turn-limit"), "ripley", "4", sys.executable, "-c", code],
+    p = subprocess.Popen([sys.executable, str(BIN / "turn-limit"), "dallas", "4", sys.executable, "-c", code],
                          stdout=subprocess.PIPE, text=True, env={**os.environ, "HOME": str(tmp_path)})
     assert p.stdout.readline() == "up\n"
     p.send_signal(signal.SIGTERM)
     assert p.wait(15) == 4
 
 
-@pytest.mark.parametrize("role, usd", [("mother", "4"), ("ripley", "0"), ("nobody", "4")])
+@pytest.mark.parametrize("role, usd", [("mother", "4"), ("dallas", "0"), ("nobody", "4")])
 def test_a_limit_that_cannot_be_held_starts_nothing(guard, tmp_path, role, usd):
     with pytest.raises(SystemExit, match="can't hold a limit"):
         guard(role, usd, f"open({str(tmp_path / 'started')!r}, 'w')")
@@ -830,13 +831,13 @@ def test_a_role_whose_model_has_no_price_does_not_start(guard, tmp_path, monkeyp
     real = yaml.safe_load
     monkeypatch.setattr(tl.yaml, "safe_load", lambda text: {"models": {}} if "models:" in text else real(text))
     with pytest.raises(SystemExit, match="needs a price"):
-        guard("ripley", "4", f"open({str(tmp_path / 'started')!r}, 'w')")
+        guard("dallas", "4", f"open({str(tmp_path / 'started')!r}, 'w')")
     assert not (tmp_path / "started").exists()
 
 
 def test_a_model_without_a_price_counts_at_the_role_s_own(guard, capfd):
-    other = harness("dallas", 6).replace("claude-opus-5-5", "claude-unheard-of-9")
-    assert guard("dallas", "4", other + "time.sleep(30)") == 75
+    other = harness("ripley", 6).replace("claude-opus-5-5", "claude-unheard-of-9")
+    assert guard("ripley", "4", other + "time.sleep(30)") == 75
 
 
 # ---- how it is wired in ----------------------------------------------------------------------
@@ -851,14 +852,14 @@ def launched(amount, provider=""):
     start = LAUNCHER.index("ONE_WORKER_ARG=()")
     last = LAUNCHER[start:LAUNCHER.index('  --agent-command "$AGENT_CMD"', start)].rstrip().rstrip("\\")
     assert "\nexec ${TURN_LIMIT[@]" in last
-    script = (f"set -euo pipefail\nREPO={ROOT}\nROLE=ripley\nLOCAL_PROVIDER={provider}\ndie() {{ echo \"$*\" >&2; exit 1; }}\n"
+    script = (f"set -euo pipefail\nREPO={ROOT}\nROLE=dallas\nLOCAL_PROVIDER={provider}\ndie() {{ echo \"$*\" >&2; exit 1; }}\n"
               f"yaml_agent() {{ printf '%s' '{amount}'; }}\n{limit}\n" + last.replace("\nexec ", "\nprintf '%s\\n' ", 1))
     r = subprocess.run(["bash", "-c", script], capture_output=True, text=True)
     return r.stdout.split() if r.returncode == 0 else r.stderr.strip()
 
 
 def test_the_launcher_runs_a_limited_role_under_the_guard_with_one_worker():
-    assert launched("4") == [str(BIN / "turn-limit"), "ripley", "4", "buzz-acp", "--agents", "1"]
+    assert launched("4") == [str(BIN / "turn-limit"), "dallas", "4", "buzz-acp", "--agents", "1"]
     assert launched("2.50")[2] == "2.50"
 
 
@@ -887,4 +888,4 @@ def test_the_pinned_harnesses_are_the_ones_whose_logs_were_tried():
     Try a turn past its limit with the new version, with a helper agent and with a message in the middle. Then
     change the version here."""
     lock = (BIN / "versions.lock").read_text()
-    assert re.findall(r"^(?:CODEX|CLAUDE_AGENT)_ACP_VERSION=(\S+)", lock, re.M) == ["1.12.0", "0.81.2"]
+    assert re.findall(r"^(?:CODEX|CLAUDE_AGENT)_ACP_VERSION=(\S+)", lock, re.M) == ["1.12.0", "0.120.1"]
