@@ -330,3 +330,58 @@ def test_a_hold_reads_in_plain_words_in_the_thread():
     held = packet("paused", control={"state": "parked", "reason": "evidence_size_hold: complete evidence exceeds the limit"})
     text, _ = notice(held, "ShelfNote campaign 4")
     assert "paused for you. Its evidence was too large for a single review call" in text and "evidence_size_hold" not in text
+
+
+def _squadops(campaigns, away):
+    """A watcher over these campaigns, by ID; the ones in the set `away` can't be read. Returns it with its posts."""
+    posts = []
+
+    def rpc(request):
+        if request["command"] == "tracked":
+            return [{"id": cid, "channel": "c", "thread": "t-" + cid, "definition": "crew-" + cid} for cid in campaigns]
+        cid = request["args"].get("campaign")
+        if cid in away:
+            raise OSError("unavailable")
+        return campaigns[cid] if request["command"] == "packet" else NOTHING if request["command"] == "closing" else {}
+    return Watcher(sqlite3.connect(":memory:"), rpc, lambda item, text, yours: posts.append((item["id"], text, yours)),
+                   lambda cid, *_: "30023:x:closing-" + cid), posts
+
+
+def _begun(cid, day, state):
+    made = packet(state, "aborted" if state == "completed" else None)
+    made["campaign"] = {**made["campaign"], "campaign_id": cid, "created_at": f"2026-11-0{day}T10:00:00Z"}
+    return made
+
+
+def test_when_squadops_is_away_the_owner_hears_once_which_campaign_it_is_about():
+    # 2026-12-27: 15 posts about "this campaign", one for each closed campaign.
+    campaigns = {"cmp_a": _begun("cmp_a", 1, "completed"), "cmp_b": _begun("cmp_b", 2, "completed"),
+                 "cmp_c": _begun("cmp_c", 3, "at_proposal")}
+    away = set()
+    watcher, posts = _squadops(campaigns, away)
+    watcher.poll()
+    posts.clear()
+    away.update(campaigns)
+    for _ in range(5):
+        watcher.poll()
+    assert [(cid, yours) for cid, _text, yours in posts] == [("cmp_c", True)]
+    assert posts[0][1].startswith("@jladd I couldn't read the state of ShelfNote campaign 3 three times in a row")
+
+
+def test_a_campaign_keeps_its_number_while_an_earlier_one_cant_be_read():
+    campaigns = {"cmp_a": _begun("cmp_a", 1, "completed"), "cmp_b": _begun("cmp_b", 2, "at_proposal")}
+    away = set()
+    watcher, posts = _squadops(campaigns, away)
+    watcher.poll()
+    posts.clear()
+    away.add("cmp_a")
+    campaigns["cmp_b"] = _begun("cmp_b", 2, "completed")
+    watcher.poll()
+    assert len(posts) == 1 and posts[0][1].startswith("ShelfNote campaign 2: closed.")
+
+
+def test_a_campaign_never_read_is_named_by_its_definition_and_still_told():
+    watcher, posts = _squadops({"cmp_a": _begun("cmp_a", 1, "completed")}, {"cmp_a"})
+    for _ in range(4):
+        watcher.poll()
+    assert len(posts) == 1 and "the state of the campaign crew-cmp_a three times" in posts[0][1]
