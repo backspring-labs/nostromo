@@ -86,8 +86,10 @@ fi
 # anyone else. Repo-local config only: never touch the role's global git config.
 git config user.name  "$BOT_LOGIN"
 git config user.email "${BOT_UID}+${BOT_LOGIN}@users.noreply.github.com"
-# No stored credential. mint-token.sh issues a short-lived App token at push time.
+# No stored credential, and nobody else's: the empty helper drops any from the account's or the system's git config.
+# For github.com the role's own App issues a token at push time, which lives an hour and is written nowhere.
 git config credential.helper ""
+git config credential.https://github.com.helper "!$REPO/infrastructure/github/credential-helper.sh $ROLE"
 
 # A clone without tooling is a checkout the role cannot verify anything in — Brett's first lint
 # run had to fall back to `uvx ruff` because no venv existed, which he correctly flagged as a
