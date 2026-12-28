@@ -51,7 +51,9 @@ cd ~/src/squad-ops && source .venv/bin/activate
 ```
 
 **Never more workers than that.** They share the role's 4 GB with its own program. The script's default is
-one for each of the Spark's 20 processors, about 11 GB, and the kernel would end it.
+one for each of the Spark's 20 processors, about 11 GB, and the kernel ends it. That is so since the unit has
+`MemorySwapMax=0`. Before, what didn't fit went to the host's swap, and that cost everybody the shared engine: see
+the measurements below.
 
 `run-heavy` does four things first:
 
@@ -90,6 +92,8 @@ Each engineering rung's record takes one line from its result.
 |---|---|---|
 | The regression, `-n 4`, at squad-ops `45b53d9a2` | the Spark, by the squad-ops session, 2026-12-26 | 24,851 passed, 14 skipped, 14 min 4 s. Memory peak 3.7 GB with the page cache, under a 4 GB limit |
 | A process ended for memory, in a unit limited to 80 MB | the Spark, 2026-12-26 | With systemd's default the whole unit was stopped. With `OOMPolicy=continue` it went on |
+| A role's command that outgrew the 4 GB, with no limit on swap | the Spark, 2026-12-27, 23:04 | It put 4.3 GB into the host's swap. SquadOps's watchdog reads the host's swap, and stopped TensorFold, which Mother and Brett think with |
+| 200 MB in a unit limited to 80 MB, with `OOMPolicy=continue` | the Spark, 2026-12-27 | With no limit on swap it ran, 208 MB of it swapped. With `MemorySwapMax=0` it was ended, the unit's own program went on, and nothing was swapped |
 | **The regression, `-n 3`,** at the same commit, from a fresh clone, through `run-heavy` | the Spark, otherwise idle, 2026-12-26, 20:16 | **24,851 passed, 14 skipped, 12 min 10 s.** The processes themselves held 2.8 GB at most. With the page cache the peak was 3.6 GB, and the 4 GB limit was never reached |
 | The type ratchet, in the same clone | the Spark, 2026-12-26 | Passed: 306 errors, all in SquadOps's baseline. 6 s, 0.7 GB |
 

@@ -57,6 +57,9 @@ SyslogIdentifier=nostromo-%i
 # ollama.service, so this is a runaway guard rather than the §36 memory interlock. That interlock
 # belongs on Ollama (OLLAMA_MAX_LOADED_MODELS / keep-alive) and is still unbuilt.
 MemoryMax=4G
+# And no swap. Without this, what doesn't fit in the 4 GB goes to the host's swap instead of ending: on 2026-12-27 a
+# command of Parker's put 4.3 GB there, and SquadOps's watchdog, which reads the host's swap, stopped the shared engine.
+MemorySwapMax=0
 # A role's test run counts against the same limit. By default systemd stops the whole role when the kernel
 # ends any one of its processes for memory. With this, the run fails and the role goes on (run-heavy makes
 # the run the first to go).
