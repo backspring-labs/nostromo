@@ -88,8 +88,13 @@ ssh nostromo@spark /opt/nostromo/current/infrastructure/spark/bin/crewctl spend 
 ```
 
 **Go on only when each of the three was read in a later minute than the stop,** as in step 2. A role that has been stopped all along
-counts as well. If the failure is that the record can't be read at all, note from the providers' usage pages what the three have
-spent, and say so to the owner before going back. Then:
+counts as well.
+
+**Without that reading there is no going back.** If the record can't be read, all three stay stopped, on the newer release, until it
+can: `crewctl spend` names the log that is to blame. A figure from a provider's page doesn't replace the reading, because the ledger
+would never see it and would admit work against money that is spent.
+
+Then:
 
 ```bash
 infrastructure/spark/bin/deploy-spark.sh rollback
