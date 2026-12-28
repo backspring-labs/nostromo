@@ -227,6 +227,32 @@ def test_a_campaign_review_counts_too(crew):
     assert crew.spent("dallas")["usd"] == pytest.approx((10000 * PRICES[GPT]["input"] + 500 * PRICES[GPT]["output"]) / 1e6)
 
 
+def test_only_what_was_read_before_a_change_of_harness_counts(crew, monkeypatch):
+    """The outside review of #169: a release that gives a role another harness no longer reads the old one's logs. So
+    docs/runbooks/model-switch-2026-12-28.md stops the role, waits for a reading, and changes the release after it."""
+    manifest = sr.crew("manifest.yaml")
+    read = sr.crew
+
+    def release(harness, provider):
+        manifest["agents"]["parker"].update(harness=harness, provider=provider)
+    monkeypatch.setattr(sr, "crew", lambda name: manifest if name == "manifest.yaml" else read(name))
+
+    release("codex-acp", "openai")
+    crew.log("parker", "before", [codex(NOW - 60, 1000, 10, 1010)])
+    crew.record("parker")
+    release("claude-agent-acp", "anthropic")
+    new = crew.home / "parker/.claude/projects/-home-parker-src/a.jsonl"
+    new.parent.mkdir(parents=True)
+    new.write_text(json.dumps(claude(NOW + 200, "msg_1", 5)) + "\n")
+    crew.record("parker", NOW + 300)
+    assert crew.spent("parker", NOW + 300)["calls"] == 2, "what was read stays, and the new harness's calls come to it"
+
+    crew.log("parker", "after", [codex(NOW + 310, 1000, 10, 1010)], at=NOW + 310)  # the old harness went on after the change
+    crew.record("parker", NOW + 600)
+    row = crew.spent("parker", NOW + 600)
+    assert row["calls"] == 2 and row["current"], "nobody would notice, hence the order of the steps"
+
+
 def test_only_the_providers_month_counts(crew):
     first = sr.month_start(NOW)
     assert stamp(first) == "2026-12-01T00:00:00.000Z"

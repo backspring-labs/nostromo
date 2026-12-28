@@ -103,7 +103,8 @@ def shown(b):
         if "budget" not in m:
             lines.append(f"  {role:<8} UNKNOWN, nothing is admitted: {m['unknown']}")
             continue
-        lines.append(f"  {role:<8} room for {dollars(max(m['free'], 0))}: {told(m)}. Paid from {PAID_FROM[m['paid_from']]}")
+        lines.append(f"  {role:<8} room for {dollars(max(m['free'], 0))}: {told(m)}. Turns are paid from {PAID_FROM[m['paid_from']]}"
+                     + (f", checks of Campaigns from {PAID_FROM[m['reviews_paid_from']]}" if m["reviews_paid_from"] else ""))
         if m["unknown"]:
             lines.append(f"           NOT CURRENT, nothing is admitted: {m['unknown']}")
     lines.append("open reservations:" if b["reservations"] else "no open reservations")

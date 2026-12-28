@@ -105,9 +105,11 @@ def test_the_owners_figures_are_the_ones_in_the_files(work):
 def test_cash_and_the_claude_credits_are_shown_apart(work):
     seen = _asked(work)
     assert {role: month["paid_from"] for role, month in seen["roles"].items()} == {"ripley": "claude_credits", "dallas": "cash", "parker": "claude_credits"}
-    shown = client.shown(seen).splitlines()
-    assert {line.split()[0] for line in shown if line.endswith("Paid from the Claude credits")} == {"ripley", "parker"}
-    assert [line.split()[0] for line in shown if line.endswith("Paid from cash")] == ["dallas"]
+    said = {line.split()[0]: line.rpartition(". ")[2] for line in client.shown(seen).splitlines() if "paid from" in line}
+    # The checks of Campaigns stay with the companies they were at, so for two roles somebody else pays for those.
+    assert said == {"ripley": "Turns are paid from the Claude credits, checks of Campaigns from cash",
+                    "dallas": "Turns are paid from cash, checks of Campaigns from the Claude credits",
+                    "parker": "Turns are paid from the Claude credits"}
 
 
 def test_a_paid_role_without_a_limit_for_its_turns_gets_nothing(tmp_path):

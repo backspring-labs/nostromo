@@ -29,19 +29,33 @@ infrastructure/providers/put-key.sh dallas
 Each asks the provider for the role's model with the new key, which costs nothing, and says **OK** once the key is in
 place. If it says anything else, nothing was changed. The key is never shown.
 
-## 2. The deploy, when the crew is idle
+## 2. Stop the three, then deploy
 
-Idle for ten minutes, so that the spend record has read the last calls of the old harnesses. From merged `main`, on the Mac:
+**The spend record reads only the logs of the harness that the release in use names for a role.** A call that a role made
+with the other harness, and that no reading has seen when the release changes, would be missing for good, and the total
+would still count as current. So the release changes only while Ripley, Parker and Dallas are stopped and their last calls
+have been read. That goes for both directions.
+
+When the crew is idle and no Campaign runs. Tell the owner first: a message to a stopped role isn't taken up later.
+
+```bash
+ssh nostromo@spark '/opt/nostromo/current/infrastructure/spark/bin/crewctl stop ripley parker dallas; TZ=America/New_York date'
+ssh nostromo@spark /opt/nostromo/current/infrastructure/spark/bin/crewctl spend      # again, up to six minutes later
+```
+
+**Go on only when `spend` says of each of the three that it was read in a later minute than the stop,** and says nothing of
+`OLD`, `TOO LOW`, `NEVER READ` or `UNKNOWN`. If it doesn't within ten minutes, find out why first. Nothing has changed yet, and
+`crewctl start ripley parker dallas` ends it.
+
+Then, from merged `main`, on the Mac:
 
 ```bash
 infrastructure/spark/bin/deploy-spark.sh
-ssh nostromo@spark /opt/nostromo/nostromo-src/infrastructure/spark/bin/install-base.sh   # claude-agent-acp 0.120.1
+ssh nostromo@spark /opt/nostromo/current/infrastructure/spark/bin/install-base.sh   # claude-agent-acp 0.120.1
 infrastructure/spark/bin/rollout.sh ripley
 ```
 
-**The adapter isn't part of the release.** Between the second line and Dallas's restart, a Dallas who restarts by
-chance is on Codex already, because the release is. A Dallas who is still running has lost the program under it, so
-nobody asks Dallas anything until Dallas is restarted in step 3.
+**Parker and Dallas stay stopped until Ripley has passed step 3.** The adapter isn't part of the release, hence the second line.
 
 ## 3. The tests with a real key, on Ripley alone
 
@@ -49,13 +63,13 @@ A few cents. Everything here was shown on 2026-12-28 with a made-up model server
 
 | Test | Good when |
 |---|---|
-| The owner asks Ripley a question that needs a command, such as the last commit of `next` | the answer is right, and `crewctl spend` has calls at `claude-opus-5-6` |
+| The owner asks Ripley a question that needs a command, such as the last commit of `next` | the answer is right. `infrastructure/spark/bin/token-report.sh ripley --turns`, on the Mac, names `claude-opus-5-6`. After the next reading `crewctl spend` has more calls for Ripley than before |
 | A second message while a longer turn runs | the turn takes it up |
 | The owner stops a turn: `!cancel`, with Ripley mentioned, in the same thread | it ends, and Ripley answers the next message |
 | The Billing page | the credits' balance has fallen |
 
-**If one fails, go to 5.** Otherwise `rollout.sh parker dallas`, the first question to each of them again, and
-`infrastructure/buzz/bin/sync-profiles.sh` for the labels in Buzz.
+**If one fails, go to 5.** Otherwise `rollout.sh parker dallas`, the first question to each of them again (`claude-sonnet-5-6` for
+Parker, `gpt-5.6-sol` for Dallas), and `infrastructure/buzz/bin/sync-profiles.sh` for the labels in Buzz.
 
 ## 4. Afterwards, the owner
 
@@ -66,11 +80,22 @@ A few cents. Everything here was shown on 2026-12-28 with a made-up model server
 
 ## 5. Going back
 
+The older release doesn't read the logs that Ripley's and Parker's new harness writes, nor Dallas's. So first the same as in step 2:
+
+```bash
+ssh nostromo@spark '/opt/nostromo/current/infrastructure/spark/bin/crewctl stop ripley parker dallas; TZ=America/New_York date'
+ssh nostromo@spark /opt/nostromo/current/infrastructure/spark/bin/crewctl spend      # again, up to six minutes later
+```
+
+**Go on only when each of the three was read in a later minute than the stop,** as in step 2. A role that has been stopped all along
+counts as well. If the failure is that the record can't be read at all, note from the providers' usage pages what the three have
+spent, and say so to the owner before going back. Then:
+
 ```bash
 infrastructure/spark/bin/deploy-spark.sh rollback
-ssh nostromo@spark /opt/nostromo/nostromo-src/infrastructure/spark/bin/install-base.sh   # claude-agent-acp 0.81.2 again
+ssh nostromo@spark /opt/nostromo/current/infrastructure/spark/bin/install-base.sh   # claude-agent-acp 0.81.2 again
 infrastructure/spark/bin/rollout.sh ripley parker dallas
 ```
 
-**The second line isn't optional.** The older release starts the adapter without the program in front of it, and 0.120.1
+**The second line of these isn't optional.** The older release starts the adapter without the program in front of it, and 0.120.1
 would refuse it.
