@@ -95,4 +95,5 @@ Each engineering rung's record takes one line from its result.
 
 **How the two runs at 20:16 were made:** as `nostromo`, in a throwaway clone that `provision-clone.sh` made, in a
 unit with a role's memory limit and `OOMPolicy=continue`. The broker's answer to `run-heavy` was a stand-in,
-because the broker that ran there didn't know the question yet. No role has made the run itself so far.
+because the broker that ran there didn't know the question yet. **It had the wrong shape,** so Parker's first own
+attempt, on 2026-12-27, was refused with 75 although the box was free. No role has made the run itself so far.

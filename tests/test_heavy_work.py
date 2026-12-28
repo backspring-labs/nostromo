@@ -1,7 +1,11 @@
 """A long test run or a build waits while a counted Campaign has the Spark (#126)."""
 import json
 import os
+import socketserver
 import subprocess
+import sys
+import tempfile
+import threading
 from pathlib import Path
 
 import pytest
@@ -86,7 +90,8 @@ def test_it_takes_no_arguments(tmp_path):
 
 # ---- the command a role runs ------------------------------------------------------------------
 
-FREE = {"ok": True, "result": {"may_begin": True, "counted_campaigns": []}}
+# As campaignctl prints it. test_the_brokers_own_answer_... holds this shape to the real client.
+FREE = {"may_begin": True, "counted_campaigns": []}
 
 
 def git(where, *args):
@@ -104,7 +109,7 @@ def clone(tmp_path):
     return tmp_path / "clone"
 
 
-def run(tmp_path, where, answer, *command, status=0):
+def run(tmp_path, where, answer, *command, status=0, client=None):
     fake = tmp_path / "bin"
     fake.mkdir(exist_ok=True)
     text = answer if isinstance(answer, str) else json.dumps(answer)
@@ -112,6 +117,8 @@ def run(tmp_path, where, answer, *command, status=0):
     (fake / "campaignctl").write_text(
         f'#!/bin/bash\n[[ "$*" == "heavy-work --args -" && "$(cat)" == "{{}}" ]] || {{ echo "asked otherwise: $*"; exit 9; }}\n'
         f'cat "{tmp_path}/answer"\nexit {status}\n')
+    if client:
+        (fake / "campaignctl").write_text(client)
     (fake / "campaignctl").chmod(0o755)
     if not any(os.access(Path(d) / "timeout", os.X_OK) for d in os.environ["PATH"].split(":")):
         (fake / "timeout").write_text('#!/bin/bash\nshift\nexec "$@"\n')   # a Mac has none
@@ -127,10 +134,10 @@ def test_it_runs_the_command_and_keeps_its_exit_code(tmp_path, clone):
 
 
 @pytest.mark.parametrize("answer,status,says", [
-    ({"ok": True, "result": {"may_begin": False, "counted_campaigns": [{"campaign": "cmp-2", "state": "building"}]}}, 0, "cmp-2 (building)"),
+    ({"may_begin": False, "counted_campaigns": [{"campaign": "cmp-2", "state": "building"}]}, 0, "cmp-2 (building)"),
     ({"ok": False, "error": "SquadOps unreachable"}, 1, "SquadOps unreachable"),
-    ({"ok": True, "result": {"may_begin": "true", "counted_campaigns": []}}, 0, "nothing was started"),
-    ({"ok": True, "result": {}}, 0, "can not be read"), ({"ok": True}, 0, "can not be read"),
+    ({"may_begin": "true", "counted_campaigns": []}, 0, "nothing was started"),
+    ({}, 0, "can not be read"), ({"ok": True, "result": FREE}, 0, "can not be read"),
     ("[]", 0, "can not be read"), ("null", 0, "can not be read"), ("", 1, "can not be read"),
     ("client input or connection failed", 1, "client input or connection failed"),
 ])
@@ -138,6 +145,35 @@ def test_without_the_exact_permission_nothing_starts(tmp_path, clone, answer, st
     done = run(tmp_path, clone, answer, "touch", "started", status=status)
     assert done.returncode == 75 and says in done.stderr and "nothing was started" in done.stderr
     assert not (clone / "started").exists()
+
+
+@pytest.mark.parametrize("projects,begins,says", [
+    ({"one": []}, True, ""),
+    ({"one": [campaign("cmp-2", "building", engine_reserved=True)]}, False, "a counted Campaign has the box: cmp-2 (building)"),
+    ({}, False, "SquadOps's projects are unreadable"),
+], ids=["free", "counted", "unreadable"])
+def test_the_brokers_own_answer_through_the_real_client(tmp_path, clone, projects, begins, says):
+    """Parker's first use, 2026-12-27: the box was free and nothing started, because every test here had its own
+    idea of what campaignctl prints. This one has the broker, the socket and the client themselves."""
+    class Answer(socketserver.StreamRequestHandler):
+        def handle(self):
+            try:
+                asked = json.loads(self.rfile.readline())
+                assert asked["command"] == "heavy-work"
+                said = {"ok": True, "result": ask(tmp_path, SquadOps(**projects), args=asked["args"])}
+            except Refused as error:
+                said = {"ok": False, "error": str(error)}
+            self.wfile.write(json.dumps(said).encode() + b"\n")
+
+    with tempfile.TemporaryDirectory(dir="/tmp") as short:   # a socket's path has a limit of about 100 characters
+        with socketserver.UnixStreamServer(f"{short}/s", Answer) as server:
+            thread = threading.Thread(target=server.handle_request, daemon=True)
+            thread.start()
+            done = run(tmp_path, clone, "", "echo", "ran", client=(
+                f"#!{sys.executable}\nimport sys\nsys.path.insert(0, {str(ROOT)!r})\n"
+                f"from runtime.campaigns.cli import main\nsys.argv += ['--socket', {short + '/s'!r}]\nsys.exit(main())\n"))
+            thread.join(timeout=10)
+    assert (done.returncode, done.stdout) == ((0, "ran\n") if begins else (75, "")) and says in done.stderr
 
 
 def test_without_the_broker_nothing_starts(tmp_path, clone):
