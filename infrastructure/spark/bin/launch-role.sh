@@ -538,6 +538,10 @@ GEMINI
       if [[ -n "$PINNED" ]]; then export ANTHROPIC_MODEL="$PINNED"; fi
       # And no other model when the API refuses that one: Claude Code would pick one by itself.
       export CLAUDE_CODE_DISABLE_MODEL_ACCESS_FALLBACK=1
+      # Nor a CLAUDE.md, nor a memory of its own, both of which Claude Code would load by itself. squad-ops's CLAUDE.md
+      # is for the owner's AI sessions: it says to branch from main, to merge and to deploy, and a role may do none of
+      # that. What a role goes by is its persona, its prompt, and the AGENTS.md that the prompt sends it to.
+      export CLAUDE_CODE_DISABLE_CLAUDE_MDS=1
       # Context controls, from the manifest, for the same reason as Codex's below: every model call sends the
       # session so far again. Without them Claude Code hands back 30,000 characters of a command's output and
       # 25,000 tokens of a file or of an MCP tool's answer, and summarizes the session near 400,000 tokens.

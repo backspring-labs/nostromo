@@ -77,6 +77,7 @@ def test_a_role_on_claude_starts_with_its_model_its_limits_and_the_older_protoco
     command = said[said.index("arg --agent-command") + 1].removeprefix("arg ")
     assert command == str(ROOT / "infrastructure/spark/acp-v1/claude-agent-acp") and os.access(command, os.X_OK)
     for setting in (f"ANTHROPIC_MODEL={AGENTS[role]['model']}", "ANTHROPIC_API_KEY=made-up", "CLAUDE_CODE_DISABLE_MODEL_ACCESS_FALLBACK=1",
+                    "CLAUDE_CODE_DISABLE_CLAUDE_MDS=1",
                     "BASH_MAX_OUTPUT_LENGTH=16000", "MAX_MCP_OUTPUT_TOKENS=4000", "CLAUDE_CODE_FILE_READ_MAX_OUTPUT_TOKENS=10000",
                     "CLAUDE_CODE_AUTO_COMPACT_WINDOW=100000"):
         assert setting in said

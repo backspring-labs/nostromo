@@ -1526,7 +1526,10 @@ to $50 from the credits, which the owner ruled on 2026-12-27 and which was never
 $4), what each may do on GitHub, the checks of Campaigns, and Dallas's place as reviewer of every merge.
 
 **What is new in how the two work:**
-- They read squad-ops's `CLAUDE.md` by themselves, as Claude Code does. Codex doesn't.
+- Claude Code would load squad-ops's `CLAUDE.md` by itself. That file is for the owner's AI sessions: it says to
+  branch from `main`, to merge and to deploy, which no role may. The launcher turns the loading off, and Claude
+  Code's own memory with it. Codex loads neither, so the two work as before. **Dallas had both on Claude, and
+  has neither on Codex.**
 - Claude Code would sign their commits and pull requests as the owner's AI sessions do. The launcher turns that
   off, because any act of a session counts against the crew during independent commissioning (§0).
 - If the API refuses a role its model, the turn fails. Claude Code would otherwise choose another one.
