@@ -135,6 +135,16 @@ def test_metered_codex_roles_cap_their_context(agents):
         assert isinstance(compact, int) and 20000 <= compact <= 200000, f"{name}: compaction limit {compact!r}"
 
 
+def test_metered_claude_roles_cap_their_context(agents):
+    # The same for Claude Code, whose own defaults are 30,000 characters, 25,000 tokens and a summary near 400,000.
+    for name, agent in agents.items():
+        if agent["harness"] != "claude-agent-acp":
+            continue
+        assert 1000 <= agent["claude_tool_output_token_limit"] <= 10000, name
+        assert 1000 <= agent["claude_file_read_token_limit"] <= 25000, name
+        assert 100000 <= agent["claude_auto_compact_token_limit"] <= 200000, name  # it takes none under 100,000
+
+
 def test_metered_roles_start_fresh_after_idle(agents):
     # buzz-acp never reloads a session, so tearing the idle pool down is what gives the next message a
     # fresh one. Without it, a DM the next morning re-sends yesterday's whole session on every call.
@@ -368,20 +378,28 @@ def test_tensorfold_roles_fit_the_served_window(manifest, agents):
             assert agent["harness"] == "buzz-agent", name
 
 
-def test_ripley_and_parker_use_openai_with_distinct_boundaries(agents):
+def test_ripley_and_parker_use_anthropic_with_distinct_boundaries(agents):
     for name in ("ripley", "parker"):
-        assert agents[name]["provider"] == "openai", name
-        assert agents[name]["harness"] == "codex-acp", name
+        assert agents[name]["provider"] == "anthropic", name
+        assert agents[name]["harness"] == "claude-agent-acp", name
     assert agents["ripley"]["budget_profile"] != agents["parker"]["budget_profile"]
     assert agents["ripley"]["provider_boundary"] != agents["parker"]["provider_boundary"]
 
 
-def test_dallas_uses_anthropic_independently_of_ripley(agents):
-    dallas, ripley = agents["dallas"], agents["ripley"]
-    assert dallas["provider"] == "anthropic"
-    assert dallas["harness"] == "claude-agent-acp"
-    assert dallas["provider"] != ripley["provider"], "NSTR-COL-004 model-family independence"
-    assert dallas["harness"] != ripley["harness"]
+def test_dallas_uses_openai_independently_of_those_whose_work_dallas_reviews(agents):
+    dallas = agents["dallas"]
+    assert dallas["provider"] == "openai"
+    assert dallas["harness"] == "codex-acp"
+    for author in ("ripley", "parker"):
+        assert dallas["provider"] != agents[author]["provider"], "NSTR-COL-004 model-family independence"
+        assert dallas["harness"] != agents[author]["harness"]
+
+
+def test_the_manifest_says_what_rules_on_a_campaign_and_what_checks_it(agents):
+    # Those two are programs of the broker's with models of their own, and still of two companies.
+    from runtime.campaigns.review import MODELS
+    assert {name: agent["review_model"] for name, agent in agents.items() if "review_model" in agent} == MODELS
+    assert agents["ripley"]["review_provider"] != agents["dallas"]["review_provider"]
 
 
 def test_ash_is_subscription_backed(agents):
@@ -458,16 +476,24 @@ def _configured_envelope(budgets) -> int:
     return sum(
         p["amount_usd"]
         for p in budgets["profiles"].values()
-        if p["type"] in {"fixed", "provider_hard_limit"}
+        if p["type"] in {"fixed", "provider_hard_limit"} and "paid_from" not in p
     )
 
 
-def test_configured_envelope_is_140_under_150_ceiling(budgets):
+def test_configured_cash_envelope_is_45_under_150_ceiling(budgets):
     envelope = _configured_envelope(budgets)
     ceiling = budgets["monthly_incremental_ceiling_usd"]
-    assert envelope == 140
+    assert envelope == 45
     assert ceiling == 150
     assert envelope < ceiling
+
+
+def test_ripley_and_parker_are_paid_from_the_claude_credits_and_within_them(budgets):
+    """A profile outside the cash ceiling has to be one of Anthropic's, and all of them together fit the credits (D-N24)."""
+    credited = {name: p for name, p in budgets["profiles"].items() if "paid_from" in p}
+    assert set(credited) == {"ripley", "parker"}
+    assert all(p["paid_from"] == "claude_credits" and p["provider"] == "anthropic" for p in credited.values())
+    assert sum(p["amount_usd"] for p in credited.values()) <= budgets["monthly_claude_credits_usd"] == 100
 
 
 def test_role_caps_match_specification(budgets):
@@ -548,9 +574,9 @@ def test_local_agent_templates_define_no_provider_keys():
 
 def test_cloud_templates_carry_only_their_own_provider_key():
     expected = {
-        "ripley": {"OPENAI_API_KEY"},
-        "parker": {"OPENAI_API_KEY"},
-        "dallas": {"ANTHROPIC_API_KEY"},
+        "ripley": {"ANTHROPIC_API_KEY"},
+        "parker": {"ANTHROPIC_API_KEY"},
+        "dallas": {"OPENAI_API_KEY"},
     }
     for name, wanted in expected.items():
         keys = {k for k in _assignments((ENV / f"{name}.env.example").read_text()) if k.endswith("_API_KEY")}

@@ -98,11 +98,12 @@ def _settings(home, text):
 
 def test_the_logs_are_kept_where_there_are_no_settings_yet(tmp_path):
     assert _keep_logs(tmp_path).stdout == "started\n"
-    assert json.loads((tmp_path / ".claude/settings.json").read_text()) == {"cleanupPeriodDays": 400}
+    assert json.loads((tmp_path / ".claude/settings.json").read_text()) == {"cleanupPeriodDays": 400, "attribution": False}
     assert [p.name for p in (tmp_path / ".claude").iterdir()] == ["settings.json"]
 
 
-@pytest.mark.parametrize("before", [{}, {"cleanupPeriodDays": 30}], ids=["not set", "set to 30"])
+@pytest.mark.parametrize("before", [{}, {"cleanupPeriodDays": 30}, {"cleanupPeriodDays": 400}, {"attribution": {"commit": "By Claude"}}],
+                         ids=["not set", "set to 30", "only the days", "another signature"])
 def test_every_other_setting_stays_as_it_is(tmp_path, before):
     """Review of #118 at 2be1b65: permissions and the language were lost."""
     others = {"permissions": {"deny": ["Bash(rm:*)", "Read(.env)"], "allow": ["Bash(git log:*)"]}, "language": "français",
@@ -111,14 +112,14 @@ def test_every_other_setting_stays_as_it_is(tmp_path, before):
     path = _settings(tmp_path, json.dumps({**before, **others}))
     assert _keep_logs(tmp_path).stdout == "started\n"
     after = json.loads(path.read_text())
-    assert after.pop("cleanupPeriodDays") == 400
+    assert after.pop("cleanupPeriodDays") == 400 and after.pop("attribution") is False
     assert after == others and list(after) == list(others)
     assert path.stat().st_mode & 0o777 == 0o600
     assert [p.name for p in path.parent.iterdir()] == ["settings.json"]
 
 
 def test_settings_that_already_say_so_are_not_written_again(tmp_path):
-    path = _settings(tmp_path, '{"language":"en",   "cleanupPeriodDays":400}')
+    path = _settings(tmp_path, '{"language":"en",   "cleanupPeriodDays":400,"attribution":false}')
     was = path.stat()
     assert _keep_logs(tmp_path).stdout == "started\n"
     assert (path.stat().st_ino, path.stat().st_mtime_ns) == (was.st_ino, was.st_mtime_ns)
@@ -152,7 +153,7 @@ def test_one_name_in_two_places_and_ordinary_numbers_are_no_fault(tmp_path):
     path = _settings(tmp_path, '{"a": {"x": 1}, "b": {"x": 2.5}, "c": [1e3, -0.25, 12345678901234567890]}')
     assert _keep_logs(tmp_path).stdout == "started\n"
     assert json.loads(path.read_text()) == {"a": {"x": 1}, "b": {"x": 2.5}, "c": [1000.0, -0.25, 12345678901234567890],
-                                            "cleanupPeriodDays": 400}
+                                            "cleanupPeriodDays": 400, "attribution": False}
 
 
 @pytest.mark.skipif(os.geteuid() == 0, reason="root writes anywhere")
@@ -178,7 +179,7 @@ def test_only_a_number_of_days_is_one(tmp_path, days):
     assert not (tmp_path / ".claude").exists()
 
 
-def test_the_logs_of_dallas_alone_are_kept_for_400_days():
+def test_the_logs_of_every_role_on_claude_are_kept_for_400_days():
     agents = yaml.safe_load((LAUNCHER.parents[3] / "crew/manifest.yaml").read_text())["agents"]
-    assert {role: a["keep_logs_days"] for role, a in agents.items() if "keep_logs_days" in a} == {"dallas": 400}
-    assert agents["dallas"]["harness"] == "claude-agent-acp"  # the launcher reads it for no other harness
+    on_claude = {role for role, a in agents.items() if a["harness"] == "claude-agent-acp"}  # the launcher reads it for no other
+    assert {role: a["keep_logs_days"] for role, a in agents.items() if "keep_logs_days" in a} == dict.fromkeys(on_claude, 400)

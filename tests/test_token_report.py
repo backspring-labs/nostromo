@@ -34,42 +34,42 @@ def run(tmp_path, user, on_spark=False):
     if on_spark:
         spark.mkdir(exist_ok=True)
     r = subprocess.run(
-        ["bash", str(SCRIPT), "ripley", "--since", "2026-12-01"], capture_output=True, text=True,
+        ["bash", str(SCRIPT), "dallas", "--since", "2026-12-01"], capture_output=True, text=True,
         env={"PATH": f"{bindir}:/usr/bin:/bin", "CALLS": str(calls), "NOSTROMO_SPARK_REPO": str(spark)},
     )
     return r, (calls.read_text().split("\n") if calls.exists() else [])
 
 
 def test_the_role_itself_reads_locally_without_ssh(tmp_path):
-    r, calls = run(tmp_path, "ripley", on_spark=True)
+    r, calls = run(tmp_path, "dallas", on_spark=True)
     assert r.returncode == 0, r.stderr
-    assert "LOCAL ripley" in calls
+    assert "LOCAL dallas" in calls
     assert not any(c.startswith("SSH") for c in calls)
 
 
 def test_from_the_mac_it_reads_over_ssh_as_the_role(tmp_path):
     r, calls = run(tmp_path, "jladd", on_spark=False)
     assert r.returncode == 0, r.stderr
-    assert "SSH ripley@spark" in calls
+    assert "SSH dallas@spark" in calls
     assert not any(c.startswith("LOCAL") for c in calls)
 
 
 def test_another_user_on_the_spark_is_refused(tmp_path):
     r, calls = run(tmp_path, "parker", on_spark=True)
     assert r.returncode == 2
-    assert "run this as ripley itself" in r.stderr
+    assert "run this as dallas itself" in r.stderr
     assert calls == []
 
 
 def test_an_off_spark_account_named_like_the_role_still_uses_ssh(tmp_path):
     # Review of #76: matching the username alone would read locally on any machine.
-    r, calls = run(tmp_path, "ripley", on_spark=False)
+    r, calls = run(tmp_path, "dallas", on_spark=False)
     assert r.returncode == 0, r.stderr
-    assert "SSH ripley@spark" in calls
+    assert "SSH dallas@spark" in calls
     assert not any(c.startswith("LOCAL") for c in calls)
 
 
-def report(home, role="ripley"):
+def report(home, role="dallas"):
     """The script's own Python, on the logs in `home`."""
     body = SCRIPT.read_text().split("<<'PY'\n", 1)[1].rsplit("\nPY\n", 1)[0]
     body = body.replace("/opt/nostromo/nostromo-src/crew", str(ROOT / "crew"))
@@ -79,9 +79,9 @@ def report(home, role="ripley"):
 
 
 @pytest.mark.parametrize("role, name, record", [
-    ("ripley", ".codex/sessions/2026/12/24/rollout-2026-12-24T10-00-00-x.jsonl", {"type": "event_msg", "payload": {"type": "token_count", "info": {
+    ("dallas", ".codex/sessions/2026/12/24/rollout-2026-12-24T10-00-00-x.jsonl", {"type": "event_msg", "payload": {"type": "token_count", "info": {
         "last_token_usage": {"input_tokens": 100000, "output_tokens": 0}, "total_token_usage": {"total_tokens": 100000}}}}),
-    ("dallas", ".claude/projects/-home-dallas-src/x.jsonl", {"type": "assistant", "message": {
+    ("ripley", ".claude/projects/-home-ripley-src/x.jsonl", {"type": "assistant", "message": {
         "id": "msg_1", "model": "claude-opus-5-5", "usage": {"input_tokens": 100000, "output_tokens": 0}}}),
 ])
 def test_a_damaged_line_stops_the_report_and_one_being_written_does_not(tmp_path, role, name, record):
@@ -113,11 +113,11 @@ def test_a_call_that_codex_logged_twice_is_counted_once(tmp_path):
 def test_a_helper_agent_s_calls_are_in_the_report(tmp_path):
     # Claude Code keeps a helper agent's log a folder deeper than the session's.
     for name, mid in (("x.jsonl", "msg_1"), ("x/subagents/agent-a0d3.jsonl", "msg_2")):
-        log = tmp_path / ".claude/projects/-home-dallas-src" / name
+        log = tmp_path / ".claude/projects/-home-ripley-src" / name
         log.parent.mkdir(parents=True, exist_ok=True)
         log.write_text(json.dumps({"timestamp": "2026-12-24T15:00:00.000Z", "type": "assistant", "message": {
             "id": mid, "model": "claude-opus-5-5", "usage": {"input_tokens": 100000, "output_tokens": 0}}}) + "\n")
-    r = report(tmp_path, "dallas")
+    r = report(tmp_path, "ripley")
     assert r.returncode == 0, r.stderr
     total = next(line for line in r.stdout.splitlines() if line.startswith("total since"))
     assert total.split()[3] == "2" and total.endswith("$  0.80"), total
@@ -125,16 +125,16 @@ def test_a_helper_agent_s_calls_are_in_the_report(tmp_path):
 
 @pytest.mark.skipif(os.geteuid() == 0, reason="root reads any folder")
 def test_a_log_folder_that_cannot_be_listed_stops_the_report(tmp_path):
-    folder = tmp_path / ".claude/projects/-home-dallas-src"
+    folder = tmp_path / ".claude/projects/-home-ripley-src"
     folder.mkdir(parents=True)
     (folder / "x.jsonl").write_text("")
     folder.chmod(0o300)
     try:
-        r = report(tmp_path, "dallas")
+        r = report(tmp_path, "ripley")
     finally:
         folder.chmod(0o700)
     assert r.returncode == 1 and "total since" not in r.stdout
-    assert "token-report: .claude/projects/-home-dallas-src: PermissionError" in r.stderr, r.stderr
+    assert "token-report: .claude/projects/-home-ripley-src: PermissionError" in r.stderr, r.stderr
 
 
 def test_a_campaign_s_reviews_are_in_the_report(tmp_path):

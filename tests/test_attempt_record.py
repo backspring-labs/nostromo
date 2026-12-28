@@ -75,7 +75,7 @@ def test_it_names_everything_that_the_plan_lists(spark):
     assert out["nostromo"]["files"]["crew/manifest.yaml"] == hashlib.sha256((ROOT / "crew/manifest.yaml").read_bytes()).hexdigest()
     assert out["squadops"]["deploy"]["revision"] == "45b53d9a2" and out["squadops"]["agents"] == {"max": "45b53d9a2"}
     assert out["buzz"]["commit"] == "cc28660c" and set(out["pins"]["installed"]) == {"codex-acp", "claude-agent-acp"}
-    assert out["roles"]["parker"]["model"] == "gpt-5.6-sol" and out["roles"]["parker"]["started"] == "2026-12-26T16:48:24-05:00"
+    assert out["roles"]["parker"]["model"] == "claude-sonnet-5-6" and out["roles"]["parker"]["started"] == "2026-12-26T16:48:24-05:00"
     assert out["roles"]["lambert"]["started"] is None
     assert set(out["governance"]) == {"backspring-labs/nostromo", "backspring-labs/squad-ops"}
     assert out["budget"]["parker"]["spent_usd"] == 1.5 and out["held_out"] == {"s1": "a" * 64}

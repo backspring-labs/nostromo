@@ -63,7 +63,8 @@ UNIT = re.compile(r"^nostromo@([a-z]+)\.service$")
 # (provider, what the refusal says). Kept to wording a provider uses for a spent budget, so a
 # transient 429 or an overloaded 529 is never mistaken for one.
 EXHAUSTED = [
-    ("anthropic", re.compile(r"reached your specified workspace API usage limits", re.I)),
+    # A workspace's own limit, the organization's own, and the limit of the organization's tier.
+    ("anthropic", re.compile(r"reached your (?:specified )?(?:workspace )?API usage limits", re.I)),
     ("anthropic", re.compile(r"credit balance is too low", re.I)),
     ("openai", re.compile(r"insufficient_quota|exceeded your current quota", re.I)),
 ]
@@ -93,6 +94,12 @@ def next_month(now: dt.datetime) -> dt.datetime:
     return dt.datetime(year, month, 1, tzinfo=dt.timezone.utc)
 
 
+def refilled(now: dt.datetime) -> dt.datetime:
+    """When to try again after an empty balance. The Claude credits come on the 1st, some time after the old ones end.
+    A refusal in between says nothing about the month that begins, so it waits for hours and not for a month."""
+    return now + dt.timedelta(hours=6) if now.day <= 2 else next_month(now)
+
+
 def classify(message: str, now: dt.datetime | None = None):
     """Return {"kind", "provider", "reset", "stated"} for a refusal that should pause a role, None for
     anything else. kind "budget" resumes at `reset`; kind "model" has no reset and resumes when the
@@ -106,7 +113,8 @@ def classify(message: str, now: dt.datetime | None = None):
             if m:
                 reset = dt.datetime.fromisoformat(f"{m.group(1)}T{m.group(2)}:00+00:00")
                 return {"kind": "budget", "provider": provider, "reset": reset, "stated": True}
-            return {"kind": "budget", "provider": provider, "reset": next_month(now), "stated": False}
+            reset = refilled(now) if provider == "anthropic" else next_month(now)
+            return {"kind": "budget", "provider": provider, "reset": reset, "stated": False}
     for pattern in MODEL_REFUSED:
         if pattern.search(message):
             return {"kind": "model", "provider": "model", "reset": None, "stated": False}
@@ -182,7 +190,7 @@ def pause(role: str, verdict: dict, detail: str) -> None:
         "refusal": detail[:300],
     }, indent=2) + "\n")
     r = systemctl("stop", "--no-block", f"nostromo@{role}")
-    how = "stated by the provider" if verdict["stated"] else "start of next month, none stated"
+    how = "stated by the provider" if verdict["stated"] else "none stated"
     log(f"paused {role}: {verdict['provider']} budget exhausted; resumes after {reset.isoformat()} "
         f"({how}){'' if r.returncode == 0 else ' — STOP FAILED: ' + r.stderr.strip()}")
 
@@ -253,12 +261,14 @@ def entries(*journal_args) -> subprocess.Popen:
 
 
 def parse(line: str):
+    """The role, what its line says, and when it said so."""
     try:
         d = json.loads(line)
-    except json.JSONDecodeError:
-        return None, ""
+        at = dt.datetime.fromtimestamp(int(d["__REALTIME_TIMESTAMP"]) / 1e6, dt.timezone.utc)
+    except (json.JSONDecodeError, KeyError, ValueError):
+        return None, "", None
     m = UNIT.match(d.get("_SYSTEMD_UNIT", ""))
-    return (m.group(1) if m else None), text(d.get("MESSAGE"))
+    return (m.group(1) if m else None), text(d.get("MESSAGE")), at
 
 
 def catch_up(skip: set[str], dry: bool = False) -> None:
@@ -266,10 +276,10 @@ def catch_up(skip: set[str], dry: bool = False) -> None:
     latest: dict[str, tuple[dict, str]] = {}
     proc = entries("--since", "-7d")
     for line in proc.stdout:
-        role, msg = parse(line)
+        role, msg, at = parse(line)
         if not role or role in skip:
             continue
-        verdict = classify(msg)
+        verdict = classify(msg, at)  # by the day it was refused: a December refusal read in January is over
         if verdict and verdict["kind"] == "budget":  # a model refusal's record is its saved state
             latest[role] = (verdict, msg)
         elif succeeded(msg):
@@ -280,7 +290,7 @@ def catch_up(skip: set[str], dry: bool = False) -> None:
         if verdict["reset"] > now:
             if dry:
                 log(f"would pause {role} until {verdict['reset'].isoformat()} ({verdict['provider']}, "
-                    f"{'stated' if verdict['stated'] else 'next month'})")
+                    f"{'stated' if verdict['stated'] else 'not stated'})")
             else:
                 pause(role, verdict, msg[msg.find("error="):])
     if dry and not any(v["reset"] > now for v, _ in latest.values()):
@@ -310,9 +320,9 @@ def main() -> int:
             if not line:
                 log("journal follower ended; exiting so systemd restarts us")
                 return 1
-            role, msg = parse(line)
+            role, msg, at = parse(line)
             if role and role not in skip:
-                verdict = classify(msg)
+                verdict = classify(msg, at)
                 if verdict:
                     pause(role, verdict, msg[msg.find("error="):])
         if time.monotonic() >= next_tick:

@@ -1,0 +1,57 @@
+#!/usr/bin/python3 -I
+"""claude-agent-acp, for a harness that offers it version 2 of the protocol.
+
+buzz-acp (cc28660c) opens with `protocolVersion: 2`, without the `info` that version 2 asks for. Up to 0.94.0
+claude-agent-acp takes that and answers 1. From 0.95.0 it refuses, and Claude Opus 5.6 and Sonnet 5.6 need a newer
+one. So this offers it 1, which is what the two have spoken all along, and passes everything else on as it is.
+
+launch-role.sh starts it instead of the real one. Its name has to stay `claude-agent-acp`: by the command's name
+buzz-acp knows Claude. The real one takes over this process, so its exit code and its output are its own. Only a copy
+of this stays, in front of its input and in the same process group, which is what buzz-acp ends.
+
+It goes when the harness itself is patched (issue #163).
+"""
+import json
+import os
+import shutil
+import signal
+import sys
+
+
+def offered(line):
+    try:
+        message = json.loads(line)
+        if message["method"] == "initialize" and message["params"]["protocolVersion"] == 2:
+            message["params"]["protocolVersion"] = 1
+            return json.dumps(message).encode() + b"\n"
+    except (ValueError, KeyError, TypeError):
+        pass
+    return line
+
+
+def main():
+    real = shutil.which("claude-agent-acp")
+    if not real or os.path.samefile(real, __file__):
+        sys.exit("acp-v1: the real claude-agent-acp is not on the PATH")
+    ahead, behind = os.pipe()
+    if os.fork():
+        os.dup2(ahead, 0)
+        for number in (signal.SIGPIPE, signal.SIGXFSZ):  # Python ignores them, and whatever the role runs would too
+            signal.signal(number, signal.SIG_DFL)
+        os.execv(real, [real, *sys.argv[1:]])
+    os.close(ahead)
+    os.close(1)  # when the real one ends, buzz-acp has to see its output end
+    said = sys.stdin.buffer
+    try:
+        with os.fdopen(behind, "wb") as real_input:
+            real_input.write(offered(said.readline()))
+            real_input.flush()
+            while some := said.read1(65536):
+                real_input.write(some)
+                real_input.flush()
+    except BrokenPipeError:  # the real one ended first
+        pass
+    os._exit(0)
+
+
+main()

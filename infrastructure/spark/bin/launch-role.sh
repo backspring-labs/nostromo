@@ -99,7 +99,7 @@ WORKDIR="$(yaml_agent workdir)"
 WORKDIR="${WORKDIR/#\~/$HOME}"
 [[ -n "$WORKDIR" ]] || die "no workdir for $ROLE in the manifest"
 # A pinned model and the family it is supposed to belong to must agree. Dallas reviews with a
-# different provider/model family from the roles whose work he reviews — that is the design, not a
+# different provider/model family from the roles whose work Dallas reviews — that is the design, not a
 # preference — and a pin quietly changed to another family would defeat it while the manifest
 # still claimed otherwise. Documentation that can drift from what runs is documentation that lies.
 MODEL_FAMILY="$(yaml_agent model_family)"
@@ -536,8 +536,30 @@ GEMINI
       # 2026-10-03 by token-report.sh, which prints the model the API recorded). ANTHROPIC_MODEL does
       # not depend on the adapter's list.
       if [[ -n "$PINNED" ]]; then export ANTHROPIC_MODEL="$PINNED"; fi
+      # And no other model when the API refuses that one: Claude Code would pick one by itself.
+      export CLAUDE_CODE_DISABLE_MODEL_ACCESS_FALLBACK=1
+      # Context controls, from the manifest, for the same reason as Codex's below: every model call sends the
+      # session so far again. Without them Claude Code hands back 30,000 characters of a command's output and
+      # 25,000 tokens of a file or of an MCP tool's answer, and summarizes the session near 400,000 tokens.
+      CLAUDE_TOOL_LIMIT="$(yaml_agent claude_tool_output_token_limit)"
+      CLAUDE_READ_LIMIT="$(yaml_agent claude_file_read_token_limit)"
+      CLAUDE_COMPACT_LIMIT="$(yaml_agent claude_auto_compact_token_limit)"
+      for v in "$CLAUDE_TOOL_LIMIT" "$CLAUDE_READ_LIMIT" "$CLAUDE_COMPACT_LIMIT"; do
+        [[ -z "$v" || "$v" =~ ^[1-9][0-9]*$ ]] || die "Claude context limit '$v' in the manifest is not a whole number"
+      done
+      if [[ -n "$CLAUDE_TOOL_LIMIT" ]]; then
+        export BASH_MAX_OUTPUT_LENGTH=$(( CLAUDE_TOOL_LIMIT * 4 ))  # it counts characters, about four to a token
+        export MAX_MCP_OUTPUT_TOKENS="$CLAUDE_TOOL_LIMIT"
+      fi
+      if [[ -n "$CLAUDE_READ_LIMIT" ]]; then export CLAUDE_CODE_FILE_READ_MAX_OUTPUT_TOKENS="$CLAUDE_READ_LIMIT"; fi
+      if [[ -n "$CLAUDE_COMPACT_LIMIT" ]]; then
+        (( CLAUDE_COMPACT_LIMIT >= 100000 )) || die "Claude Code takes no compaction limit under 100000, and the manifest says $CLAUDE_COMPACT_LIMIT"
+        export CLAUDE_CODE_AUTO_COMPACT_WINDOW="$CLAUDE_COMPACT_LIMIT"
+      fi
       # How long the role's session logs are kept. Claude Code deletes them after 30 days unless its settings say
-      # otherwise. Only that one setting is changed. Whatever else the file holds stays, and a file that can't be
+      # otherwise. With it goes Claude Code's own signature, which it would put under the role's commits and pull
+      # requests ("Co-Authored-By: Claude"). That is how the owner's AI sessions sign, and a role's work isn't theirs.
+      # Only those two settings are changed. Whatever else the file holds stays, and a file that can't be
       # understood is left alone and the role doesn't start: its other settings would be lost, or not be in force.
       KEEP_LOGS_DAYS="$(yaml_agent keep_logs_days)"
       if [[ -n "$KEEP_LOGS_DAYS" ]]; then
@@ -563,8 +585,9 @@ try:
         settings = {}
     if not isinstance(settings, dict):
         raise ValueError("it is not a JSON object")
-    if settings.get("cleanupPeriodDays") != days:
-        settings["cleanupPeriodDays"] = days
+    ours = {"cleanupPeriodDays": days, "attribution": False}
+    if any(settings.get(name) != value for name, value in ours.items()):
+        settings.update(ours)
         os.makedirs(os.path.dirname(path), exist_ok=True)
         with open(path + ".new", "w", encoding="utf-8") as f:
             json.dump(settings, f, indent=2, ensure_ascii=False, allow_nan=False)
@@ -710,16 +733,19 @@ export RUST_LOG="warn,buzz_acp=${NOSTROMO_LOG_LEVEL:-info}"
 echo "launch-$ROLE: log level $RUST_LOG" >&2
 
 AGENT_CMD="$HARNESS"
+# The present claude-agent-acp refuses the version of the protocol that buzz-acp offers. This offers it the older one.
+[[ "$HARNESS" == claude-agent-acp ]] && AGENT_CMD="$REPO/infrastructure/spark/acp-v1/claude-agent-acp"
 AGENT_ARGS=()
 [[ -n "$HARNESS_ARGS" ]] && AGENT_ARGS=(--agent-args "$HARNESS_ARGS")
 if [[ -n "${NOSTROMO_ACP_TRACE:-}" ]]; then
   TEE="$REPO/infrastructure/spark/bin/acp-tee.sh"
   [[ -x "$TEE" ]] || die "NOSTROMO_ACP_TRACE set but $TEE is not executable"
+  TRACED="$AGENT_CMD"
   AGENT_CMD="$TEE"
   # One value per --agent-args flag: buzz-acp collects them into a Vec, it does not split on
   # whitespace. Passing "$LOGDIR $HARNESS" as one value handed the tee a single argument and no
   # agent command at all.
-  AGENT_ARGS=(--agent-args "$LOGDIR" --agent-args "$HARNESS")
+  AGENT_ARGS=(--agent-args "$LOGDIR" --agent-args "$TRACED")
   [[ -n "$HARNESS_ARGS" ]] && AGENT_ARGS+=(--agent-args "$HARNESS_ARGS")
   echo "launch-$ROLE: ACP tracing ON — stdio captured to $LOGDIR/acp/" >&2
 fi

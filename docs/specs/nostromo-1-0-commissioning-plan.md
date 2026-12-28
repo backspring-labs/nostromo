@@ -1,9 +1,10 @@
 # Nostromo 1.0 commissioning plan: the crew takes over SquadOps engineering at 3.0
 
-**Status: ADOPTED, revision 6, 2026-12-27.** Revision 3 incorporated the owner's amendments of
+**Status: ADOPTED, revision 7, 2026-12-28.** Revision 3 incorporated the owner's amendments of
 2026-12-10; revision 4 adds the governance amendment (D-N18, D-N19); revision 5 writes down the owner's
 seven rulings of 2026-12-25 (D-N22, §9.3); revision 6 amends §2.6 where SquadOps's approved change control
-differs (D-N23, §9.4), adopted by the merge of its pull request (#123). The owner
+differs (D-N23, §9.4), adopted by the merge of its pull request (#123); revision 7 follows the Claude
+credits to where they were linked, and puts Ripley and Parker on them, with Dallas on GPT-5.6 Sol (D-N24, §9.5). The owner
 reviewed revision 2: "Approve the plan subject to the amendments below, including the proposed
 activation of Lambert and use of the Claude Max API credits ... Proceed with plan adoption following
 these amendments."
@@ -59,6 +60,7 @@ It is not measured by the size or the capability of the crew.
   - 5 (2026-12-26): the owner's seven rulings of 2026-12-25, when the plan was reconciled with the backlog
     (D-N22).
   - 6 (2026-12-27): §2.6 follows SquadOps's approved change control for squad-ops (D-N23).
+  - 7 (2026-12-28): the Claude credits as they are linked, Ripley and Parker on them, and Dallas on GPT-5.6 Sol (D-N24).
 - **What it reads:**
   - the Platform Spec, the Bootstrap Plan and the Operating Model;
   - the manifests in `crew/`, the campaign broker and the runtime;
@@ -115,7 +117,7 @@ It is not measured by the size or the capability of the crew.
   new recorded attempt.
 - After graduation, Claude Code sessions are specialists (§8.2).
 - **The objective is to remove dependence on human-directed Claude development sessions, not to
-  remove Anthropic models.** Dallas on Claude Opus and Lambert on Claude Sonnet are consistent with
+  remove Anthropic models.** Ripley, Parker and Lambert on Claude are consistent with
   it.
 
 **What the claim is not.**
@@ -324,6 +326,9 @@ row.
   - **One repair is prepared before exercise B opens,** because nothing is built in its window. The
     current Claude and Codex adapters refuse the harness's handshake, so neither adapter's pin can
     move until it is patched, and a new model can force that move, as Claude Opus 5.5 did.
+    - **For Claude the repair is a small program in front of the adapter** (2026-12-28,
+      `infrastructure/spark/acp-v1`): it offers the adapter the older version, and the harness stays as it
+      is. What follows is for the Codex adapter, when a model needs a newer one (issue #163).
     - It starts from `7c7039f92`, the last commit that has the harness, and is kept in this
       repository.
     - It changes the handshake for those two adapters only. `buzz-agent` speaks the newer version,
@@ -683,7 +688,7 @@ The owner sets the bounds at graduation.
 - **Done when:** exercise B's controlled interruption is recovered by the crew from the record, with
   no session's help.
 
-### 2.10 Budgets, admission and economic sustainability: Partial (D-N6, D-N11, D-N13, D-N14)
+### 2.10 Budgets, admission and economic sustainability: Partial (D-N6, D-N11, D-N13, D-N14, D-N24)
 
 **The ceiling.**
 - **$150 a month of incremental cash stays the ceiling** through commissioning.
@@ -694,19 +699,22 @@ The owner sets the bounds at graduation.
 
 | Monthly | Cash, incremental | Promotional credits | Existing subscription |
 |---|---:|---:|---:|
-| Parker (GPT-5.6 Sol) | 70 | — | — |
-| Ripley (GPT-5.6 Sol) | 25 | — | — |
-| Dallas (Claude Opus 5.5) | 0 | 25 per credit cycle | — |
-| Lambert (Claude Sonnet 5.5) | 0 | 75 per credit cycle | — |
+| Parker (Claude Sonnet 5.6) | 0 | 70 | — |
+| Ripley (Claude Opus 5.6) | 0 | 25 | — |
+| Dallas (GPT-5.6 Sol) | 25 | — | — |
+| Lambert | set when she is activated | 5 are left | — |
 | Ash (ChatGPT Plus) | 20 | — | — |
-| **Total** | **115 of 150** | **100** | The Max plan, which the owner holds anyway |
+| **Total** | **45 of 150** | **95 of 100** | The Max plan, which the owner holds anyway |
 
-- **The $35 under the ceiling is contingency, not available spending.**
-- **Until the credits are linked, Dallas's $25 is cash** (D-N22): $140 of the $150, with $10 of
-  contingency. She stays on the present workspace, under the ledger. The credits are a condition of no
-  release (#122). Lambert isn't activated before they are linked and validated (§2.14).
-- **No role switches automatically to a paid fallback.** A paid fallback (for example Dallas's
-  current workspace) stays inside the ceiling and needs the owner's explicit authorization.
+- **The $105 under the ceiling is contingency, not available spending.**
+- **Ripley and Parker are paid from the credits since 2026-12-28** (D-N24), each with a workspace of their
+  own and under the ledger. The credits are a condition of no release (D-N22). Lambert isn't activated
+  before they are validated (§2.14).
+- **The checks of Campaigns stay on the models and keys they had** (`runtime/campaigns/review.py`): Ripley's
+  at OpenAI, so up to $6 of Ripley's $25 is cash, and Dallas's at Anthropic, so up to $6 of Dallas's comes
+  from the credits. The totals above hold either way.
+- **No role switches automatically to a paid fallback.** A paid fallback (for example credit
+  bought for Parker) stays inside the ceiling and needs the owner's explicit authorization.
 - **Parker keeps $70** for at least one complete measured billing cycle after Lambert's activation
   (D-N14). It isn't reduced on estimated productivity or nominal token prices.
 - **Any later reallocation** needs evidence of Lambert's accepted outcomes, the review burden and
@@ -717,8 +725,8 @@ threshold is insufficient. The crew gets one budget ledger, reusing the broker's
 reservation pattern: today a Campaign review reserves its call's cost before it is made, and never
 refunds it (`runtime/campaigns/review.py`).
 - **Per role and per accounting period.**
-  - Claude roles: the credit billing cycle. **Lambert's $75 is per credit cycle, not per calendar
-    month.**
+  - Claude roles: the calendar month too, because the credits' billing date is the 1st (D-N24). If that
+    date moves, the credit billing cycle.
   - OpenAI roles: the calendar month.
 - **It reserves before it admits.** An engineering item is admitted only when the ledger can reserve:
   - its expected implementation cost;
@@ -771,7 +779,9 @@ refunds it (`runtime/campaigns/review.py`).
   - after the applicable limit has actually reset (the provider's stated reset); or
   - after the credit refresh is confirmed.
 
-  A pause for exhausted credit resumes from the billing date, not the 1st.
+  A pause for exhausted credit resumes from the billing date. `budget-watch` takes the 1st, which is the
+  same day now. In the hours after the 1st begins, before the new credits have come, a refusal pauses the
+  role for six hours at a time.
 
 **Economic sustainability is measured, not assumed.** A crew that stays inside the ceiling by
 stopping halfway through the month is not commissioned. From the first commissioning month, the
@@ -967,7 +977,7 @@ recorded verbatim, with its provenance, in
   reservations total $17.59, which is not a provider bill. Provider-billed cost and a representative
   throughput need an observation window and a reconciliation first.
 
-### 2.14 Lambert's activation, and the Claude Max credits (D-N10 superseded; D-N11 to D-N14)
+### 2.14 Lambert's activation, and the Claude Max credits (D-N10 superseded; D-N11 to D-N14, D-N24)
 
 **Why it is proposed.**
 - Lambert takes release engineering and bounded engineering, funded by credits the owner's Max plan
@@ -990,41 +1000,31 @@ recorded verbatim, with its provenance, in
 - **When they run out:** requests are refused with "credit balance is too low", and nothing is
   charged to the plan.
 
-**The funding design (D-N11), conditionally approved.**
-- **A Console organization dedicated to the crew,** linked to the Max plan:
-  - no payment method;
-  - no purchased credit;
-  - no auto-reload;
-  - an organization cap of $100.
-- **The credits are for Nostromo,** not for the owner's unrelated API experiments.
+**The funding design (D-N11, as amended by D-N24).** D-N11 asked for a new organization, made for the
+crew alone. The owner's checks of 2026-12-27 found the credits already linked to the organization that
+Dallas had run in since September, and only Anthropic's support can change a link. So:
+- **The credits are used where they are.** Ripley and Parker get a workspace and a key there.
+- **Nothing there charges by itself:** auto-reload stays off, and no credit is bought. That is a setting
+  the owner keeps, and not a property of the organization, as D-N11 had wanted.
+- **An organization limit of $100,** the credits of one cycle.
+- **The credits are for Nostromo,** not for the owner's unrelated API experiments. Every user of the
+  organization draws on the one balance, so another one is the owner's decision, with a workspace limit
+  of its own first.
 - **Workspaces, one key each, held in the role's own account:**
-  - `nostromo-dallas`, at $25;
-  - `nostromo-lambert`, at $75.
-- **Option (c):** Lambert keeps her $75 per credit cycle, with the ledger's admission controls of
-  §2.10 as the enforcement.
+  - `nostromo-ripley`, at $25;
+  - `nostromo-parker`, at $70;
+  - `nostromo-dallas`, for Dallas's checks of Campaigns, at $6 once Dallas's other work has moved;
+  - `nostromo-lambert`, not made. D-N11's $75 no longer fits. What pays for her, and how much, is decided
+    when she is activated.
 
-**Before linking** (the owner's checks):
-- the Max plan's eligibility and its current billing date;
-- that no organization is already linked;
-- that the dedicated organization runs with no payment method;
-- that no invoicing arrangement, purchased balance or auto-reload can produce a charge;
-- that the link can't be changed.
-
-**Validation (§11.5 of revision 2, retained).** The validation probes have a bounded cost: the
-scratch workspaces are capped at $1 each.
-1. **Allowed.**
-   - A Dallas turn through the installed `claude-agent-acp`, on the new organization's key.
-   - **The promotional balance falls,** and the usage is attributed to `nostromo-dallas`. A
-     successful request alone proves nothing.
-2. **Refused.** An interactive Claude Code session, on a scratch key, is refused with "Credit balance
-   too low". The scratch key is then revoked.
-3. **The workspace limit.**
-   - A scratch workspace driven past its $1 limit is refused, and `budget-watch` pauses as designed.
-   - Its classifier is run first on both documented messages.
-4. **The effective model,** read from the provider's records: `claude-opus-5-5` for Dallas, and
-   `claude-sonnet-5-5` for Lambert.
-5. **Then the old path is disabled.** Dallas's current workspace, including its auto-reload, is
-   disabled. It is kept only as a fallback the owner explicitly authorizes.
+**Validation.** What remains of revision 2's five probes:
+1. **The promotional balance falls** after a turn of Ripley's, and the usage is attributed to
+   `nostromo-ripley`. A successful request alone proves nothing. **Open:** the owner reads it on the
+   Console's Billing page.
+2. **The limits.** `budget-watch` recognizes the documented refusals for a workspace's limit, for the
+   organization's and for a balance that is too low.
+3. **The effective model** in the spend record is `claude-opus-5-6` for Ripley and `claude-sonnet-5-6` for
+   Parker. **Open** until their first turns. Lambert's is read when she is activated.
 
 **Lambert's activation (D-N12), approved after validation.**
 - **She needs all of these:**
@@ -1069,8 +1069,8 @@ scratch workspaces are capped at $1 each.
   - `crew/capabilities.yaml`.
 
 **The resource figures, worded correctly.**
-- At the caps, the crew's nominal allocation is about $215 a month at API prices: Parker $70, Ripley
-  $25, Dallas $25, Lambert $75, and Ash's $20 subscription.
+- At the caps, the crew's nominal allocation is about $140 a month at API prices: Parker $70, Ripley
+  $25, Dallas $25, and Ash's $20 subscription. Lambert's share would add to that.
 - **That is a combined nominal resource allocation, not demonstrated capacity or a measured
   productivity increase.**
 - The one measured anchor is Ripley's session of 2026-10-01: 10.3M input tokens, 96% cached. On that
@@ -1417,7 +1417,7 @@ never needed to build what the crew needs to use its delegated authority.
 | D-N8 | Approved: the 1.8 provisions superseded. Each provision adopted, superseded, deferred or proposed. One governance map. | §4 |
 | D-N9 | Approved: the crew can't weaken its own controls. Guarded paths stay owner-controlled. Nostromo's deploys stay owner-authorized. | §2.6 |
 | D-N10 | Superseded by D-N12. D-N4 is the fallback. | §2.12, §2.14 |
-| D-N11 | Conditionally approved: the dedicated organization, $25 and $75 workspaces, no payment method, no purchased credit, no auto-reload. Pre-link checks. Option (c) under admission controls. | §2.14, §2.10 |
+| D-N11 | Conditionally approved: the dedicated organization, $25 and $75 workspaces, no payment method, no purchased credit, no auto-reload. Pre-link checks. Option (c) under admission controls. **Amended by D-N24.** | §2.14, §2.10 |
 | D-N12 | Approved after validation: Lambert as release and bounded engineer on Sonnet 5.5, subordinate to the existing leadership, qualified on real work, and not on graduation's critical path | §2.14 |
 | D-N13 | Approved with monitoring: Dallas binds every merge; Parker also reviews Lambert's code; the cost and latency are measured; review is never silently weakened | §2.14, §2.10 |
 | D-N14 | Approved: Parker's $70 kept for at least one complete measured cycle after Lambert's activation | §2.10 |
@@ -1451,7 +1451,7 @@ Seven rulings, when this plan was reconciled with the backlog.
 
 | | Ruling | Where it landed |
 |---|---|---|
-| 1 | The Claude credits are a condition of no release. Dallas's $25 counts as cash until they are linked. | §2.10, §7 (N2) |
+| 1 | The Claude credits are a condition of no release. Dallas's $25 counts as cash until they are linked. (They are: D-N24.) | §2.10, §7 (N2) |
 | 2 | No discretionary work until exercise A's figures are in. The cadence and the observation period are set when A closes. Mother's bound: at most one summarizing handoff in a thread, and no message of the owner's unanswered. | §2.2, §2.10 |
 | 3 | SquadOps builds the merge executor, and Nostromo checks it against §2.6's conditions. The delegation draft is kept in SquadOps's handover record, and Nostromo writes no second one. | §2.6, §5, §7 (N9) |
 | 4 | The sessions' own GitHub App (D-N17) comes before release 0.3. | [The roadmap](nostromo-release-roadmap.md) |
@@ -1506,6 +1506,33 @@ then no repository there is the owner's alone, and the check's own code and poli
 App. On 2026-12-22 the owner decided to keep ChatGPT's connector on all of the organization's repositories
 (`GOVERNANCE.md` §1). *Recommended: limit it as the design says.* Whether it keeps its access to Nostromo is
 a separate choice.
+
+### 9.5 Ruled by the owner on 2026-12-28 (D-N24)
+
+**The question:** "Should I prepare the switch with Ripley on Opus 5.6 at $25, Parker on Sonnet 5.6 at $70,
+and Dallas on GPT-5.6 Sol at $25?" **The owner:** "yeah let's do it". It replaces the raise of Dallas's limit
+to $50 from the credits, which the owner ruled on 2026-12-27 and which was never merged (#164).
+
+| What was found | What follows |
+|---|---|
+| The plan is Max: $100 of credits a cycle, and what is left at its end expires | Work that was cash comes from the credits: $95 of them |
+| The credits are linked already, to the organization that holds `nostromo-dallas` | No new organization. D-N11's dedicated one is dropped. Two new workspaces, with a key each |
+| Auto-reload is off, and no credit was bought | Nothing charges by itself. The owner keeps it so |
+| The next payment is on the 1st | Anthropic's calendar-month limits and the credits' cycle line up to within a day |
+| Dallas reviews Ripley's and Parker's work, and has to be on another company's model | Dallas moves to GPT-5.6 Sol as the two move to Claude |
+| Batch 1's work since 2026-12-27, 10:28 pm ET, at the new models' prices: cash falls from $12.04 to $2.77, and the total from $13.78 to $7.49 | An estimate: the same tokens, which another model wouldn't use exactly |
+
+**What it doesn't change:** each role's monthly amount, the bound on one turn (Ripley $5, Parker $10, Dallas
+$4), what each may do on GitHub, the checks of Campaigns, and Dallas's place as reviewer of every merge.
+
+**What is new in how the two work:**
+- They read squad-ops's `CLAUDE.md` by themselves, as Claude Code does. Codex doesn't.
+- Claude Code would sign their commits and pull requests as the owner's AI sessions do. The launcher turns that
+  off, because any act of a session counts against the crew during independent commissioning (§0).
+- If the API refuses a role its model, the turn fails. Claude Code would otherwise choose another one.
+
+**Open:** the reading of the falling balance, and the first turns on real keys
+([the runbook](../runbooks/model-switch-2026-12-28.md)).
 
 ---
 
