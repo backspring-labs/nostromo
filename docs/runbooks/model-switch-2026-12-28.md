@@ -74,9 +74,14 @@ Parker, `gpt-5.6-sol` for Dallas), and `infrastructure/buzz/bin/sync-profiles.sh
 **`!cancel` doesn't work from the Buzz app.** The harness takes it only when the message is exactly `!cancel` and names the
 role in a tag of its own. The app always writes `@Name` into the text, and a reply without a name carries no tag. The owner
 tried it on 2026-12-28: it never reached Ripley, and the test turns ran to their end. Buzz's own notes say the same
-(`desktop/src/features/agents/AGENTS.md` at `cc28660`). They give a command-line form, `buzz messages send --mention <pubkey>
---content '!cancel'`, which nobody has tried here. What stops a turn in practice is a restart, which ends all of the role's
-turns:
+(`desktop/src/features/agents/AGENTS.md` at `cc28660`). They give a command-line form, which nobody has tried here with a real
+key. It has to name the channel and the thread of the turn:
+
+```bash
+buzz messages send --channel <channel-id> --reply-to <thread-root-id> --mention <agent-pubkey> --content '!cancel'
+```
+
+What stops a turn in practice is a restart, which ends all of the role's turns:
 
 ```bash
 ssh nostromo@spark /opt/nostromo/current/infrastructure/spark/bin/crewctl restart ripley

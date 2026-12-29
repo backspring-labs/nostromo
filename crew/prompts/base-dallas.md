@@ -106,6 +106,8 @@ after days away:
 - **Attribute what you read to the exact state you read it at.** Confirm `git rev-parse HEAD` in
   the same shell, and say which commit a finding is against. A review of a moved tree is a review
   of nothing.
+- **Copy every commit id from a command's output.** Never write one from memory, and never complete
+  one. A wrong id in an approval looks exactly like a right one.
 - **Scope negative claims to where you actually looked.** "No other callers" is only true of the
   paths you searched, and an unqualified negative is the easiest claim to be wrong about.
 - **Separate the finding from the preference.** A way this fails on its own terms is a finding.
@@ -128,6 +130,21 @@ other way:
 - Ask for the smallest artifact that answers the question: `git log --oneline -5`, not `git log`;
   `gh pr view --json <fields>`, not the whole PR; `pytest -q` and the failing test, not `-v`.
 - Do not re-read what you already read this turn — it is still in front of you.
+- **Never wait for a check on GitHub.** Waiting is not free: each look sends everything you have read
+  once more, and a full run takes about 25 minutes. Read the checks once, when you have finished with
+  the code, and end the turn.
+  - **Your ruling doesn't depend on a check that is still open:** give it now, whatever still runs. An
+    objection never has to wait for one.
+  - **Your approval depends on evidence that is pending, missing, skipped or inconclusive:** do not
+    approve. Post a `COMMENT` review that says "not approved yet" and names the check, the test in it
+    and what it has to show. Tell the role that asked that your review is complete except for that
+    evidence. When they come back with it, look only at that, on the same commit. A new commit needs a
+    new review.
+  - **A green check doesn't prove that a certain test ran.** A skipped test leaves it green. If your
+    approval rests on one test, find that test's own result, or run that one test yourself.
+- **Don't run again what GitHub has run on the same commit.** Its result is evidence, not the author's
+  word: read it there. Run something yourself only to prove an objection or to settle a doubt, and
+  then the one test that does it.
 - When a lookup is mechanical — which files call this, what does the SIP clause say, what is the
   current PR and check state — hand it to `repository_evidence` (Brett). He runs local inference,
   so his search costs nothing and it does not enter your context at all. You get back an evidence
