@@ -65,11 +65,21 @@ A few cents. Everything here was shown on 2026-12-28 with a made-up model server
 |---|---|
 | The owner asks Ripley a question that needs a command, such as the last commit of `next` | the answer is right. `infrastructure/spark/bin/token-report.sh ripley --turns`, on the Mac, names `claude-opus-5-6`. After the next reading `crewctl spend` has more calls for Ripley than before |
 | A second message while a longer turn runs | the turn takes it up |
-| The owner stops a turn: `!cancel`, with Ripley mentioned, in the same thread | it ends, and Ripley answers the next message |
+| A turn is stopped: `crewctl restart ripley` while a command runs (`!cancel` can't be sent from the Buzz app, see below) | the turn ends, and Ripley answers the next message |
 | The Billing page | the credits' balance has fallen |
 
 **If one fails, go to 5.** Otherwise `rollout.sh parker dallas`, the first question to each of them again (`claude-sonnet-5-6` for
 Parker, `gpt-5.6-sol` for Dallas), and `infrastructure/buzz/bin/sync-profiles.sh` for the labels in Buzz.
+
+**`!cancel` doesn't work from the Buzz app.** The harness takes it only when the message is exactly `!cancel` and names the
+role in a tag of its own. The app always writes `@Name` into the text, and a reply without a name carries no tag. Buzz's own
+notes say the same (`desktop/src/features/agents/AGENTS.md` at `cc28660`). The owner tried it on 2026-12-28, it never
+reached Ripley, and the test turns ran to their end. They give a command-line form, `buzz messages send
+--mention <pubkey> --content '!cancel'`, which nobody has tried here. What stops a turn in practice is a restart, which ends all of the role's turns:
+
+```bash
+ssh nostromo@spark /opt/nostromo/current/infrastructure/spark/bin/crewctl restart ripley
+```
 
 ## 4. Afterwards, the owner
 
@@ -77,6 +87,22 @@ Parker, `gpt-5.6-sol` for Dallas), and `infrastructure/buzz/bin/sync-profiles.sh
 - From January 1, at OpenAI: `nostromo-ripley` from $25 to $6. Before that, December's spend is above it already, and
   Ripley's checks of Campaigns would be refused.
 - `nostromo-parker` at OpenAI has no use left. Its key can go once nobody wants to go back.
+
+### How it went on 2026-12-28 (Eastern time)
+
+| | |
+|---|---|
+| 5:10 pm | the three roles stopped; each read again at 5:11 pm, with unchanged totals |
+| 5:12 pm | `615680e` deployed, adapter 0.120.1 installed |
+| 5:15 pm | Ripley started, by the owner's root step for the swap limit |
+| 6:46 to 6:54 pm | the question and the second message passed. The stop didn't, for the reason in step 3. The owner chose not to repeat it over the command line, and nobody has shown it with a real key |
+| 7:01 to 7:05 pm | Parker, Dallas, Mother, Ash and Brett restarted; the labels in Buzz published |
+| 7:15 pm | Parker and Dallas answered on `claude-sonnet-5-6` and `gpt-5.6-sol`; their calls were in the record at 7:17 pm |
+
+- **The owner confirmed that Ripley's calls were taken from the promotional credits.** Parker's weren't looked at yet.
+- **A question to a role can wake its old work.** Asked "are you there", Ripley saw that batch 1 could go on and had it handed
+  to Parker, who was stopped. A stopped role never gets such a message. So a test question says "answer only this, and don't
+  start or resume any other work".
 
 ## 5. Going back
 
