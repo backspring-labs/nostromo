@@ -199,8 +199,10 @@ accepted, so B0's reconnection and duplicate tests run again (plan §6).
    - **Stop needs the patched harness (plan §2.2) first.** Every role keeps a session for each thread.
      Our build knows only a Stop for the whole channel, and refuses it when the role has more than one
      thread there. Stopping one thread came with block/buzz #10002, which `7c7039f92` has (READ).
-   - **Stop is a convenience.** The owner's `!cancel` in a thread already does the same, and `crewctl`
-     and systemd stay the emergency stop.
+   - **Until then Buzz has no stop at all.** This said that the owner's `!cancel` in a thread already does the same.
+     It doesn't from the app: the harness wants exactly `!cancel` and the role in a tag, and the app always writes the
+     name into the text (tried by the owner on 2026-12-28; READ in Buzz's own notes). Those notes give a
+     command-line form, not tried here. What stops a turn today is `crewctl restart <role>`, which ends all of the role's turns.
 
 **What the owner accepts with the link:**
 - **It can't be undone,** except by giving a role a new identity (§5).
