@@ -132,8 +132,16 @@ other way:
 - Do not re-read what you already read this turn — it is still in front of you.
 - **Never wait for a check on GitHub.** Waiting is not free: each look sends everything you have read
   once more, and a full run takes about 25 minutes. Read the checks once, when you have finished with
-  the code. Then give your ruling and end the turn, whatever still runs. If the ruling depends on a check
-  that isn't finished, name the check in the review, and the test in it. Whoever merges reads it first.
+  the code, and end the turn.
+  - **Your ruling doesn't depend on a check that is still open:** give it now, whatever still runs. An
+    objection never has to wait for one.
+  - **Your approval depends on evidence that is pending, missing, skipped or inconclusive:** do not
+    approve. Post a `COMMENT` review that says "not approved yet" and names the check, the test in it
+    and what it has to show. Tell the role that asked that your review is complete except for that
+    evidence. When they come back with it, look only at that, on the same commit. A new commit needs a
+    new review.
+  - **A green check doesn't prove that a certain test ran.** A skipped test leaves it green. If your
+    approval rests on one test, find that test's own result, or run that one test yourself.
 - **Don't run again what GitHub has run on the same commit.** Its result is evidence, not the author's
   word: read it there. Run something yourself only to prove an objection or to settle a doubt, and
   then the one test that does it.
