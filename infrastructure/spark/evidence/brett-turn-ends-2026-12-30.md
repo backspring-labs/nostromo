@@ -13,6 +13,32 @@ All three were for one piece of work in squad-ops. Both commits existed at 7:28 
 | 7:33:03 pm | 4:36 | `stop=EndTurn`: 271 tokens, no tool call. This was the harness's own retry of the first message, in a new session | the pickup message |
 | 11:02:19 pm | 2:19 | `stop=EndTurn`: 351 tokens, no tool call, in the middle of the proof | the pickup message: "…, then push and PR into `next`" |
 
+## Where the time goes
+
+Two more turns were cut off at 15 minutes on 2026-12-30, so three of the ten turns from the evening of the 29th to noon
+of the 30th. The owner raised the limit to 25 minutes that day. Seconds, from the journal:
+
+| Cut-off turn | Model answers | Summaries | Commands and the rest |
+|---|---|---|---|
+| 12-29, 7:17 pm | 579 | 174 (one) | 147 |
+| 12-30, 9:27 am | 501 | 236 (two) | 163 |
+| 12-30, 10:31 am | 355 | 63 (one) | 483 |
+| **Together, of 2,701** | **1,435 (53%)** | **473 (18%)** | **793 (29%)** |
+
+- **The model wrote at 41 to 43 tokens a second in these turns,** and at 37 to 48 in the other seven. So nothing else
+  was slowing it down. 16 of the 133 answers had 1,000 tokens or more and took 683 s, almost half of the model's time.
+  The log doesn't say how much of an answer is reasoning.
+- **Brett begins a task with the last one's history.** The harness summarizes at about 47,000 tokens. The 9:27 turn
+  began at 42,841, from four earlier turns, and spent its first 2 min 38 s almost wholly on a summary. The 10:31 turn
+  began at 36,359. A new session begins at 11,167 to 15,187. Every other role has `session_policy: thread`, one session
+  for each thread. Brett has none, so one session serves the whole channel.
+- **A test run was killed by the tool's own limit and started again.** The shell tool ends a command after 120 s unless
+  `timeout_ms` says otherwise. In the 10:31 turn one folder's tests were cut off that way, then run again in one process:
+  287 s, 1,537 passed. In the next turn the same tests took 67 s on 20 workers. Another command of
+  that turn also ended at 120 s; which one isn't logged.
+- **A cut costs more than its turn.** The harness starts the message again without the history. After the 10:31 turn the
+  new one ran the same three folders again, 2 min 8 s of tests, and opened the pull request with `-` as its description.
+
 ## Why nothing objected
 
 - **The reply reminder** (`BUZZ_AGENT_REQUIRE_REPLY`) objects only if the turn has had no `buzz messages send` at all

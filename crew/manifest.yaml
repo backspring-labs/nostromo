@@ -330,11 +330,13 @@ agents:
     respond_to: allowlist
     workdir: ~/src/squad-ops
     requires_clone: true
-    # Shared inference: one worker (launcher), bounded task card, at most 80 model rounds / 15 min. The minutes bound
+    # Shared inference: one worker (launcher), bounded task card, at most 80 model rounds / 25 min. The minutes bound
     # how long Brett holds the shared model. 20 rounds took 2 to 3.5 of them, and ended both of Brett's first two turns
     # on a real task (squad-ops #3708, 2026-12-27) with nothing to show. The owner raised it to 80 that evening.
+    # 15 minutes cut off three of the ten turns of 2026-12-29 and 12-30, all three at work (evidence/
+    # brett-turn-ends-2026-12-30.md). The owner raised them to 25 on 2026-12-30.
     max_rounds: 80
-    max_turn_duration: 900
+    max_turn_duration: 1500
     buzz_pubkey: 3b7b029c96843910fc4660d7d22c514d69804f174fff43c74eaaa389b3fef14d
     buzz_auth_tag: '["auth","508cd1c7dbcddcc93b8168923cac49ef28bb02f0e60de549e44b01000d2bce5f","","794a8ba0bc46f5d5b723196ba4e42bb929d0640225c0dbe4face5c3905eb25d08b0dcfd2bba1e792bee9ee21a9aaeea35cd3d943272eaf1ec0f09cc0ff7eb9e8"]'
     buzz_private_key: spark:~brett/.config/nostromo/secrets/buzz.key

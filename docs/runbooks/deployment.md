@@ -153,7 +153,7 @@ ssh brett@spark "journalctl -q -u nostromo@brett --since '1 hour ago' -o cat" | 
 
 | What the end of the turn says | What it means |
 |---|---|
-| `hard timeout (900s cap…` | Cut off at the 15 minutes. The harness starts the message again by itself, and the new turn knows nothing of the first |
+| `hard timeout (1500s cap…` | Cut off at Brett's 25 minutes; Mother's cap is her own. The harness starts the message again by itself, and the new turn knows nothing of the first |
 | `turn hit max_turn_requests` | It used up its 80 model rounds |
 | `turn complete…: end_turn` | The model ended it. Read the last `acp::stream` text before it. `<tool_call` or `<function=` in it is a command that the engine couldn't read. No text at all points to a command written inside the reasoning, which isn't logged |
 

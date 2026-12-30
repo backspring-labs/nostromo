@@ -695,7 +695,7 @@ owner-only; there is no `answer` or action-bearing `resume` shortcut.
 ## Spark windows and recovery
 
 New approvals default to **shared** inference: Mother stays online and Brett shares bounded
-work through one worker, at most 80 model rounds and 900 seconds per turn. Declare
+work through one worker, at most 80 model rounds and 1,500 seconds per turn. Declare
 `crew.inference_mode: exclusive` for counted verification. Existing approvals migrate as
 exclusive and are never reinterpreted in place. The independent `crewctl mode counted`
 launcher guard still prevents local inference during measured runs. Shared inference does

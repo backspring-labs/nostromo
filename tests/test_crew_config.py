@@ -470,9 +470,11 @@ def test_brett_holds_no_concluding_capability(capabilities):
 
 
 def test_bretts_turn_is_bounded_and_the_instructions_say_the_same(agents):
-    """The owner's figures of 2026-12-27. Brett reads them in the prompt, and the launcher takes them from the manifest."""
+    """The owner's figures: the rounds of 2026-12-27, the minutes of 2026-12-30.
+
+    Brett reads them in the prompt, and the launcher takes them from the manifest."""
     brett = agents["brett"]
-    assert (brett["max_rounds"], brett["max_turn_duration"]) == (80, 900)
+    assert (brett["max_rounds"], brett["max_turn_duration"]) == (80, 1500)
     prompt = " ".join((ROOT / "crew/prompts/base-brett.md").read_text().split())
     assert f"{brett['max_rounds']} model rounds per turn and a {brett['max_turn_duration'] // 60}-minute turn bound" in prompt
 
