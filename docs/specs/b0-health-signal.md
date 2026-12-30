@@ -39,6 +39,10 @@ G5 adds: every silent-failure detection in exercise B, real or seeded, reaches t
 - **Mother and Brett log at `info`,** the launcher's default for local roles (`launch-role.sh`: "local
   roles cost nothing per turn and stay quiet"). At that level the harness records neither admission
   nor completion, so neither condition can be computed for them.
+- **From the release that adds it on (2026-12-30), Mother's and Brett's journals also have the model's own words**
+  (`acp::stream`) and the names of the tools it used (`acp::tool`), because their harness keeps no log. The watch
+  reads only the harness's own lines. A text of several lines arrives as several journal lines, and only the first
+  has a time, a level and a source in front.
 
 **The relay.** Relay 0.3.0 (`75d38b6c`):
 - **Its access log** records sign-ins (`"event":"auth"`), subscriptions (`req`), writes (`write`),

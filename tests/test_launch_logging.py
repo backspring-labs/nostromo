@@ -19,13 +19,15 @@ ROOT = Path(__file__).resolve().parents[1]
 LAUNCHER = ROOT / "infrastructure" / "spark" / "bin" / "launch-role.sh"
 
 
-def _filter(level):
-    line = next(l for l in LAUNCHER.read_text().splitlines() if l.startswith("export RUST_LOG="))
-    env = {"PATH": "/usr/bin:/bin"}
+def _filter(level, harness="claude-agent-acp"):
+    lines = LAUNCHER.read_text().splitlines()
+    end = next(i for i, l in enumerate(lines) if l.startswith("export RUST_LOG="))
+    block = "\n".join(lines[lines.index('SPEECH=""'):end + 1])
+    env = {"PATH": "/usr/bin:/bin", "HARNESS": harness}
     if level is not None:
         env["NOSTROMO_LOG_LEVEL"] = level
     return subprocess.run(
-        ["bash", "-c", f'{line}\nprintf "%s" "$RUST_LOG"'], capture_output=True, text=True, check=True, env=env
+        ["bash", "-euo", "pipefail", "-c", f'{block}\nprintf "%s" "$RUST_LOG"'], capture_output=True, text=True, check=True, env=env
     ).stdout
 
 
@@ -38,6 +40,29 @@ def test_every_target_keeps_its_warnings():
 def test_buzz_acp_level_is_raised_on_request_and_info_otherwise():
     assert _filter("debug") == "warn,buzz_acp=debug"
     assert _filter(None) == "warn,buzz_acp=info"
+
+
+def test_what_mother_and_brett_say_is_logged_and_what_they_think_is_not():
+    """buzz-agent keeps no log, so on 2026-12-29 nobody could say why Brett had stopped. The other harnesses keep their own."""
+    said = _filter("debug", "buzz-agent").removeprefix("warn,buzz_acp=debug,").split(",")
+    assert said == ["acp::stream=info", "acp::tool=info", "pool::prompt=info"]
+    agents = yaml.safe_load((ROOT / "crew/manifest.yaml").read_text())["agents"]
+    assert {role for role, a in agents.items() if a["harness"] == "buzz-agent"} == {"mother", "brett"}
+    for harness in {a["harness"] for a in agents.values()} - {"buzz-agent"}:
+        assert _filter("debug", harness) == "warn,buzz_acp=debug", harness
+
+
+def test_the_to_do_list_can_hold_a_turn_open():
+    """buzz-agent asks only the tool servers it is told to, by the name buzz-acp gives them: the command's file name."""
+    text = LAUNCHER.read_text()
+    [server] = re.findall(r"^    export MCP_HOOK_SERVERS=(\S+)$", text, re.M)
+    commands = {Path(c.strip('"')).stem for c in re.findall(r"--mcp-command (\S+)", text)}
+    assert commands == {server}
+    # and a new build of the harness is refused if it no longer reads the setting
+    gate = next(l for l in (LAUNCHER.parent / "build-buzz.sh").read_text().splitlines() if l.startswith("VARS="))
+    read = subprocess.run(["bash", "-c", f'{gate}\nprintf "%s" "$VARS"'], capture_output=True, text=True, check=True,
+                          env={"PATH": "/usr/bin:/bin", "LAUNCHER": str(LAUNCHER)}).stdout.split()
+    assert {"MCP_HOOK_SERVERS", "BUZZ_AGENT_REQUIRE_REPLY"} <= set(read)
 
 
 def test_rust_log_is_always_set():

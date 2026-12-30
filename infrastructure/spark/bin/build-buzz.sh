@@ -57,7 +57,7 @@ for f in $FLAGS; do grep -qE -- "(^|[[:space:],])${f}([[:space:]=,]|$)" <<<"$HEL
 echo "   buzz-acp accepts all $(wc -w <<<"$FLAGS") launcher flags"
 
 # Gate 2: every BUZZ_* variable the launcher exports must be read by one of the new binaries.
-VARS="$(grep -oE 'export (BUZZ|OPENAI_COMPAT)_[A-Z0-9_]+' "$LAUNCHER" | awk '{print $2}' | sort -u)"
+VARS="$(grep -oE 'export (BUZZ|OPENAI_COMPAT|MCP)_[A-Z0-9_]+' "$LAUNCHER" | awk '{print $2}' | sort -u)"
 missing=""
 for v in $VARS; do
   found=0

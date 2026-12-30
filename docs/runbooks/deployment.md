@@ -142,6 +142,27 @@ ssh ROLE@spark "sed -i.damaged 'Nd' LOG"
 
 If the line held a model call, that call isn't counted anywhere. The provider's page has it.
 
+## When Brett or Mother stops early
+
+Their harness keeps no log of its own, so the journal has what the model said, the names of its tools, and each turn's
+start and end. From the Mac, for the last hour of Brett's:
+
+```bash
+ssh brett@spark "journalctl -q -u nostromo@brett --since '1 hour ago' -o cat" | grep -v 'sent ping\|OK for event'
+```
+
+| What the end of the turn says | What it means |
+|---|---|
+| `hard timeout (900s cap…` | Cut off at the 15 minutes. The harness starts the message again by itself, and the new turn knows nothing of the first |
+| `turn hit max_turn_requests` | It used up its 80 model rounds |
+| `turn complete…: end_turn` | The model ended it. Read the last `acp::stream` text before it. `<tool_call` or `<function=` in it is a command that the engine couldn't read. No text at all points to a command written inside the reasoning, which isn't logged |
+
+- **Brett keeps the task's steps in a to-do list,** and the harness objects when a turn is about to end with one still
+  open. It objects three times at most, then lets the turn end. Without a list there is nothing to object to.
+- **The first post in a turn ends the harness's other reminder,** the one for a turn that posts nothing. So a promise
+  such as "then I push" isn't watched by anything but the list.
+- Measured on 2026-12-30: `infrastructure/spark/evidence/brett-turn-ends-2026-12-30.md`.
+
 ## When a role was stopped by its turn's limit
 
 Ripley, Dallas and Parker each have a limit on what one turn may cost: `max_turn_usd` in `crew/manifest.yaml`. Past it,

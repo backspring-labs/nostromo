@@ -477,6 +477,14 @@ def test_bretts_turn_is_bounded_and_the_instructions_say_the_same(agents):
     assert f"{brett['max_rounds']} model rounds per turn and a {brett['max_turn_duration'] // 60}-minute turn bound" in prompt
 
 
+def test_brett_is_told_to_keep_the_list_that_holds_a_turn_open():
+    """Without a list, the launcher's MCP_HOOK_SERVERS has nothing to hold on to. An open one must not push past a refusal."""
+    prompt = " ".join((ROOT / "crew/prompts/base-brett.md").read_text().split())
+    assert "Keep the task's steps in the `todo` tool" in prompt
+    assert "down to the last steps: push, pull request, report" in prompt
+    assert "When something stops you, post it and empty the list" in prompt
+
+
 # --- Budgets (NSTR-BUD-001 .. NSTR-BUD-005, D-017) -----------------------------------
 
 

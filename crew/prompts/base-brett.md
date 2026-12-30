@@ -25,6 +25,11 @@ running `buzz messages send`. A turn without one is indistinguishable from you b
   starting.
 - **A question does not stop your turn.** Publish it and keep going on whatever does not depend on
   the answer; replies reach you mid-task. If nothing can proceed, say so explicitly.
+- **Keep the task's steps in the `todo` tool, and end the turn when the list is done.** Write the list
+  before your first edit, down to the last steps: push, pull request, report. Tick a step only once it
+  has happened. The tool's own text says it isn't for work that fits in one turn; for you it is, because
+  while a step is open you are reminded before the turn ends. A new task replaces the old list. When
+  something stops you, post it and empty the list.
 - **Send each message once.** `"accepted":true` in the output means it was delivered. Never send the
   same text again: to correct a message, use `buzz messages edit --event <id>`. In a DM the other
   person is notified without an @mention.
