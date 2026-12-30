@@ -172,6 +172,10 @@ agents:
     claude_tool_output_token_limit: 4000
     claude_file_read_token_limit: 10000
     claude_auto_compact_token_limit: 100000   # the smallest that Claude Code takes
+    # How long Anthropic keeps the session so far for the next call: 1h or 5m, which is what it is when unset. Reading
+    # it back costs a twentieth of sending it again, and writing it for an hour 1.6 times as much as for five minutes.
+    # In batch 2 the pauses over five minutes made up 34% of Ripley's cost and 42% of Parker's.
+    claude_prompt_cache_ttl: 1h
     # Claude Code deletes its session logs after 30 days by itself. See Dallas's reason of 2026-12-24 (issue #115):
     # they may be evidence for the commissioning exercises.
     keep_logs_days: 400
@@ -195,9 +199,11 @@ agents:
     # it through a different provider/model family', so a blind spot shared with the author does not pass review
     # unnoticed. Until 2026-12-28 it was the other way round, Dallas on Claude Opus. $25/month hard limit in
     # budgets.yaml, which the operating model treats as load-bearing: Dallas cannot review every PR, and reviews
-    # where the record says rework lives.
-    model: gpt-5.6-sol
-    model_label: OpenAI GPT-5.6 Sol
+    # where the record says rework lives. From GPT-5.6 Sol to GPT-6.2 Sol on 2026-12-30: about a third of the cost
+    # for the same tokens, and Dallas is the crew's cash (plan §9.6). The installed Codex doesn't know this
+    # model and uses its fallback settings for it.
+    model: gpt-6.2-sol
+    model_label: OpenAI GPT-6.2 Sol
     model_family: gpt
     # The checks of Campaigns stay on the model they had: see Ripley's.
     review_provider: anthropic
@@ -304,6 +310,10 @@ agents:
     claude_tool_output_token_limit: 4000
     claude_file_read_token_limit: 10000
     claude_auto_compact_token_limit: 100000   # the smallest that Claude Code takes
+    # How long Anthropic keeps the session so far for the next call: 1h or 5m, which is what it is when unset. Reading
+    # it back costs a twentieth of sending it again, and writing it for an hour 1.6 times as much as for five minutes.
+    # In batch 2 the pauses over five minutes made up 34% of Ripley's cost and 42% of Parker's.
+    claude_prompt_cache_ttl: 1h
     # Claude Code deletes its session logs after 30 days by itself. See Dallas's reason of 2026-12-24 (issue #115):
     # they may be evidence for the commissioning exercises.
     keep_logs_days: 400

@@ -143,6 +143,7 @@ def test_metered_claude_roles_cap_their_context(agents):
         assert 1000 <= agent["claude_tool_output_token_limit"] <= 10000, name
         assert 1000 <= agent["claude_file_read_token_limit"] <= 25000, name
         assert 100000 <= agent["claude_auto_compact_token_limit"] <= 200000, name  # it takes none under 100,000
+        assert agent["claude_prompt_cache_ttl"] == "1h", name  # they wait longer than five minutes, for tests and for each other
 
 
 def test_metered_roles_start_fresh_after_idle(agents):
@@ -165,7 +166,7 @@ def _codex_config_written_for(provider: str, model: str) -> dict:
     block = re.search(r'\n(\s*\{\n\s*echo "# Written by launch-role\.sh.*?\n\s*\}) > "\$HOME/\.codex/config\.toml\.new"',
                       text, re.S)
     assert block, "launch-role.sh's Codex config block was not found"
-    env = {"PATH": "/usr/bin:/bin", "PROVIDER": provider, "PINNED": model,
+    env = {"PATH": "/usr/bin:/bin", "PROVIDER": provider, "PINNED": model, "EFFORT_LEVEL": "medium",
            "CODEX_TOOL_LIMIT": "4000", "CODEX_COMPACT_LIMIT": "100000"}
     out = subprocess.run(["bash", "-c", block.group(1)], env=env, capture_output=True, text=True, check=True)
     return toml_parser.loads(out.stdout)
@@ -176,8 +177,9 @@ def test_api_key_codex_roles_use_no_websocket():
     # stale after 12 idle hours and her next request hung for the full 300 s idle timeout. The fix is a
     # provider of our own, over HTTPS, with a short idle timeout. Parsed rather than grepped: the block
     # opens a TOML table, and a top-level key written after it would silently land inside the table.
-    config = _codex_config_written_for("openai", "gpt-5.6-sol")
-    assert config["model"] == "gpt-5.6-sol"
+    config = _codex_config_written_for("openai", "gpt-6.2-sol")
+    assert config["model"] == "gpt-6.2-sol"
+    assert config["model_reasoning_effort"] == "medium"  # the adapter offers no effort for a model its Codex doesn't know
     assert config["tool_output_token_limit"] == 4000
     assert config["model_provider"] == "openai-http"
     provider = config["model_providers"]["openai-http"]

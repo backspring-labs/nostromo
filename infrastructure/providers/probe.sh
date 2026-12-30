@@ -4,7 +4,7 @@
 # Usage: infrastructure/providers/probe.sh
 set -uo pipefail
 SECRETS="${NOSTROMO_SECRETS:-$HOME/.config/nostromo/secrets}"
-OPENAI_MODEL=gpt-5.6-sol
+OPENAI_MODEL=gpt-6.2-sol
 OPENAI_BLOCKED=gpt-6-astra     # the negative control: must be refused
 fail=0
 say() { printf '%-6s %-8s %-14s %s\n' "$1" "$2" "$3" "$4"; }

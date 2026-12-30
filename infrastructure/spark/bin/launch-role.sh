@@ -560,6 +560,14 @@ GEMINI
         (( CLAUDE_COMPACT_LIMIT >= 100000 )) || die "Claude Code takes no compaction limit under 100000, and the manifest says $CLAUDE_COMPACT_LIMIT"
         export CLAUDE_CODE_AUTO_COMPACT_WINDOW="$CLAUDE_COMPACT_LIMIT"
       fi
+      # How long the provider keeps the session so far. With an API key Claude Code asks for five minutes, and a role
+      # that waits longer, for a test run or for another role, pays to send all of it again.
+      CLAUDE_CACHE_TTL="$(yaml_agent claude_prompt_cache_ttl)"
+      case "$CLAUDE_CACHE_TTL" in
+        "") ;;
+        5m|1h) export CLAUDE_CODE_PROMPT_CACHE_TTL="$CLAUDE_CACHE_TTL" ;;
+        *) die "claude_prompt_cache_ttl '$CLAUDE_CACHE_TTL' in the manifest is neither 5m nor 1h; Claude Code would ignore it" ;;
+      esac
       # How long the role's session logs are kept. Claude Code deletes them after 30 days unless its settings say
       # otherwise. With it goes Claude Code's own signature, which it would put under the role's commits and pull
       # requests ("Co-Authored-By: Claude"). That is how the owner's AI sessions sign, and a role's work isn't theirs.
@@ -644,6 +652,9 @@ PY
         # The model in Codex's own setting too, not only buzz-acp's --model, which switches only to an
         # id the adapter lists — the gap that kept Dallas on the wrong model for two weeks.
         [[ -n "$PINNED" && "$PINNED" != "subscription-backed" ]] && echo "model = \"$PINNED\""
+        # The effort here too: the adapter offers no such setting for a model that its Codex doesn't know, and
+        # buzz-acp then drops --effort-level without a word.
+        [[ -n "$EFFORT_LEVEL" ]] && echo "model_reasoning_effort = \"$EFFORT_LEVEL\""
         # No Responses WebSocket for the API-key roles. The built-in `openai` provider opens one
         # (wss://api.openai.com/v1/responses) and keeps it open between turns. On 2026-10-03 Ripley's
         # sat idle for 12 hours, something on the path dropped it without either end noticing, and

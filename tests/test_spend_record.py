@@ -21,7 +21,9 @@ sr = importlib.util.module_from_spec(_spec)
 _loader.exec_module(sr)
 
 NOW = datetime.datetime(2026, 12, 24, 22, 0, tzinfo=datetime.timezone.utc).timestamp()
-GPT, OPUS = "gpt-5.6-sol", "claude-opus-5-5"
+# A Codex log below that names no model is priced as the role's own.
+GPT, OPUS = yaml.safe_load((ROOT / "crew/manifest.yaml").read_text())["agents"]["dallas"]["model"], "claude-opus-5-5"
+CHECKS = "gpt-5.6-sol"  # what checks a Campaign at OpenAI (runtime/campaigns/review.py)
 PRICES = yaml.safe_load((ROOT / "crew/prices.yaml").read_text())["models"]
 
 
@@ -221,10 +223,10 @@ def test_the_figures_outlive_the_logs(crew):
 def test_a_campaign_review_counts_too(crew):
     path = crew.home / "dallas/.local/state/nostromo-reviews/job_0123.json"
     path.parent.mkdir(parents=True)
-    path.write_text(json.dumps({"model": GPT, "usage": {"input_tokens": 10000, "output_tokens": 500}}))
+    path.write_text(json.dumps({"model": CHECKS, "usage": {"input_tokens": 10000, "output_tokens": 500}}))
     os.utime(path, (NOW - 60, NOW - 60))
     assert crew.record("dallas") == 1 and crew.record("dallas") == 0
-    assert crew.spent("dallas")["usd"] == pytest.approx((10000 * PRICES[GPT]["input"] + 500 * PRICES[GPT]["output"]) / 1e6)
+    assert crew.spent("dallas")["usd"] == pytest.approx((10000 * PRICES[CHECKS]["input"] + 500 * PRICES[CHECKS]["output"]) / 1e6)
 
 
 def test_only_what_was_read_before_a_change_of_harness_counts(crew, monkeypatch):
