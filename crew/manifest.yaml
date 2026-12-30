@@ -342,6 +342,9 @@ agents:
     # about 47,000. Per thread alone isn't enough: a task's steps share a thread. Brett gets the thread's last messages.
     session_policy: thread
     max_turns_per_session: 1
+    # buzz-agent never lets go of an ended session: its history and its buzz-dev-mcp stay until the worker ends. This
+    # ends the worker, so they last no longer than a stretch of work without a ten-minute pause (review of #172).
+    idle_pool_sleep_s: 600
     buzz_pubkey: 3b7b029c96843910fc4660d7d22c514d69804f174fff43c74eaaa389b3fef14d
     buzz_auth_tag: '["auth","508cd1c7dbcddcc93b8168923cac49ef28bb02f0e60de549e44b01000d2bce5f","","794a8ba0bc46f5d5b723196ba4e42bb929d0640225c0dbe4face5c3905eb25d08b0dcfd2bba1e792bee9ee21a9aaeea35cd3d943272eaf1ec0f09cc0ff7eb9e8"]'
     buzz_private_key: spark:~brett/.config/nostromo/secrets/buzz.key

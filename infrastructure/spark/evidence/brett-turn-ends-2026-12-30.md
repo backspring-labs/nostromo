@@ -56,8 +56,33 @@ of the 30th. The owner raised the limit to 25 minutes that day. Seconds, from th
 - **Rehearsed on the Mac,** with the Spark's `buzz-acp`, a closed throwaway relay in Docker and a stand-in for the agent:
   three messages in one thread. With no limit all three went to one session, each with only the new message. With `1`
   each got a session of its own, and its prompt had the thread's earlier messages too.
-- **An objection isn't sure to get a session moving again.** The to-do list's objection comes by the same route as the
-  reply reminder. Why the model wrote no tool call isn't known: its text wasn't logged. From this change on it is.
+- **An objection can get a session moving again, but isn't sure to.** The to-do list's objection comes by the same route
+  as the reply reminder. At 2:12 pm the same session again gave two answers without a tool call. After the second
+  reminder it did the work and pushed it. Why the model wrote no tool call isn't known: its text wasn't logged. From
+  this change on it is.
+
+## What an ended session leaves behind
+
+`buzz-acp` forgets a session that has ended. `buzz-agent` keeps it, with its history and its `buzz-dev-mcp`, until the
+worker itself ends (`lib.rs`, `session/new`; no method closes a session). The outside review of this change found it.
+Live, Mother had 3 sessions from 2026-12-28 to 12-30 and 3 `buzz-dev-mcp`, 22 MB.
+
+So Brett's worker now ends after ten idle minutes (`idle_pool_sleep_s: 600`), as those of three other roles do after two
+hours. Measured in Docker on the Mac: the Spark's own `buzz-acp`, `buzz-agent` and `buzz-dev-mcp`, checked against its
+build record, a throwaway relay, a scripted model with one shell command per turn, and Brett's session settings.
+
+| One session per message | `buzz-agent` | `buzz-dev-mcp` | Memory of both |
+|---|---|---|---|
+| Without the idle limit, after 1, 5 and 10 messages | 1 | 1, 5, 10 | 15, 26, 41 MB |
+| With 600 s, after 1, 5 and 10 messages | 1 | 1, 5, 10 | 16, 27, 41 MB |
+| 560 s idle | 1 | 10 | 33 MB |
+| 650 s idle | 0 | 0 | 0 |
+| Second and third round: 10 messages, then 650 s idle | 1, then 0 | 10, then 0 | 41 MB, then 0 |
+| One more message | 1 | 1 | 15 MB |
+
+- **The bound is a stretch of work without a ten-minute pause,** not a number of sessions. On the Spark a `buzz-dev-mcp`
+  has been seen at 7 to 16 MB. Fifty messages in one stretch would come to less than 1 GB of the role's 4 GB.
+- **A job started with `setsid` outlives the worker.** One started with `nohup` alone already ends with its shell command.
 
 ## Why nothing objected
 
