@@ -31,15 +31,33 @@ of the 30th. The owner raised the limit to 25 minutes that day. Seconds, from th
 - **Brett begins a task with the last one's history.** The harness summarizes at about 47,000 tokens. The 9:27 turn
   began at 42,841, from four earlier turns, and spent its first 2 min 38 s almost wholly on a summary. The 10:31 turn
   began at 36,359. A new session begins at 11,167 to 15,187. Every other role had `session_policy: thread`, one session
-  for each thread. Brett had none, so one session served the whole channel. The change that adds this file sets it.
+  for each thread. Brett had none, so one session served the whole channel.
 - **A test run was killed by the tool's own limit and started again.** The shell tool ends a command after 120 s unless
   `timeout_ms` says otherwise. In the 10:31 turn one folder's tests were cut off that way, then run again in one process:
   287 s, 1,537 passed. In the next turn the same tests took 67 s on 20 workers. Another command of
   that turn also ended at 120 s; which one isn't logged.
 - **A cut costs more than its turn.** The harness starts the message again without the history. After the 10:31 turn the
-  new one ran the same three folders again, 2 min 8 s of tests, and opened the pull request with `-` as its description.
+  new one ran the same three folders again, 2 min 8 s of tests.
 - **The prompt now asks for `timeout_ms` 300000 and `-n 3`,** squad-ops's own figure where memory is limited. How long that
   folder takes with three workers wasn't measured.
+
+## The same day, 12:29 and 1:21 pm
+
+| Began | Lasted | What happened |
+|---|---|---|
+| 12:29:32 pm | 9:33 | It began at 31,476 tokens, from the 10:46 turn in the same thread. A summary came at 12:33:45 and took 182 s. The next answer had 5,889 tokens and no tool call, and ended the turn. The last two steps were left, the pull request's description and the report |
+| 1:21:17 pm | 0:30 | The same session. Three answers of 383, 586 and 244 tokens, none with a tool call. The harness's reply reminder came after the first and the second |
+
+- **A session per thread isn't enough.** The steps of a task share a thread. The 10:31 and 12:29 turns both began with
+  history of their own thread. So Brett's session now also ends after each turn (`max_turns_per_session: 1`). Every other
+  role's ends after 6 to 12.
+- **What that would have saved, estimated:** three of the five summaries since the evening of the 29th, if each turn had
+  begun at 13,000 tokens and then grown as it did. The other two came in turns that filled the window by themselves.
+- **Rehearsed on the Mac,** with the Spark's `buzz-acp`, a closed throwaway relay in Docker and a stand-in for the agent:
+  three messages in one thread. With no limit all three went to one session, each with only the new message. With `1`
+  each got a session of its own, and its prompt had the thread's earlier messages too.
+- **An objection isn't sure to get a session moving again.** The to-do list's objection comes by the same route as the
+  reply reminder. Why the model wrote no tool call isn't known: its text wasn't logged. From this change on it is.
 
 ## Why nothing objected
 

@@ -484,6 +484,12 @@ def test_every_role_has_a_session_for_each_thread(agents):
     assert {name: a.get("session_policy") for name, a in agents.items()} == dict.fromkeys(agents, "thread")
 
 
+def test_every_role_s_session_ends_and_bretts_after_one_turn(agents):
+    """Unset means never. Brett's local window is the smallest, and a session that got stuck must not take the next message."""
+    turns = {name: a.get("max_turns_per_session", 0) for name, a in agents.items()}
+    assert min(turns.values()) > 0 and turns["brett"] == 1, turns
+
+
 def test_brett_gives_a_test_run_more_than_the_tools_two_minutes_and_less_than_the_idle_limit(agents):
     """The shell tool kills a command after 120 s by default; the harness ends a turn that is silent for `idle_timeout`."""
     prompt = " ".join((ROOT / "crew/prompts/base-brett.md").read_text().split())
