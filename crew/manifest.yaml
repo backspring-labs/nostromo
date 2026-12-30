@@ -337,6 +337,9 @@ agents:
     # brett-turn-ends-2026-12-30.md). The owner raised them to 25 on 2026-12-30.
     max_rounds: 80
     max_turn_duration: 1500
+    # One session per thread, as every other role has (owner, 2026-12-30). With one for the whole channel, a turn began
+    # at 42,841 tokens of earlier threads, where a summary comes at about 47,000: its first 2.5 minutes went on one.
+    session_policy: thread
     buzz_pubkey: 3b7b029c96843910fc4660d7d22c514d69804f174fff43c74eaaa389b3fef14d
     buzz_auth_tag: '["auth","508cd1c7dbcddcc93b8168923cac49ef28bb02f0e60de549e44b01000d2bce5f","","794a8ba0bc46f5d5b723196ba4e42bb929d0640225c0dbe4face5c3905eb25d08b0dcfd2bba1e792bee9ee21a9aaeea35cd3d943272eaf1ec0f09cc0ff7eb9e8"]'
     buzz_private_key: spark:~brett/.config/nostromo/secrets/buzz.key

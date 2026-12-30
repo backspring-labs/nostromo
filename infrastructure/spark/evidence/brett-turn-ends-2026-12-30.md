@@ -30,14 +30,16 @@ of the 30th. The owner raised the limit to 25 minutes that day. Seconds, from th
   The log doesn't say how much of an answer is reasoning.
 - **Brett begins a task with the last one's history.** The harness summarizes at about 47,000 tokens. The 9:27 turn
   began at 42,841, from four earlier turns, and spent its first 2 min 38 s almost wholly on a summary. The 10:31 turn
-  began at 36,359. A new session begins at 11,167 to 15,187. Every other role has `session_policy: thread`, one session
-  for each thread. Brett has none, so one session serves the whole channel.
+  began at 36,359. A new session begins at 11,167 to 15,187. Every other role had `session_policy: thread`, one session
+  for each thread. Brett had none, so one session served the whole channel. The change that adds this file sets it.
 - **A test run was killed by the tool's own limit and started again.** The shell tool ends a command after 120 s unless
   `timeout_ms` says otherwise. In the 10:31 turn one folder's tests were cut off that way, then run again in one process:
   287 s, 1,537 passed. In the next turn the same tests took 67 s on 20 workers. Another command of
   that turn also ended at 120 s; which one isn't logged.
 - **A cut costs more than its turn.** The harness starts the message again without the history. After the 10:31 turn the
   new one ran the same three folders again, 2 min 8 s of tests, and opened the pull request with `-` as its description.
+- **The prompt now asks for `timeout_ms` 300000 and `-n 3`,** squad-ops's own figure where memory is limited. How long that
+  folder takes with three workers wasn't measured.
 
 ## Why nothing objected
 

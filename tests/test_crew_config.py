@@ -479,6 +479,18 @@ def test_bretts_turn_is_bounded_and_the_instructions_say_the_same(agents):
     assert f"{brett['max_rounds']} model rounds per turn and a {brett['max_turn_duration'] // 60}-minute turn bound" in prompt
 
 
+def test_every_role_has_a_session_for_each_thread(agents):
+    """The harness's default is one for the whole channel: a task then begins with every earlier thread's history."""
+    assert {name: a.get("session_policy") for name, a in agents.items()} == dict.fromkeys(agents, "thread")
+
+
+def test_brett_gives_a_test_run_more_than_the_tools_two_minutes_and_less_than_the_idle_limit(agents):
+    """The shell tool kills a command after 120 s by default; the harness ends a turn that is silent for `idle_timeout`."""
+    prompt = " ".join((ROOT / "crew/prompts/base-brett.md").read_text().split())
+    allowed = int(re.search(r"`timeout_ms` (\d+) on the shell call, and `-n 3` for pytest", prompt)[1]) / 1000
+    assert 120 < allowed < agents["brett"].get("idle_timeout", 600)
+
+
 def test_brett_is_told_to_keep_the_list_that_holds_a_turn_open():
     """Without a list, the launcher's MCP_HOOK_SERVERS has nothing to hold on to. An open one must not push past a refusal."""
     prompt = " ".join((ROOT / "crew/prompts/base-brett.md").read_text().split())

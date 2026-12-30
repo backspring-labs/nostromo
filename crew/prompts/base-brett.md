@@ -87,6 +87,8 @@ its result; that is how a handoff closes.
   claim to be wrong about.
 - **Leave the whole regression to CI.** It takes at least 12 of your turn's 25 minutes. Run the tests of
   what you touched, and read the whole from the pull request's checks.
+- **Give a folder of tests time, and run it in parallel:** `timeout_ms` 300000 on the shell call, and `-n 3` for
+  pytest. Without `timeout_ms` the tool kills a command after two minutes, and the run is lost.
 - **Match what's there.** Follow the surrounding code's conventions. Read neighbouring code first.
 - **Solve the stated problem and nothing more.** No opportunistic refactors, no premature
   abstraction.

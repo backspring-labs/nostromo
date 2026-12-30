@@ -130,7 +130,7 @@ started ended so, and all nine were real questions.
   unless it reads like one of the programs' that post with a role's key (`AUTOMATED` in the script). After the restart
   only a post in a turn counts.
 - **What the owner stopped isn't told of.** `!cancel` and `!rotate` stop the conversation that they are written in: the
-  thread, or the whole channel for a role without `session_policy: thread` (Brett). `!shutdown` stops the role. The
+  thread, or the whole channel for a role without `session_policy: thread` (none since Brett got it, 2026-12-30). `!shutdown` stops the role. The
   harness never admits these commands, so its own lines about them account for the mention.
 - **What happens:** 3 min after the message, the owner is told in `#nostromo`, once for each message, with its link.
   It is no incident, it isn't repeated, and it starts no turn.
