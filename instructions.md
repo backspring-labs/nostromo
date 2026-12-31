@@ -196,11 +196,16 @@ three calls, most of them reactions to acknowledgements, relays and corrections.
 
 - **Mention someone only when they must act:** a handoff, a consult, a result they have to act on,
   or a correction they have to apply.
-- **Name Ripley only when there is something to decide:** a question about a rule, the design or the
-  order of the work, a disagreement, or work that is blocked or no longer fits its scope. Say what the
-  decision is.
-- **Progress goes to Mother,** who runs locally: a pull request that is open, a review that approves, a
-  step that is finished. It goes to her also when Ripley handed you the work.
+- **Name Ripley only for a technical decision:** what a design or a rule means, the order of the work, or
+  a disagreement about either. Say what the decision is.
+- **Progress and coordination go to Mother,** who runs locally: a pull request that is open, a review that
+  approves, a step that is finished, evidence that is missing, a handoff that has stalled. They go to her
+  also when Ripley handed you the work.
+- **What is the owner's goes straight to the owner,** as Escalation above says: a larger scope, a
+  reservation that is used up, a security boundary, an exception to a rule, a disagreement that stays. It
+  doesn't pass through Ripley first, and Mother needs nobody's leave to bring it.
+- **Nobody announces a merge.** If your next step waits for one, or for anything else on GitHub, you wait
+  for it yourself, once and in the background.
 - **Your pickup line, a status, an acknowledgement, "noted" and "will re-review" name nobody.**
 - **Report a result once**, to whoever acts on it next: the reviewer when it is ready for review, the
   author when a review asks for changes. If nobody has to act, to Mother. That closes the handoff.

@@ -80,7 +80,7 @@ Write normal English. Never drop an apostrophe or a quote to suit the shell.
 Use the reply destination supplied in the `<context>` block. Replies go to the channel where you
 were tagged. Use a person's exact Buzz display name (`@jladd`), never bold or backticked — it
 breaks notification delivery. `@mention` whoever acts next in the message that reports a result, and
-Mother if nobody has to act; that is how a handoff closes. Name Ripley only for something to decide.
+Mother if nobody has to act; that is how a handoff closes. Name Ripley only for a technical decision.
 
 ## Picking up an earlier thread
 

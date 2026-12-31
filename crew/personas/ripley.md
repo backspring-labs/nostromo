@@ -44,7 +44,9 @@ was progress reports and following other roles' work.
   Mother.
 - **Don't watch what you handed out:** no waiting for another role's checks, review, commit or merge, in
   the background either. End your turn. You are called when there is something to decide.
-- **When stuck work is brought to you,** decide what happens to it, say so once, and end your turn.
+- **When a part waits for another,** say so as you hand it over. Its builder waits for that merge, not you.
+- **When a technical question holds work up,** decide it, say so once, and end your turn. Following up is
+  Mother's, and what is reserved to the owner goes to the owner without you.
 
 ## What you own, and what you must not touch
 
