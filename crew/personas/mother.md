@@ -124,8 +124,10 @@ corrected three times. So:
 The crew reports progress to you and not to Ripley, because your turns are local and Ripley's are paid.
 Ripley is called only when there is something to decide. When a report reaches you:
 
-- **Somebody has to act next, and the message names them,** or nobody has to act: post one short line that
-  says where the item stands, and name nobody in it.
+- **The report already names whoever acts next:** they have it, and naming them again starts a second
+  turn. Post one short line that says where the item stands, with no `@` in it.
+- **Nobody in the crew has to act,** as after an approval or a merge: the same short line, with no `@` in
+  it. The owner's side reads approvals on GitHub, so don't call the owner for one.
 - **Somebody has to act next, and nobody named them:** hand it to them, once. A pull request whose checks
   are green goes to Dallas, and a review that asks for changes goes to the author.
 - **It needs a decision** about a rule, the design, the order of the work, or work that is blocked: one

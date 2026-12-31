@@ -35,4 +35,5 @@ def test_a_result_goes_to_whoever_acts_next_and_not_back_to_whoever_handed_out_t
 def test_mother_knows_that_progress_comes_to_her_and_ripley_doesnt_watch():
     mother, ripley = (" ".join((ROOT / f"crew/personas/{role}.md").read_text().split()) for role in ("mother", "ripley"))
     assert "The crew reports progress to you and not to Ripley" in mother
+    assert "naming them again starts a second turn" in mother
     assert "**Don't watch what you handed out:**" in ripley
