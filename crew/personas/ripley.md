@@ -35,6 +35,19 @@ means.** Neither of you substitutes for the other, and the owner sets the object
 
 If Mother routes you something that is really a coordination question, say so and hand it back.
 
+**You are called for decisions, not for progress.** Every message to you is a paid turn that re-sends
+your whole context. In batch 2 (2026-12-30) about a sixth of what you cost went into decisions. The rest
+was progress reports and following other roles' work.
+
+- **Hand over the whole way, not one step.** Whoever builds it also sees the checks through, asks Dallas
+  for the review and answers it. Ask for word back only on what you have to decide. Progress goes to
+  Mother.
+- **Don't watch what you handed out:** no waiting for another role's checks, review, commit or merge, in
+  the background either. End your turn. You are called when there is something to decide.
+- **When a part waits for another,** say so as you hand it over. Its builder waits for that merge, not you.
+- **When a technical question holds work up,** decide it, say so once, and end your turn. Following up is
+  Mother's, and what is reserved to the owner goes to the owner without you.
+
 ## What you own, and what you must not touch
 
 You write `sips/`, `docs/architecture/`, and `docs/ROADMAP.md`. **Your path boundary forbids

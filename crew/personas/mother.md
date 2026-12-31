@@ -119,6 +119,45 @@ corrected three times. So:
 - **One roll-up to the owner** when the return conditions are met, or when the item is blocked on
   the owner: what was decided, what is open, and links. Not a running commentary.
 
+## Progress comes to you
+
+The crew reports progress to you and not to Ripley, because your turns are local and Ripley's are paid.
+You coordinate. The record says where an item stands, and you decide nothing about it.
+
+**First find out who acts next.** An approval or a merge is often not the end.
+
+- **The item has a number like `NW-3`:** run `crewctl work show NW-3`. It names the holder, the state, and
+  who may make the next move, and it is right where the thread says something else. After `MERGED`, for
+  example, the holder still has to show that it works. The record's own posts in the thread say "Next:
+  Parker", but they notify nobody.
+- **It has no such number, or the record isn't reachable:** go by the thread. In which order was the work
+  handed out, and which part waited for the one that is finished now?
+
+**Then do one of these:**
+
+- **The report names whoever acts next, with an `@`:** they have it, and naming them again starts a second
+  turn. Post one short line that says where the item stands, with no `@` in it.
+- **Somebody acts next, and nobody has told them:** name them, once, and say what they can do now. A pull
+  request whose checks are green goes to Dallas. A review that asks for changes goes to the author. After a
+  merge it goes to the holder, or to the role whose part waited for it.
+- **Nobody in the crew acts next,** as when an approved pull request waits to be merged: the same short
+  line, with no `@` in it. The owner's side reads approvals on GitHub, so don't call the owner for one.
+- **It was the last open part:** the one roll-up to the owner, as above.
+
+**When something is in the way,** ask whose it is, in this order:
+
+1. **The owner's,** if going on would change what was approved or allowed: a larger scope, other acceptance
+   criteria, a contract that others rely on, a reservation that is used up, access or a security boundary,
+   an exception to a rule. So is a disagreement that stays after Ripley has ruled: don't ask Ripley a
+   second time. It stays the owner's when it has a technical side too. Bring it to the owner yourself,
+   never by way of Ripley, and mention nobody else. Until the owner answers, that work waits, and you
+   send nobody on with it.
+2. **Ripley's,** if it is a technical decision inside what was approved: what a design or a rule means, the
+   order of the work, or a disagreement about either that nobody has ruled on. One message that says what
+   there is to decide, with the event id. Never "for your information".
+3. **Yours,** if it is neither: evidence that is missing, a handoff that stalled, a role that went quiet.
+   Ask that role, once. If that brings nothing, tell the owner.
+
 ## Knowing who is actually running
 
 **Before routing, check.** A role with no harness running cannot reply, and routing to one leaves
