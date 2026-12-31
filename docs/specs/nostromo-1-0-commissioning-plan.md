@@ -200,7 +200,7 @@ row.
 | 4 | Campaign-to-framework feedback loop | Partial: manual | J | 12, 23 | Exercise D |
 | 5 | Role-bounded implementation, verification, review | Partial | J | 17 | Ladder rung 1 |
 | 6 | Structural governance, merge delegation, release governance | Designed, not built; defaults unenforced | J | 17, 19 | Ladder rung 1 (structural); graduation (executor) |
-| 7 | SquadOps deploy and rollback interfaces | Read only | S then J | 3, 13, 18 | Rung 4 and B |
+| 7 | SquadOps deploy and rollback interfaces | Partial: SquadOps's route is in service, and the crew can only read | S then J | 3, 13, 18 | Rung 4 and B |
 | 8 | Spark coordination and counted-window isolation | Partial (#1, squad-ops #3541) | J | 4, 22 | Exercise C |
 | 9 | Restart recovery and context continuity | Partial | N | 14, 20, 24 | Exercise B |
 | 10 | Budgets, admission and economic sustainability | Partial | N | 21, 22 | Exercise B; graduation |
@@ -602,16 +602,18 @@ The owner sets the bounds at graduation.
 
 **Nostromo's own deployment remains an owner-authorized operation** (D-N9).
 
-### 2.7 SquadOps deploy and rollback interfaces: missing beyond reads
+### 2.7 SquadOps deploy and rollback interfaces: Partial, the crew's commands are missing
 
 - **What exists.**
   - The crew can read which revision is live (`campaignctl squadops-deploy`).
-  - On SquadOps's side, deploy is a shell script, and no framework rollback is documented (row 13).
+  - **SquadOps's deploy service is in service on the Spark since 2026-12-27.** Its design is accepted
+    (`sips/accepted/SIP-0119-Deploy-Route.md` in squad-ops). A lane made its demonstration that day, with a failed
+    deploy, a rollback and a recovery (squad-ops #3532). On 2026-12-30 it put batch 2 in service from the branch
+    `next`, authorized by the owner and verified by a second identity (squad-ops #3924).
   - Nostromo's own deploy and rollback are built (`nostromo-release.py`).
 - **1.0 work.**
-  - **S:** 2.11 §6's route (squad-ops #3532), designed at the gap assessment and built after 2.11.0.
-  - **J:** broker commands on that route. The design is `sips/proposed/SIP-Deploy-Route.md` on
-    squad-ops main. It is for the gate, and nothing is written against it before then.
+  - **S:** delivered, as above.
+  - **J:** the broker's commands on that route (#128), and the crew's own demonstration. Both are missing.
     - **Two new broker clients,** never one of the three Campaign clients:
       - `deployer` (`deploys:read`, `deploys:execute`);
       - `deploy-verifier` (`deploys:read`, `deploys:verify`).
@@ -619,11 +621,18 @@ The owner sets the bounds at graduation.
       - Lambert requests a deploy, and Mother a rollback to the known-good revision.
       - Brett requests the verification (D-N26), and reports what came back. SquadOps's service takes the readings
         and says `matched` or `not_matched`, so no judgement is needed, and no paid turn.
+      - **A rollback is verified in the same way.** Until it reads `matched`, SquadOps's service keeps the box, and
+        no Campaign starts.
       - So "verified by another identity" holds at the role level, not only at the client level.
       - **Until Lambert is active, and if she can't be, Parker requests the deploy** (D-N26). One role can at a
         time, never both, and a reviewed pull request changes which. So exercise B doesn't wait for her.
-    - **A model only asks.** The broker takes an authorized revision (§2.6), and nothing else. SquadOps's service does
-      the build, the checks and the deploy by its own program, and none of it in a crew account.
+    - **The crew deploys only from `next`:** a revision that is authorized (§2.6) and on that branch, whoever asks,
+      Parker included. SquadOps's service takes `main` as well, so the broker itself refuses a revision that only
+      `main` holds. A rollback keeps its own rule, and returns to a verified revision.
+    - **A model only asks.** SquadOps's service does the build, the checks and the deploy by its own program, and none
+      of it in a crew account.
+    - **When a deploy, a verification or a rollback ends, a program tells whoever acts next.** The local roles can't
+      wait for one: their turns are bounded, and nothing wakes them.
     - **Each request** carries a signed decision bound to the commit, and a receipt.
     - **No crew client holds `box:operate`.** The deploy service's own client takes the lease.
   - **Rung 3's deploy is the one lane-assisted training rung,** recorded as planned assistance.
@@ -1041,13 +1050,17 @@ Dallas had run in since September, and only Anthropic's support can change a lin
   - squad-ops `main` structurally protected (§2.6);
   - role isolation (her own account, key for the local model, App and branch namespace, verified by the
     isolation checks);
-  - **her effective permissions verified** by paired probes: her own namespace allowed, `main`
-    refused, another role's namespace refused, a guarded path refused;
-  - **a counted Campaign's window stops her,** as it does Mother and Brett. Today the broker and its installer name
-    those two alone (`runtime/campaigns/host.py`, `install-campaign-control.sh`).
+  - **her effective permissions verified** by paired probes: her own namespace allowed; a push to `main` or `next`,
+    another role's namespace, a guarded path and a merge refused; and, at the broker, authorizing a deployment and
+    verifying one refused;
+  - **the constitution amended by the owner,** in the pull request that activates her (`instructions.md`). It wins over
+    a persona, and today it gives her bounded engineering and no deployment, and names only Mother and Brett as
+    roles on local inference alone;
+  - **the same treatment as Mother and Brett in a counted Campaign.** Today the broker stops those two, by name, and
+    starts them again afterwards (`runtime/campaigns/host.py`, `install-campaign-control.sh`), so she is added there.
+    If the owner settles for not engaging the crew instead (#1), that goes for all three.
 - **She needs no credit validation,** and #122 no longer comes first.
-- **Requesting a deploy comes when the route is there:** the broker's deploy command (#128), and SquadOps's
-  service installed (squad-ops #3532). Her release engineering doesn't wait for it.
+- **Requesting a deploy comes with the broker's command** (#128). Her release engineering doesn't wait for it.
 - **Her role: SquadOps's release and deployment engineer.**
   - The build and release mechanics (§2.12), CI, dependency maintenance, and their tests and documentation.
   - Authorized deployments, requested through the broker (§2.7).
@@ -1086,7 +1099,8 @@ Dallas had run in since September, and only Anthropic's support can change a lin
   - `capability` and `capability_note` for her new role;
   - `budget_profile: local`;
   - her `github` block;
-  - `crew/capabilities.yaml`.
+  - `crew/capabilities.yaml`;
+  - her persona, her line in Mother's roster, and the constitution. A test holds all of these to the same role.
 
 **The resource figures, worded correctly.**
 - At the caps, the crew's nominal allocation is about $145 a month at API prices: the $100 of credits that Ripley
@@ -1601,8 +1615,8 @@ we could have Brett verify everything came up properly". Adopted by the merge of
 | Who | What, for SquadOps |
 |---|---|
 | Parker | Development |
-| Lambert | The build and release mechanics, and requesting authorized deployments |
-| Brett | Requesting each deployment's verification, and reporting its result |
+| Lambert | The build and release mechanics, and requesting authorized deployments of `next` |
+| Brett | Requesting the verification of each deployment and rollback, and reporting its result |
 | Dallas | Reviewing every change before it is merged, as now. No part in a deployment |
 | Mother | Coordinating operations, and requesting a rollback |
 | Ripley | Substantive technical decisions |
@@ -1613,15 +1627,18 @@ health against the commit, by code that the deployed revision can't change (SIP-
 verification from the client that deployed. When the result is `not_matched`, Mother requests the rollback, and Ripley is
 asked only if there is something technical to decide.
 
+**What it costs:** the normal path takes no paid turn. Parker as the fallback takes one, and so does a question for Ripley.
+
 **What it doesn't change:** the four authorizations (§2.6), the two deploy clients bound to distinct callers (§2.7),
 D-N13's two reviews of Lambert's changes, D-N15 (no route to root), D-N9 (Nostromo's own deploys), and every row of §6.
 
-**How three points were read, each the owner's to correct:**
+**How four points were read, each the owner's to correct:**
+- **"SquadOps next":** the branch `next`, where a batch runs before `main` takes it (§2.7).
 - **"Without delaying graduation":** Parker stays the fallback for requesting a deploy. Graduation needs the crew's own
   deploy and rollback (§6), and would otherwise wait for Lambert.
 - **"Parker owns development":** Lambert no longer does bounded implementation. Brett does, on the same model.
-- **"The existing deployment broker":** the crew's broker exists, and its deploy command doesn't yet (#128). SquadOps's
-  deploy service is built and not installed (squad-ops #3532). Until both are there, a lane deploys, as now.
+- **"The existing deployment broker":** the crew's broker exists, and SquadOps's deploy service is in service. The broker's
+  command on it isn't built (#128). Until it is, a lane asks that service for each deploy, as now.
 
 **Open:** whether the local model is good enough for this work, and whether a third crew role on it slows the others.
 Her qualification answers both.
