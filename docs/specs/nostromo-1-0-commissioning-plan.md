@@ -617,7 +617,8 @@ The owner sets the bounds at graduation.
       - `deploy-verifier` (`deploys:read`, `deploys:verify`).
     - **The broker binds each client to distinct callers.**
       - Lambert requests a deploy, and Mother a rollback to the known-good revision.
-      - Dallas requests the verification.
+      - Brett requests the verification (D-N26), and reports what came back. SquadOps's service takes the readings
+        and says `matched` or `not_matched`, so no judgement is needed, and no paid turn.
       - So "verified by another identity" holds at the role level, not only at the client level.
       - **Until Lambert is active, and if she can't be, Parker requests the deploy** (D-N26). One role can at a
         time, never both, and a reviewed pull request changes which. So exercise B doesn't wait for her.
@@ -746,7 +747,7 @@ refunds it (`runtime/campaigns/review.py`).
   analysis** (Ripley and Dallas), as review allowances do today.
 - **Priority: protected capacity first.**
   - **Dallas's remaining allocation is preserved before any further Lambert work is admitted.**
-    Her own turns cost nothing, but each of her changes needs paid reviews.
+    Her own turns and her deployments cost nothing, but each of her changes to code needs paid reviews.
   - **Ripley's capacity for gate rulings and closing analyses is preserved before discretionary
     planning or architecture work is admitted.**
 - **It tracks:**
@@ -993,7 +994,7 @@ recorded verbatim, with its provenance, in
 **Why it is proposed.**
 - Lambert takes SquadOps's release engineering and its authorized deployments, on the local model that Mother and
   Brett already use (D-N26). Her own turns cost nothing, and no new infrastructure is needed.
-- **Development and deployment come apart:** Parker develops, Lambert deploys, Dallas verifies.
+- **Development and deployment come apart:** Parker develops, Lambert deploys, Brett verifies.
 - **Graduation doesn't depend on her.** Parker is the fallback, for the release mechanics (D-N4) and for
   requesting a deploy (§2.7).
 
@@ -1052,8 +1053,8 @@ Dallas had run in since September, and only Anthropic's support can change a lin
   - Authorized deployments, requested through the broker (§2.7).
   - Development stays Parker's, with Brett on Task Cards. Bounded implementation, which D-N12 gave her too, isn't
     hers: Brett does it already, on the same model.
-  - **Who does the rest of a deployment:** the owner authorizes the revision, Dallas verifies it, Mother
-    coordinates it and requests a rollback, and Ripley decides a substantive technical question.
+  - **Who does the rest of a deployment:** the owner authorizes the revision, Brett requests its
+    verification, Mother coordinates it and requests a rollback, and Ripley decides a substantive technical question.
   - **Never:**
     - material architecture;
     - independent acceptance, or the verification of a deployment;
@@ -1067,7 +1068,7 @@ Dallas had run in since September, and only Anthropic's support can change a lin
   criteria, allowed paths and deterministic proof:
   1. a documentation or runbook change;
   2. a test, CI or dependency-maintenance change;
-  3. a deployment of an authorized revision, verified by Dallas;
+  3. a deployment of an authorized revision, verified through Brett;
   4. a release candidate's preparation.
 
   Measured: accepted outcomes, failed attempts, rework, review burden and cost, and whether a further user of
@@ -1593,17 +1594,24 @@ the main development. So Parker's $45 is expected to shrink.
 inference. Lambert should own release engineering and deployment execution for SquadOps next, operating from the
 stable Nostromo environment." It adds: "Keep execution deterministic through the existing deployment broker.
 Preserve all authorization and separation-of-duty controls", "Avoid introducing new infrastructure or delaying
-crew graduation", and "Qualify Lambert through real batch work before considering any paid inference." Adopted by the
-merge of this section's pull request.
+crew graduation", and "Qualify Lambert through real batch work before considering any paid inference." The direction had
+Dallas verify deployments. The owner changed that the same day: "I don't think we need a paid review for a deployment;
+we could have Brett verify everything came up properly". Adopted by the merge of this section's pull request.
 
 | Who | What, for SquadOps |
 |---|---|
 | Parker | Development |
 | Lambert | The build and release mechanics, and requesting authorized deployments |
-| Dallas | Verifying each deployment, independently |
+| Brett | Requesting each deployment's verification, and reporting its result |
+| Dallas | Reviewing every change before it is merged, as now. No part in a deployment |
 | Mother | Coordinating operations, and requesting a rollback |
 | Ripley | Substantive technical decisions |
 | The owner | Authorizing each named revision until graduation, and every rollback that restores a backup |
+
+**Why Brett can verify:** the verdict isn't his. SquadOps's service reads every container's image, files, migrations and
+health against the commit, by code that the deployed revision can't change (SIP-0119 §3.6), and it refuses a
+verification from the client that deployed. When the result is `not_matched`, Mother requests the rollback, and Ripley is
+asked only if there is something technical to decide.
 
 **What it doesn't change:** the four authorizations (§2.6), the two deploy clients bound to distinct callers (§2.7),
 D-N13's two reviews of Lambert's changes, D-N15 (no route to root), D-N9 (Nostromo's own deploys), and every row of §6.
