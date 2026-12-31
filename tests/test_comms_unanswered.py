@@ -205,7 +205,7 @@ def test_a_message_that_waited_is_answered_by_its_own_turn(crew, second):
 
 
 def in_the_channel(crew, role):
-    """The role has one session for the whole channel, as Brett has."""
+    """The role has one session for the whole channel: the harness's default, and Brett's until 2026-12-30."""
     crew.lines[role] = [(ts, re.sub(r"scope=thread:\w+ thread_scoped=true|scope=thread:\w+", "scope=conversation", line), c) for ts, line, c in crew.lines[role]]
 
 
@@ -444,7 +444,7 @@ def test_a_role_that_was_shut_down_is_stopped_in_every_thread(crew):
 
 
 def test_a_role_with_one_session_for_the_channel_is_stopped_in_all_of_it(crew):
-    """Brett has no `session_policy: thread`, so a stop anywhere in the channel is his."""
+    """Without `session_policy: thread`, a stop anywhere in the channel is the role's."""
     crew.says(OWNER, 70, to=("brett",))
     crew.says(OWNER, 90, "!cancel", to=("brett",))
     crew.works("brett", 70, 91, "cancelled")

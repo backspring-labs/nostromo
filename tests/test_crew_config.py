@@ -470,11 +470,45 @@ def test_brett_holds_no_concluding_capability(capabilities):
 
 
 def test_bretts_turn_is_bounded_and_the_instructions_say_the_same(agents):
-    """The owner's figures of 2026-12-27. Brett reads them in the prompt, and the launcher takes them from the manifest."""
+    """The owner's figures: the rounds of 2026-12-27, the minutes of 2026-12-30.
+
+    Brett reads them in the prompt, and the launcher takes them from the manifest."""
     brett = agents["brett"]
-    assert (brett["max_rounds"], brett["max_turn_duration"]) == (80, 900)
+    assert (brett["max_rounds"], brett["max_turn_duration"]) == (80, 1500)
     prompt = " ".join((ROOT / "crew/prompts/base-brett.md").read_text().split())
     assert f"{brett['max_rounds']} model rounds per turn and a {brett['max_turn_duration'] // 60}-minute turn bound" in prompt
+
+
+def test_every_role_has_a_session_for_each_thread(agents):
+    """The harness's default is one for the whole channel: a task then begins with every earlier thread's history."""
+    assert {name: a.get("session_policy") for name, a in agents.items()} == dict.fromkeys(agents, "thread")
+
+
+def test_every_role_s_session_ends_and_bretts_after_one_turn(agents):
+    """Unset means never. Brett's local window is the smallest, and a session that got stuck must not take the next message."""
+    turns = {name: a.get("max_turns_per_session", 0) for name, a in agents.items()}
+    assert min(turns.values()) > 0 and turns["brett"] == 1, turns
+
+
+def test_bretts_ended_sessions_are_cleared_when_he_is_idle(agents):
+    """buzz-agent keeps every ended session and its tool process until its worker ends (outside review, 2026-12-30)."""
+    brett = agents["brett"]
+    assert brett["harness"] == "buzz-agent" and 0 < brett["idle_pool_sleep_s"] <= 600
+
+
+def test_brett_gives_a_test_run_more_than_the_tools_two_minutes_and_less_than_the_idle_limit(agents):
+    """The shell tool kills a command after 120 s by default; the harness ends a turn that is silent for `idle_timeout`."""
+    prompt = " ".join((ROOT / "crew/prompts/base-brett.md").read_text().split())
+    allowed = int(re.search(r"`timeout_ms` (\d+) on the shell call, and `-n 3` for pytest", prompt)[1]) / 1000
+    assert 120 < allowed < agents["brett"].get("idle_timeout", 600)
+
+
+def test_brett_is_told_to_keep_the_list_that_holds_a_turn_open():
+    """Without a list, the launcher's MCP_HOOK_SERVERS has nothing to hold on to. An open one must not push past a refusal."""
+    prompt = " ".join((ROOT / "crew/prompts/base-brett.md").read_text().split())
+    assert "Keep the task's steps in the `todo` tool" in prompt
+    assert "down to the last steps: push, pull request, report" in prompt
+    assert "When something stops you, post it and empty the list" in prompt
 
 
 # --- Budgets (NSTR-BUD-001 .. NSTR-BUD-005, D-017) -----------------------------------

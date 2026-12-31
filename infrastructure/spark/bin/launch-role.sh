@@ -480,6 +480,12 @@ case "$HARNESS" in
     # no recognized `buzz messages send` — the failure that lost a third of Mother's answers under
     # OpenCode, and that reproduced on Goose. Advisory: two reminders, then the turn ends.
     export BUZZ_AGENT_REQUIRE_REPLY=1
+    # That reminder goes quiet for the whole turn at the first `buzz messages send`, and the prompt asks for one
+    # before anything else. On 2026-12-29 Brett twice ended a turn without the push and the report that the task
+    # asked for. This lets the to-do list of the role's own tools object too: with a step still open, the model is
+    # told to keep working, three times at most in a turn. The list also survives the summary a long turn is cut
+    # down to. Buzz Desktop sets the same for this harness. The name is the one buzz-acp gives --mcp-command.
+    export MCP_HOOK_SERVERS=buzz-dev-mcp
     # MAX_ROUNDS defaults to 0, meaning unlimited: Mother reached 48 rounds republishing one
     # answer before this was capped. The cap is silent when it fires — buzz-agent returns
     # StopReason::MaxTurnRequests and publishes nothing — so personas are told to leave evidence
@@ -733,7 +739,14 @@ PERM="$(yaml_agent permission_mode)"
 # The per-turn 403 was one of them: the relay refusing the NIP-AM turn metric (kind:44200), whose own
 # warning, "NIP-AM: publish failed", never reached the journal. B0's health signal has to tell a
 # refused metric from a refused reply, and it can only do that if the warning is logged.
-export RUST_LOG="warn,buzz_acp=${NOSTROMO_LOG_LEVEL:-info}"
+#
+# buzz-agent keeps no log of its own, so for its roles the journal also gets what the model said between and
+# after its commands (acp::stream), the names of the tools it used (acp::tool: no command, no output) and
+# each turn's start and end (pool::prompt). Without them nobody could say why Brett stopped on 2026-12-29.
+# Its reasoning (acp::thought) stays out. comms-watch passes over the first two: a model can write any words.
+SPEECH=""
+[[ "$HARNESS" == buzz-agent ]] && SPEECH=",acp::stream=info,acp::tool=info,pool::prompt=info"
+export RUST_LOG="warn,buzz_acp=${NOSTROMO_LOG_LEVEL:-info}${SPEECH:-}"
 echo "launch-$ROLE: log level $RUST_LOG" >&2
 
 AGENT_CMD="$HARNESS"

@@ -122,6 +122,37 @@ def test_the_metric_403_is_neither_progress_nor_a_turn():
     assert t["metric_refused"] == 1 and t["last_progress"] is None and t["last_returned"] is None
 
 
+SIGNALS = ["sent ping to relay", "relay connection lost", "connected to relay at", f"admitted event channel_id={CH} scope=thread:d1eef847",
+           f"!cancel received channel={CH}", f"agent_claimed agent=0 channel={CH} scope=thread:d1eef847",
+           'agent_returned agent=0 outcome="ok"', "requeueing failed batch with backoff", "dispatch_pending dispatched=1 queue_depth=3",
+           "idle clock reset", "llm: call completed", "NIP-AM: publish failed"]
+
+
+@pytest.mark.parametrize("words", SIGNALS)
+def test_what_a_model_writes_is_never_a_signal(words):
+    """Mother's and Brett's journals have what the model said and the tools it named (launch-role.sh). The harness writes
+    the text as it is, so each further line of it is a journal line of its own. Lines captured on the Spark, 2026-12-30."""
+    t = cw.new_tracker("inv", T0)
+    cw.feed(t, T0, "launch-brett: log level warn,buzz_acp=debug,acp::stream=info,acp::tool=info,pool::prompt=info")
+    before = json.dumps(t)
+    for line in [f"2026-12-30T14:31:31.892332Z  INFO acp::stream: {words}", f"\x1b[2m2026-12-30T14:31:31Z\x1b[0m \x1b[32m INFO\x1b[0m acp::stream: {words}",
+                 f"2026-12-30T14:31:31.892332Z  INFO prompt{{session_id=ses_1}}: acp::stream: The log says: {words}",
+                 words, f"The log says: {words}", f"2026-12-30T14:31:31.684413Z  INFO acp::tool: tool_call: {words} (other)",
+                 "launch-brett: log level warn"]:
+        cw.feed(t, T0 + 60, line)
+    assert json.dumps(t) == before
+    cw.feed(t, T0 + 60, f"2026-12-30T14:31:31.892332Z DEBUG buzz_acp::relay: {words}")  # the harness's own still counts
+    assert json.dumps(t) != before
+
+
+def test_a_role_whose_words_are_logged_is_still_watched(tmp_path):
+    t = cw.new_tracker("inv", T0)
+    for ts, line in [(T0, "launch-brett: log level warn,buzz_acp=debug,acp::stream=info,acp::tool=info,pool::prompt=info"),
+                     (T0 + 30, ping(T0 + 30)[1])]:
+        cw.feed(t, ts, line)
+    assert cw.evaluate(t, UP, T0 + 40, True, True)[0] == "healthy"
+
+
 # --- review finding 1: continuous mentions must not conceal not_receiving ---------------------------
 
 def test_mentions_every_minute_never_admitted_are_caught_and_stay_caught(tmp_path):
