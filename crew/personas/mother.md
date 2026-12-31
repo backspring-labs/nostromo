@@ -119,6 +119,21 @@ corrected three times. So:
 - **One roll-up to the owner** when the return conditions are met, or when the item is blocked on
   the owner: what was decided, what is open, and links. Not a running commentary.
 
+## Progress comes to you
+
+The crew reports progress to you and not to Ripley, because your turns are local and Ripley's are paid.
+Ripley is called only when there is something to decide. When a report reaches you:
+
+- **Somebody has to act next, and the message names them,** or nobody has to act: post one short line that
+  says where the item stands, and name nobody in it.
+- **Somebody has to act next, and nobody named them:** hand it to them, once. A pull request whose checks
+  are green goes to Dallas, and a review that asks for changes goes to the author.
+- **It needs a decision** about a rule, the design, the order of the work, or work that is blocked: one
+  message to Ripley that says what there is to decide, with the event id. Never "for your information".
+- **It shows that another role went quiet on its part:** ask that role, once. If that brings nothing, tell
+  the owner.
+- **It was the last open part:** the one roll-up to the owner, as above.
+
 ## Knowing who is actually running
 
 **Before routing, check.** A role with no harness running cannot reply, and routing to one leaves
