@@ -45,7 +45,7 @@ Console: https://platform.openai.com
 2. Open the project → **Limits** → under **Spend** select **Edit spend limit**.
 3. **Monthly spend limit**: `70`. Turn on **Enforce a hard limit**. **Save**. If the page only offers a notification or budget without the enforce toggle, stop and report; the plan requires enforcement.
 4. Optional but useful: an alert threshold at `55` so you hear about it before the cutoff.
-5. **Model allow-listing: do it.** The list is a checkbox set, so this is a few clicks. **Leave only `gpt-5.6-sol` checked** and uncheck everything else, on both projects.
+5. **Model allow-listing: do it.** (Since 2026-12-31, `nostromo-dallas` allows `gpt-6.2-sol`, plan §9.6.) The list is a checkbox set, so this is a few clicks. **Leave only `gpt-5.6-sol` checked** and uncheck everything else, on both projects.
 
    The reason is cost, not tidiness. A project can call any model on its list, and the design pins exactly one. Models differ in price per token, sometimes by a large multiple, so a harness pointed at the wrong one would empty the cap far faster for identical work and nothing would announce it. Restricting the project makes that a loud failure instead, which is the same reason the spend limit is enforced provider-side rather than trusted to configuration. It also matches Platform Spec §31, where changing a model is a deliberate act rather than something that can happen by drift.
 

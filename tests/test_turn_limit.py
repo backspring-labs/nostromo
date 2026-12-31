@@ -758,8 +758,8 @@ home = pathlib.Path(os.environ["HOME"]); time.sleep(0.05)
 if ROLE == "dallas":
     path = home / ".codex/sessions/2026/12/24/rollout-x.jsonl"
     begin = {"type": "event_msg", "payload": {"type": "task_started"}}
-    call = lambda n: {"type": "event_msg", "payload": {"type": "token_count", "info": {"last_token_usage": {"input_tokens": 1000, "output_tokens": 50000},
-                      "total_token_usage": {"total_tokens": 51000 * n}}}}
+    call = lambda n: {"type": "event_msg", "payload": {"type": "token_count", "info": {"last_token_usage": {"input_tokens": 1000, "output_tokens": 80000},
+                      "total_token_usage": {"total_tokens": 81000 * n}}}}
 else:
     path = home / ".claude/projects/-w/s.jsonl"
     begin = {"type": "user", "promptSource": "sdk", "message": {"content": "hi"}}

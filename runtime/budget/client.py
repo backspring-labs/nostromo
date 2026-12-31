@@ -103,10 +103,15 @@ def shown(b):
         if "budget" not in m:
             lines.append(f"  {role:<8} UNKNOWN, nothing is admitted: {m['unknown']}")
             continue
-        lines.append(f"  {role:<8} room for {dollars(max(m['free'], 0))}: {told(m)}. Turns are paid from {PAID_FROM[m['paid_from']]}"
+        some = f" {dollars(m['from_credits'])} of what is spent came from the Claude credits." if 0 < m["from_credits"] < m["spent"] else ""
+        lines.append(f"  {role:<8} room for {dollars(max(m['free'], 0))}: {told(m)}.{some} Turns are paid from {PAID_FROM[m['paid_from']]}"
                      + (f", checks of Campaigns from {PAID_FROM[m['reviews_paid_from']]}" if m["reviews_paid_from"] else ""))
         if m["unknown"]:
             lines.append(f"           NOT CURRENT, nothing is admitted: {m['unknown']}")
+    if "budget" in b["credits"]:
+        lines.append(f"  the Claude credits together: room for {dollars(max(b['credits']['free'], 0))}: {told(b['credits'])}")
+    else:
+        lines.append(f"  the Claude credits together: UNKNOWN, nothing is admitted from them: {b['credits']['unknown']}")
     lines.append("open reservations:" if b["reservations"] else "no open reservations")
     for r in b["reservations"]:
         lines.append(f"  {r['reservation']:<6} {r['item'] or 'no item yet':<11} {r['class']:<11} {r['what']}")

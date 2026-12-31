@@ -17,6 +17,7 @@ from test_work_service import Crew
 from runtime.budget import client
 from runtime.budget.ledger import Ledger
 from runtime.campaigns.core import Refused
+from runtime.campaigns.review import MODELS as CHECKS
 from runtime.work import service
 from runtime.work.github import Away
 
@@ -26,6 +27,7 @@ _spec = importlib.util.spec_from_loader("spend_record_for_ledger", _loader)
 sr = importlib.util.module_from_spec(_spec)
 _loader.exec_module(sr)
 PAID = ("ripley", "dallas", "parker")
+AGENTS = yaml.safe_load((ROOT / "crew/manifest.yaml").read_text())["agents"]
 
 
 def at(*when):
@@ -56,11 +58,12 @@ class Budget(Work):
                 db.execute("INSERT OR REPLACE INTO reading VALUES(1,?)", (self.clock if when is None else when,))
             db.close()
 
-    def spends(self, role, usd, kind="turn", when=None):
+    def spends(self, role, usd, kind="turn", when=None, model=None):
         self.calls += 1
+        model = model or kind == "review" and CHECKS.get(role) or AGENTS[role]["model"]
         db = sr.connect(self.spend / role / "calls.sqlite3")
         with db:
-            db.execute("INSERT INTO calls VALUES(?,?,?,'m',0,0,0,0,0,0,NULL,NULL,NULL,?,NULL)", (f"k{self.calls}", self.clock if when is None else when, kind, usd))
+            db.execute("INSERT INTO calls VALUES(?,?,?,?,0,0,0,0,0,0,NULL,NULL,NULL,?,NULL)", (f"k{self.calls}", self.clock if when is None else when, kind, model, usd))
         db.close()
 
     def later(self, seconds=60):
@@ -99,7 +102,7 @@ def test_the_owners_figures_are_the_ones_in_the_files(work):
         its, turn = profiles[role], agents[role]["max_turn_usd"]
         kept = its.get("protected_usd", 0) + its.get("recovery_usd", 0)
         assert work.month(role)["free"] == 100 * (its["amount_usd"] - kept - turn) > 0, role
-    assert work.month("parker")["free"] == 6000
+    assert work.month("parker")["free"] == 3500
 
 
 def test_cash_and_the_claude_credits_are_shown_apart(work):
@@ -112,15 +115,20 @@ def test_cash_and_the_claude_credits_are_shown_apart(work):
                     "parker": "Turns are paid from the Claude credits"}
 
 
-def test_a_paid_role_without_a_limit_for_its_turns_gets_nothing(tmp_path):
-    crew = tmp_path / "crew"
+def _release(w, folder, change):
+    """The ledger starts again, from a release whose manifest is changed."""
+    crew = folder / "crew"
     shutil.copytree(ROOT / "crew", crew)
     manifest = yaml.safe_load((crew / "manifest.yaml").read_text())
-    del manifest["agents"]["parker"]["max_turn_usd"]
+    change(manifest["agents"])
     (crew / "manifest.yaml").write_text(yaml.safe_dump(manifest))
-    w = Budget(tmp_path)
     w.ledger.close()
     w.writer.ledger = w.ledger = Ledger(w.path, w.spend, now=lambda: w.clock, crew=crew)
+
+
+def test_a_paid_role_without_a_limit_for_its_turns_gets_nothing(tmp_path):
+    w = Budget(tmp_path)
+    _release(w, tmp_path, lambda agents: agents["parker"].pop("max_turn_usd"))
     with refused("nothing says what one turn of Parker's can cost at most"):
         w.reserve()
     assert w.reserve(dallas=1) == "NB-1"
@@ -208,7 +216,8 @@ def test_a_review_recorded_in_the_middle_of_a_request_makes_no_room(tmp_path, mo
             return connect(where, *args, **kwargs)
         monkeypatch.setattr(sqlite3, "connect", reads)
         if asks == "budget":
-            assert w.month("dallas")["free"] == 1500, f"recorded before reading {asked}"
+            seen = _asked(w)
+            assert (seen["roles"]["dallas"]["free"], seen["credits"]["free"]) == (1500, 7600), f"recorded before reading {asked}"
         else:
             with refused(r"\$15\.50 for Dallas don't fit. There is room for \$15\.00"):
                 w.reserve(parker=1, dallas=15.50)
@@ -221,7 +230,7 @@ def test_a_review_recorded_in_the_middle_of_a_request_makes_no_room(tmp_path, mo
 
 
 def test_the_recovery_allowance_is_never_given_out(work):
-    work.spends("ripley", 20, kind="review")
+    work.spends("ripley", 70, kind="review")
     assert work.month("ripley")["protected"] == 300 and work.month("ripley")["free"] < 0
     with refused("There is room for \\$0.00"):
         work.reserve(ripley=0.01, dallas=1)
@@ -249,8 +258,8 @@ def test_unknown_or_stale_spending_admits_nothing(work, break_it, said):
     assert work.to("parker", "BLOCKED", reason="Nobody knows what is left.")["state"] == "BLOCKED"
 
 
-def _failed(w):
-    db = sr.connect(w.spend / "dallas/calls.sqlite3")
+def _failed(w, role="dallas"):
+    db = sr.connect(w.spend / role / "calls.sqlite3")
     with db:
         db.execute("INSERT INTO failure VALUES(1,?,'x.jsonl: line 3 is damaged')", (w.clock,))
     db.close()
@@ -260,10 +269,131 @@ def _asked(work):
     return work.writer.handle("mother", {"command": "budget", "args": {}})
 
 
-def test_another_roles_unknown_spending_stops_nobody_else(work):
-    (work.spend / "ripley/calls.sqlite3").unlink()
+@pytest.mark.parametrize("lost", [lambda w: (w.spend / "ripley/calls.sqlite3").unlink(), lambda w: w.read("ripley", when=w.clock - 901)], ids=["no record", "an old one"])
+def test_another_roles_unknown_spending_stops_only_who_shares_its_money(work, lost):
+    """Parker's turns and Ripley's come out of the same credits; Dallas's are cash."""
     work.opened(reservation=work.reserve())
+    lost(work)
+    with refused("what Ripley has spent isn't known"):
+        work.to("parker", "INVESTIGATING")
+    with refused("what Ripley has spent isn't known"):
+        work.reserve(what="Another")
+    assert "the Claude credits together: UNKNOWN, nothing is admitted from them: what Ripley has spent" in client.shown(_asked(work))
+    assert work.reserve(what="Only the review", dallas=2) == "NB-2"
+
+
+# ---- the Claude credits, which Ripley and Parker share ---------------------------------------------------
+def test_the_two_budgets_are_more_than_the_credits_and_the_credits_hold(work):
+    """The room in the untouched credits: $100, less a turn of each, Ripley's recovery and Dallas's checks of Campaigns."""
+    ripley, parker, shared = work.month("ripley")["free"], work.month("parker")["free"], _asked(work)["credits"]["free"]
+    assert shared == 100 * (100 - 5 - 10 - 3 - 6) and ripley + parker > shared
+    assert work.reserve(ripley=ripley / 100, dallas=1) == "NB-1"  # alone it fits
+    left = (shared - ripley) / 100
+    with refused(rf"\$20\.00 for Parker don't fit into the Claude credits\. There is room for \${left:.2f} in them this month: .* of \$100\.00 spent"):
+        work.reserve(what="Another", parker=20, dallas=1)
+    assert work.reserve(what="Another", parker=left, dallas=1) == "NB-2"
+    assert _asked(work)["credits"]["free"] == 0 < work.month("parker")["free"]
+
+
+def test_one_reservation_for_both_is_measured_together(work):
+    work.spends("ripley", 40)
+    with refused(r"\$50\.00 for Parker and Ripley don't fit into the Claude credits\. There is room for \$36\.00"):
+        work.reserve(ripley=20, parker=30, dallas=1)
+    assert work.reserve(ripley=6, parker=30, dallas=1) == "NB-1"
+
+
+def test_only_what_the_credits_pay_for_counts_against_them(work):
+    before = _asked(work)["credits"]
+    work.spends("ripley", 2, kind="review")  # at OpenAI
+    work.spends("dallas", 7)  # at OpenAI
+    assert _asked(work)["credits"] == before
+    work.spends("dallas", 2, kind="review")  # at Anthropic, out of the $6 that were kept for it
+    assert _asked(work)["credits"] == {**before, "spent": 200, "protected": before["protected"] - 200}
+    work.spends("dallas", 5, kind="review")
+    assert _asked(work)["credits"]["free"] == before["free"] - 100
+
+
+def test_an_item_stops_when_the_credits_are_used_up_although_the_roles_own_budget_isnt(work):
+    rid = work.reserve(parker=8, dallas=2)
+    work.opened(reservation=rid)
+    work.spends("ripley", 66)
+    work.later()
     assert work.to("parker", "INVESTIGATING")["state"] == "INVESTIGATING"
+    work.spends("ripley", 11)
+    assert work.month("parker")["free"] > 0
+    with refused(r"the Claude credits have no room for another turn this month: \$77\.00 of \$100\.00 spent"):
+        work.to("parker", "DIAGNOSED")
+
+
+# ---- a role that changes company, or stops being paid, within the month -------------------------------------
+def _december(w):
+    """What December 2026 came to. Ripley and Parker went from OpenAI to Anthropic on the 28th, and Dallas the other way."""
+    for role, usd, model in (("ripley", 10.05, "gpt-5.6-sol"), ("ripley", 17.53, "claude-opus-5-6"), ("parker", 9.17, "gpt-5.6-sol"),
+                             ("parker", 10.75, "claude-sonnet-5-6"), ("dallas", 4.51, "claude-opus-5-5"), ("dallas", 16.82, "gpt-5.6-sol")):
+        w.spends(role, usd, model=model)
+
+
+def test_each_call_counts_at_the_company_that_was_paid_for_it(work):
+    """The outside review of #173: the month of a switch counted wholly at the company that the role is with now."""
+    before = _asked(work)["credits"]
+    _december(work)
+    seen = _asked(work)
+    assert seen["credits"] == {**before, "spent": 1753 + 1075 + 451, "free": before["free"] - 3279}
+    # A role's own budget is for its month, wherever it was spent.
+    assert {role: seen["roles"][role]["spent"] for role in PAID} == {"ripley": 2758, "dallas": 2133, "parker": 1992}
+    told = {line.split()[0]: line for line in client.shown(seen).splitlines() if "paid from" in line}
+    assert "$17.53 of what is spent came from the Claude credits" in told["ripley"] and "$4.51 of what is spent" in told["dallas"]
+
+
+def test_a_switch_to_the_credits_opens_the_room_that_there_is_and_no_more(work):
+    work.spends("ripley", 20, model="gpt-5.6-sol")
+    work.spends("dallas", 10, model="claude-opus-5-5")
+    room = 100 - 10 - (5 + 10 + 3 + 6)  # less what Dallas took, a turn of each, Ripley's recovery and the checks
+    with refused(rf"There is room for \${room}\.00 in them this month: \$10\.00 of \$100\.00 spent"):
+        work.reserve(ripley=room - 35 + 0.01, parker=35, dallas=0.5)
+    assert work.reserve(ripley=room - 35, parker=35, dallas=0.5) == "NB-1"
+
+
+def _parker_is_local(agents):
+    agents["parker"] = {**agents["brett"], "display_name": "Parker"}
+
+
+def test_what_a_role_took_from_the_credits_stays_counted_when_it_goes_local(work, tmp_path):
+    work.spends("parker", 20)
+    work.later()
+    (work.spend / "notes.txt").write_text("a file is nobody's record")
+    rid = work.reserve(parker=8, dallas=2)
+    work.opened(reservation=rid)
+    before = _asked(work)["credits"]
+    _release(work, tmp_path, _parker_is_local)
+    work.clock += 3600
+    work.read("ripley", "dallas")  # nobody reads Parker's logs any more, so the last reading grows old
+    after = _asked(work)
+    assert "parker" not in after["roles"] and after["credits"]["spent"] == before["spent"] == 2000
+    assert after["credits"]["free"] == before["free"] + 800 + 1000, "the reservation and the turn are free again"
+    # The item goes on: its next step costs nothing now, and what was reserved for it holds nobody up.
+    assert work.to("parker", "INVESTIGATING")["state"] == "INVESTIGATING"
+
+
+@pytest.mark.parametrize("break_it, said", [
+    (lambda w: w.spends("parker", None), "1 calls have no price"),
+    (lambda w: _failed(w, "parker"), "the last reading of its logs failed"),
+    (lambda w: (w.spend / "parker/calls.sqlite3").unlink(), "no readable record"),
+])
+def test_an_incomplete_record_of_a_role_that_went_local_still_admits_nothing(work, tmp_path, break_it, said):
+    _release(work, tmp_path, _parker_is_local)
+    break_it(work)
+    with refused(f"what Parker has spent isn't known .*{said}"):
+        work.reserve(ripley=1, dallas=1)
+    assert work.reserve(dallas=1) == "NB-1", "Dallas's turns are cash"
+
+
+def test_a_call_of_nobody_knows_which_company_admits_nothing(work):
+    work.spends("ripley", 1, model="gone-from-the-table", when=work.clock - 40 * 86400)
+    assert _asked(work)["credits"]["spent"] == 0, "last month's doesn't matter any more"
+    work.spends("ripley", 1, model="gone-from-the-table")
+    with refused("crew/prices.yaml doesn't say which company 'gone-from-the-table' is from"):
+        work.reserve(ripley=1, dallas=1)
 
 
 # ---- an item and its reservation ------------------------------------------------------------------------
@@ -355,7 +485,7 @@ def _escalated(work, **lines):
 def test_the_planners_ruling_on_an_escalation_is_covered_as_well(work):
     """Ripley's month is used up, one dollar of it on this escalation, and nothing is reserved for that."""
     rid = _escalated(work)
-    work.spends("ripley", 24, when=at(2027, 1, 14))
+    work.spends("ripley", 65, when=at(2027, 1, 14))
     work.spends("ripley", 1)
     assert work.ledger.used_up() == [{"item": "NW-1", "role": "ripley", "reservation": rid, "reserved": 0, "used": 100}]
     with refused("NB-1 holds nothing for Ripley, who works on the item"):

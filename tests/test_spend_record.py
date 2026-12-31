@@ -21,7 +21,9 @@ sr = importlib.util.module_from_spec(_spec)
 _loader.exec_module(sr)
 
 NOW = datetime.datetime(2026, 12, 24, 22, 0, tzinfo=datetime.timezone.utc).timestamp()
-GPT, OPUS = "gpt-5.6-sol", "claude-opus-5-5"
+# A Codex log below that names no model is priced as the role's own.
+GPT, OPUS = yaml.safe_load((ROOT / "crew/manifest.yaml").read_text())["agents"]["dallas"]["model"], "claude-opus-5-5"
+CHECKS = "gpt-5.6-sol"  # what checks a Campaign at OpenAI (runtime/campaigns/review.py)
 PRICES = yaml.safe_load((ROOT / "crew/prices.yaml").read_text())["models"]
 
 
@@ -221,10 +223,10 @@ def test_the_figures_outlive_the_logs(crew):
 def test_a_campaign_review_counts_too(crew):
     path = crew.home / "dallas/.local/state/nostromo-reviews/job_0123.json"
     path.parent.mkdir(parents=True)
-    path.write_text(json.dumps({"model": GPT, "usage": {"input_tokens": 10000, "output_tokens": 500}}))
+    path.write_text(json.dumps({"model": CHECKS, "usage": {"input_tokens": 10000, "output_tokens": 500}}))
     os.utime(path, (NOW - 60, NOW - 60))
     assert crew.record("dallas") == 1 and crew.record("dallas") == 0
-    assert crew.spent("dallas")["usd"] == pytest.approx((10000 * PRICES[GPT]["input"] + 500 * PRICES[GPT]["output"]) / 1e6)
+    assert crew.spent("dallas")["usd"] == pytest.approx((10000 * PRICES[CHECKS]["input"] + 500 * PRICES[CHECKS]["output"]) / 1e6)
 
 
 def test_only_what_was_read_before_a_change_of_harness_counts(crew, monkeypatch):
@@ -361,7 +363,7 @@ def test_a_model_without_a_price_is_never_counted_as_free(crew, monkeypatch, cap
     row = crew.spent("ripley")
     assert row["unpriced"] == 1 and row["current"] is False
     assert sr.show(NOW, False, crew.state) == 1
-    assert "ripley   $0.00 of $25, 1 call; TOO LOW: 1 without a price" in capsys.readouterr().out
+    assert "ripley   $0.00 of $75, 1 call; TOO LOW: 1 without a price" in capsys.readouterr().out
     real = sr.crew
     monkeypatch.setattr(sr, "crew", lambda name: {"models": {"claude-new": PRICES[OPUS]}} if name == "prices.yaml" else real(name))
     crew.record("ripley", NOW + 300)
@@ -398,7 +400,7 @@ def test_show_says_old_unknown_and_current(crew, capsys):
     crew.record("ripley")
     assert sr.show(NOW + 900, True, crew.state) == 0
     rows = {r["role"]: r for r in json.loads(capsys.readouterr().out)["roles"]}
-    assert set(rows) == {"dallas", "parker", "ripley"} and rows["parker"]["budget_usd"] == 70 and rows["parker"]["usd"] == 0
+    assert set(rows) == {"dallas", "parker", "ripley"} and rows["parker"]["budget_usd"] == 45 and rows["parker"]["usd"] == 0
 
 
 def test_a_damaged_record_is_unknown_not_zero(crew):

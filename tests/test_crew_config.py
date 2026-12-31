@@ -143,6 +143,7 @@ def test_metered_claude_roles_cap_their_context(agents):
         assert 1000 <= agent["claude_tool_output_token_limit"] <= 10000, name
         assert 1000 <= agent["claude_file_read_token_limit"] <= 25000, name
         assert 100000 <= agent["claude_auto_compact_token_limit"] <= 200000, name  # it takes none under 100,000
+        assert agent["claude_prompt_cache_ttl"] == "1h", name  # they wait longer than five minutes, for tests and for each other
 
 
 def test_metered_roles_start_fresh_after_idle(agents):
@@ -165,7 +166,7 @@ def _codex_config_written_for(provider: str, model: str) -> dict:
     block = re.search(r'\n(\s*\{\n\s*echo "# Written by launch-role\.sh.*?\n\s*\}) > "\$HOME/\.codex/config\.toml\.new"',
                       text, re.S)
     assert block, "launch-role.sh's Codex config block was not found"
-    env = {"PATH": "/usr/bin:/bin", "PROVIDER": provider, "PINNED": model,
+    env = {"PATH": "/usr/bin:/bin", "PROVIDER": provider, "PINNED": model, "EFFORT_LEVEL": "medium",
            "CODEX_TOOL_LIMIT": "4000", "CODEX_COMPACT_LIMIT": "100000"}
     out = subprocess.run(["bash", "-c", block.group(1)], env=env, capture_output=True, text=True, check=True)
     return toml_parser.loads(out.stdout)
@@ -176,8 +177,9 @@ def test_api_key_codex_roles_use_no_websocket():
     # stale after 12 idle hours and her next request hung for the full 300 s idle timeout. The fix is a
     # provider of our own, over HTTPS, with a short idle timeout. Parsed rather than grepped: the block
     # opens a TOML table, and a top-level key written after it would silently land inside the table.
-    config = _codex_config_written_for("openai", "gpt-5.6-sol")
-    assert config["model"] == "gpt-5.6-sol"
+    config = _codex_config_written_for("openai", "gpt-6.2-sol")
+    assert config["model"] == "gpt-6.2-sol"
+    assert config["model_reasoning_effort"] == "medium"  # the adapter offers no effort for a model its Codex doesn't know
     assert config["tool_output_token_limit"] == 4000
     assert config["model_provider"] == "openai-http"
     provider = config["model_providers"]["openai-http"]
@@ -207,6 +209,23 @@ def test_metered_models_have_a_dated_price(agents):
             assert isinstance(entry.get(key), (int, float)) and entry[key] > 0, f"{agent['model']}: {key}"
         assert isinstance(entry.get("checked"), datetime.date), f"{agent['model']}: no checked date"
         assert entry.get("source", "").startswith("https://"), f"{agent['model']}: no source"
+
+
+def test_every_price_names_the_company_that_is_paid(agents):
+    """The budget ledger counts each call at the company of its model, so a wrong one would count at the wrong place."""
+    from runtime.budget.ledger import PAID_FROM
+    from runtime.campaigns.review import MODELS as CHECKS
+    prices = yaml.safe_load((CREW / "prices.yaml").read_text())["models"]
+    site = {"openai": "https://developers.openai.com/", "anthropic": "https://platform.claude.com/"}
+    for model, entry in prices.items():
+        assert entry["source"].startswith(site[entry.get("provider")]), model
+    profiles = yaml.safe_load((CREW / "budgets.yaml").read_text())["profiles"]
+    for role in ("ripley", "parker", "dallas"):
+        agent = agents[role]
+        assert prices[agent["model"]]["provider"] == agent["provider"], role
+        assert profiles[agent["budget_profile"]].get("paid_from", "cash") == PAID_FROM[agent["provider"]], role
+        if role in CHECKS:
+            assert prices[CHECKS[role]]["provider"] == agent["review_provider"], role
 
 
 def test_model_labels_stay_out_of_display_names(agents):
@@ -530,18 +549,19 @@ def test_configured_cash_envelope_is_45_under_150_ceiling(budgets):
     assert envelope < ceiling
 
 
-def test_ripley_and_parker_are_paid_from_the_claude_credits_and_within_them(budgets):
-    """A profile outside the cash ceiling has to be one of Anthropic's, and all of them together fit the credits (D-N24)."""
+def test_ripley_and_parker_are_paid_from_the_claude_credits_and_each_is_within_them(budgets):
+    """A profile outside the cash ceiling has to be one of Anthropic's (D-N24). Together the two may add up to more than
+    the credits (D-N25): the ledger holds them within them (test_budget_ledger.py), and so does Anthropic's limit."""
     credited = {name: p for name, p in budgets["profiles"].items() if "paid_from" in p}
     assert set(credited) == {"ripley", "parker"}
     assert all(p["paid_from"] == "claude_credits" and p["provider"] == "anthropic" for p in credited.values())
-    assert sum(p["amount_usd"] for p in credited.values()) <= budgets["monthly_claude_credits_usd"] == 100
+    assert max(p["amount_usd"] for p in credited.values()) < budgets["monthly_claude_credits_usd"] == 100
 
 
 def test_role_caps_match_specification(budgets):
     profiles = budgets["profiles"]
-    assert profiles["parker"]["amount_usd"] == 70
-    assert profiles["ripley"]["amount_usd"] == 25
+    assert profiles["parker"]["amount_usd"] == 45
+    assert profiles["ripley"]["amount_usd"] == 75
     assert profiles["dallas"]["amount_usd"] == 25
     assert profiles["chatgpt-plus"]["amount_usd"] == 20
 

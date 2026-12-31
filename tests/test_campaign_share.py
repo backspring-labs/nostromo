@@ -31,6 +31,7 @@ _loader.exec_module(sr)
 
 DOLLAR = 1_000_000
 KEPT = 6 * DOLLAR  # protected_usd of both, in crew/budgets.yaml
+MONTH = {role: its["amount_usd"] for role, its in yaml.safe_load((ROOT / "crew/budgets.yaml").read_text())["profiles"].items() if "amount_usd" in its}
 LARGEST = reservation_microusd(NOW)
 # What the providers answer: 10,000 tokens in and 1,000 out.
 USAGE = {"ripley": {"input_tokens": 10000, "output_tokens": 1000}, "dallas": {"input_tokens": 10000, "output_tokens": 1000}}
@@ -192,10 +193,10 @@ def test_a_call_is_let_go_only_if_the_month_holds_it_and_what_has_to_follow(worl
 
 @pytest.mark.parametrize("spender", ["ripley", "dallas"])
 def test_a_role_that_has_spent_its_month_gets_no_ruling_begun_although_the_share_is_unused(world, record, spender):
-    """The outside review's two cases of 27 December 2026: $24.99 of $25, by Ripley, or by Dallas, who has to check it."""
+    """The outside review's two cases of 27 December 2026: all but a cent, by Ripley, or by Dallas, who has to check it."""
     broker, api, store = world
     to(broker, api, "decision")
-    record.spends(spender, 24.99)
+    record.spends(spender, MONTH[spender] - 0.01)
     assert left(store, spender) == KEPT
     assert rpc(broker, "ripley", "review-claim") is None and job(store, "decision")["reserved"] == 0
     assert f"{spender.capitalize()} has $0.0{'0' if spender == 'ripley' else '1'} left of the whole month" in store.db.execute("SELECT reason FROM automation").fetchone()[0]
@@ -204,16 +205,17 @@ def test_a_role_that_has_spent_its_month_gets_no_ruling_begun_although_the_share
 def test_a_call_counts_once_in_the_month_before_and_after_it_is_recorded(world, record):
     _, _, store = world
     month = lambda role: Share(store.db, NOW).month(role)  # noqa: E731
-    assert (month("ripley"), month("dallas")) == (22 * DOLLAR, 25 * DOLLAR)
+    whole = (MONTH["ripley"] - 3) * DOLLAR  # less the recovery allowance
+    assert (month("ripley"), month("dallas")) == (whole, 25 * DOLLAR)
     called(store, "ripley", 500_000, USAGE["ripley"])
     called(store, "ripley", 500_000)  # nobody can say what it cost
-    assert month("ripley") == 22 * DOLLAR - COST["ripley"] - 500_000
+    assert month("ripley") == whole - COST["ripley"] - 500_000
     record.spends("ripley", 0.08, review="job_other_0")
-    assert month("ripley") == 22 * DOLLAR - COST["ripley"] - 500_000
+    assert month("ripley") == whole - COST["ripley"] - 500_000
     record.spends("ripley", 0.31, review="job_other_1")  # its log came later, and says it
-    assert month("ripley") == 22 * DOLLAR - COST["ripley"] - 310_000
+    assert month("ripley") == whole - COST["ripley"] - 310_000
     record.spends("ripley", 1, review="job_of_a_store_that_was_replaced")
-    assert month("ripley") == 21 * DOLLAR - COST["ripley"] - 310_000
+    assert month("ripley") == whole - DOLLAR - COST["ripley"] - 310_000
 
 
 def answers(broker, record, home, role, result, usage, published=True):
@@ -256,11 +258,11 @@ def test_an_answer_that_does_not_say_all_that_it_used_keeps_its_reservation_when
 
 @pytest.mark.parametrize("usage,goes_on", [({}, False), ({"output_tokens": 1000}, False), (USAGE["ripley"], True)], ids=["nothing", "output alone", "all of it"])
 def test_no_check_is_let_go_on_money_that_an_unknown_cost_may_have_used(world, record, tmp_path, usage, goes_on):
-    """The outside review's second case of 27 December 2026: $21.10 of other spending, and a ruling whose answer didn't say what it used."""
+    """The outside review's second case of 27 December 2026: all but $3.90 spent on other things, and a ruling whose answer didn't say what it used."""
     broker, api, store = world
     to(broker, api, "decision")
     answers(broker, record, tmp_path / "home", "ripley", DECISION, usage)
-    record.spends("ripley", 21.10)
+    record.spends("ripley", MONTH["ripley"] - 3.90)
     assert (rpc(broker, "dallas", "review-claim") is not None) == goes_on
     if not goes_on:
         assert "Ripley has $0.56 left of the whole month and the next step can need $0.75" in store.db.execute("SELECT reason FROM automation").fetchone()[0]
@@ -308,7 +310,7 @@ def test_a_call_that_is_recorded_during_the_reading_still_counts(world, record, 
         monkeypatch.setattr("runtime.budget.spent.sqlite3.connect", lambda *args, **kwargs: Reader(connect(*args, **kwargs)))
         month = Share(store.db, NOW).month("ripley")
         monkeypatch.setattr("runtime.budget.spent.sqlite3.connect", connect)
-        assert month == 22 * DOLLAR - COST["ripley"], f"written before statement {at}"
+        assert month == (MONTH["ripley"] - 3) * DOLLAR - COST["ripley"], f"written before statement {at}"
         at += 1
     assert at > 4
 
@@ -412,9 +414,9 @@ def test_spending_that_is_not_known_starts_no_campaign(world, record, role, faul
 
 @pytest.mark.parametrize("role,recovery,need", [("ripley", 3, 4), ("dallas", 0, 2)])
 def test_what_the_role_spent_on_other_things_can_leave_less_than_the_share(world, record, role, recovery, need):
-    # Nothing holds back a conversation, and the provider stops at $25. The recovery allowance isn't a Campaign's.
+    # Nothing holds back a conversation, and the provider stops at the month's amount. The recovery allowance isn't a Campaign's.
     _, _, store = world
-    record.spends(role, 25 - recovery - need * LARGEST / DOLLAR)
+    record.spends(role, MONTH[role] - recovery - need * LARGEST / DOLLAR)
     assert Share(store.db, NOW).admits(FIRST) == FIRST
     record.spends(role, 0.01)
     with pytest.raises(Refused, match=f"{role.capitalize()} has"):
