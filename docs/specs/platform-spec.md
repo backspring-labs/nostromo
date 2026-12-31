@@ -2142,6 +2142,7 @@ Ollama remains the local inference runtime; vLLM or another server is not added 
 
 Ripley and Parker use GPT-5.6 Sol; Dallas uses Claude Opus for model-family independence.
 Exchanged on 2026-12-28 (commissioning plan §9.5, D-N24): Ripley uses Claude Opus 5.6 and Parker Claude Sonnet 5.6; Dallas uses GPT-5.6 Sol, for the same independence.
+Decided on 2026-12-31: Dallas uses GPT-6.2 Sol (§9.6, D-N25).
 
 ### D-014 — Ash uses ChatGPT Plus
 

@@ -498,18 +498,19 @@ def test_configured_cash_envelope_is_45_under_150_ceiling(budgets):
     assert envelope < ceiling
 
 
-def test_ripley_and_parker_are_paid_from_the_claude_credits_and_within_them(budgets):
-    """A profile outside the cash ceiling has to be one of Anthropic's, and all of them together fit the credits (D-N24)."""
+def test_ripley_and_parker_are_paid_from_the_claude_credits_and_each_is_within_them(budgets):
+    """A profile outside the cash ceiling has to be one of Anthropic's (D-N24). Together the two may add up to more than
+    the credits (D-N25): the ledger holds them within them (test_budget_ledger.py), and so does Anthropic's limit."""
     credited = {name: p for name, p in budgets["profiles"].items() if "paid_from" in p}
     assert set(credited) == {"ripley", "parker"}
     assert all(p["paid_from"] == "claude_credits" and p["provider"] == "anthropic" for p in credited.values())
-    assert sum(p["amount_usd"] for p in credited.values()) <= budgets["monthly_claude_credits_usd"] == 100
+    assert max(p["amount_usd"] for p in credited.values()) < budgets["monthly_claude_credits_usd"] == 100
 
 
 def test_role_caps_match_specification(budgets):
     profiles = budgets["profiles"]
-    assert profiles["parker"]["amount_usd"] == 70
-    assert profiles["ripley"]["amount_usd"] == 25
+    assert profiles["parker"]["amount_usd"] == 45
+    assert profiles["ripley"]["amount_usd"] == 75
     assert profiles["dallas"]["amount_usd"] == 25
     assert profiles["chatgpt-plus"]["amount_usd"] == 20
 

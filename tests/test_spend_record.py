@@ -363,7 +363,7 @@ def test_a_model_without_a_price_is_never_counted_as_free(crew, monkeypatch, cap
     row = crew.spent("ripley")
     assert row["unpriced"] == 1 and row["current"] is False
     assert sr.show(NOW, False, crew.state) == 1
-    assert "ripley   $0.00 of $25, 1 call; TOO LOW: 1 without a price" in capsys.readouterr().out
+    assert "ripley   $0.00 of $75, 1 call; TOO LOW: 1 without a price" in capsys.readouterr().out
     real = sr.crew
     monkeypatch.setattr(sr, "crew", lambda name: {"models": {"claude-new": PRICES[OPUS]}} if name == "prices.yaml" else real(name))
     crew.record("ripley", NOW + 300)
@@ -400,7 +400,7 @@ def test_show_says_old_unknown_and_current(crew, capsys):
     crew.record("ripley")
     assert sr.show(NOW + 900, True, crew.state) == 0
     rows = {r["role"]: r for r in json.loads(capsys.readouterr().out)["roles"]}
-    assert set(rows) == {"dallas", "parker", "ripley"} and rows["parker"]["budget_usd"] == 70 and rows["parker"]["usd"] == 0
+    assert set(rows) == {"dallas", "parker", "ripley"} and rows["parker"]["budget_usd"] == 45 and rows["parker"]["usd"] == 0
 
 
 def test_a_damaged_record_is_unknown_not_zero(crew):

@@ -1,10 +1,11 @@
 # Nostromo 1.0 commissioning plan: the crew takes over SquadOps engineering at 3.0
 
-**Status: ADOPTED, revision 7, 2026-12-28.** Revision 3 incorporated the owner's amendments of
+**Status: ADOPTED, revision 8, 2026-12-31.** Revision 3 incorporated the owner's amendments of
 2026-12-10; revision 4 adds the governance amendment (D-N18, D-N19); revision 5 writes down the owner's
 seven rulings of 2026-12-25 (D-N22, §9.3); revision 6 amends §2.6 where SquadOps's approved change control
 differs (D-N23, §9.4), adopted by the merge of its pull request (#123); revision 7 follows the Claude
-credits to where they were linked, and puts Ripley and Parker on them, with Dallas on GPT-5.6 Sol (D-N24, §9.5). The owner
+credits to where they were linked, and puts Ripley and Parker on them, with Dallas on GPT-5.6 Sol (D-N24, §9.5); revision 8 makes a batch cheaper: Dallas on GPT-6.2 Sol, and
+Ripley and Parker sharing the credits (D-N25, §9.6), adopted by the merge of its pull request. The owner
 reviewed revision 2: "Approve the plan subject to the amendments below, including the proposed
 activation of Lambert and use of the Claude Max API credits ... Proceed with plan adoption following
 these amendments."
@@ -61,6 +62,7 @@ It is not measured by the size or the capability of the crew.
     (D-N22).
   - 6 (2026-12-27): §2.6 follows SquadOps's approved change control for squad-ops (D-N23).
   - 7 (2026-12-28): the Claude credits as they are linked, Ripley and Parker on them, and Dallas on GPT-5.6 Sol (D-N24).
+  - 8 (2026-12-31): Dallas on GPT-6.2 Sol, the one-hour cache, and Ripley and Parker sharing the credits (D-N25).
 - **What it reads:**
   - the Platform Spec, the Bootstrap Plan and the Operating Model;
   - the manifests in `crew/`, the campaign broker and the runtime;
@@ -688,7 +690,7 @@ The owner sets the bounds at graduation.
 - **Done when:** exercise B's controlled interruption is recovered by the crew from the record, with
   no session's help.
 
-### 2.10 Budgets, admission and economic sustainability: Partial (D-N6, D-N11, D-N13, D-N14, D-N24)
+### 2.10 Budgets, admission and economic sustainability: Partial (D-N6, D-N11, D-N13, D-N14, D-N24, D-N25)
 
 **The ceiling.**
 - **$150 a month of incremental cash stays the ceiling** through commissioning.
@@ -699,12 +701,12 @@ The owner sets the bounds at graduation.
 
 | Monthly | Cash, incremental | Promotional credits | Existing subscription |
 |---|---:|---:|---:|
-| Parker (Claude Sonnet 5.6) | 0 | 70 | — |
-| Ripley (Claude Opus 5.6) | 0 | 25 | — |
-| Dallas (GPT-5.6 Sol) | 25 | — | — |
-| Lambert | set when she is activated | 5 are left | — |
+| Parker (Claude Sonnet 5.6) | 0 | up to 45 | — |
+| Ripley (Claude Opus 5.6) | 0 | up to 75 | — |
+| Dallas (GPT-6.2 Sol) | 25 | — | — |
+| Lambert | set when she is activated | set when she is activated | — |
 | Ash (ChatGPT Plus) | 20 | — | — |
-| **Total** | **45 of 150** | **95 of 100** | The Max plan, which the owner holds anyway |
+| **Total** | **45 of 150** | **100, shared** | The Max plan, which the owner holds anyway |
 
 - **The $105 under the ceiling is contingency, not available spending.**
 - **Ripley and Parker are paid from the credits since 2026-12-28** (D-N24), each with a workspace of their
@@ -713,11 +715,13 @@ The owner sets the bounds at graduation.
 - **The checks of Campaigns stay on the models and keys they had** (`runtime/campaigns/review.py`): Ripley's
   at OpenAI, so up to $6 of Ripley's $25 is cash, and Dallas's at Anthropic, so up to $6 of Dallas's comes
   from the credits. The totals above hold either way.
+- **Ripley's and Parker's amounts add up to more than the credits** (D-N25), so that whoever has the work can use
+  them. The ledger admits nothing that the $100 can't pay, and Anthropic's limit on the organization stops both.
 - **No role switches automatically to a paid fallback.** A paid fallback (for example credit
   bought for Parker) stays inside the ceiling and needs the owner's explicit authorization.
-- **Parker keeps $70** for at least one complete measured billing cycle after Lambert's activation
-  (D-N14). It isn't reduced on estimated productivity or nominal token prices.
-- **Any later reallocation** needs evidence of Lambert's accepted outcomes, the review burden and
+- **Parker's amount is $45 since 2026-12-31** (D-N25). It replaces D-N14, which kept $70 until Lambert had been
+  active for a billing cycle.
+- **Once Lambert is active, a reallocation** needs evidence of her accepted outcomes, the review burden and
   actual throughput.
 
 **Admission and reservation, before the work, not a threshold after it.** An after-the-fact
@@ -760,7 +764,8 @@ refunds it (`runtime/campaigns/review.py`).
     cycles are tracked apart.
   - **Concurrent reservations can't oversubscribe.** Every reservation goes through the ledger's
     single serialized writer.
-  - **There's no automatic paid fallback,** and no role borrows another's allocation or credential.
+  - **There's no automatic paid fallback,** and no role borrows another's allocation or credential. The credits
+    that Ripley and Parker share are the one exception (D-N25), each still within an amount of their own.
 - **Each metered turn is bounded before it runs, not detected after.** The harnesses don't take a
   per-turn dollar limit, so at N2 the ledger works out each role's maximum exposure per turn:
   - the turn limits it already has (rounds, wall clock, idle timeout);
@@ -1011,8 +1016,8 @@ Dallas had run in since September, and only Anthropic's support can change a lin
   organization draws on the one balance, so another one is the owner's decision, with a workspace limit
   of its own first.
 - **Workspaces, one key each, held in the role's own account:**
-  - `nostromo-ripley`, at $25;
-  - `nostromo-parker`, at $70;
+  - `nostromo-ripley`, at $75 (D-N25; $25 until 2026-12-31);
+  - `nostromo-parker`, at $45 (D-N25; $70 until 2026-12-31);
   - `nostromo-dallas`, for Dallas's checks of Campaigns, at $6 once Dallas's other work has moved;
   - `nostromo-lambert`, not made. D-N11's $75 no longer fits. What pays for her, and how much, is decided
     when she is activated.
@@ -1069,8 +1074,8 @@ Dallas had run in since September, and only Anthropic's support can change a lin
   - `crew/capabilities.yaml`.
 
 **The resource figures, worded correctly.**
-- At the caps, the crew's nominal allocation is about $140 a month at API prices: Parker $70, Ripley
-  $25, Dallas $25, and Ash's $20 subscription. Lambert's share would add to that.
+- At the caps, the crew's nominal allocation is about $145 a month at API prices: the $100 of credits that Ripley
+  and Parker share, Dallas $25, and Ash's $20 subscription. Lambert's share would add to that.
 - **That is a combined nominal resource allocation, not demonstrated capacity or a measured
   productivity increase.**
 - The one measured anchor is Ripley's session of 2026-10-01: 10.3M input tokens, 96% cached. On that
@@ -1420,7 +1425,7 @@ never needed to build what the crew needs to use its delegated authority.
 | D-N11 | Conditionally approved: the dedicated organization, $25 and $75 workspaces, no payment method, no purchased credit, no auto-reload. Pre-link checks. Option (c) under admission controls. **Amended by D-N24.** | §2.14, §2.10 |
 | D-N12 | Approved after validation: Lambert as release and bounded engineer on Sonnet 5.5, subordinate to the existing leadership, qualified on real work, and not on graduation's critical path | §2.14 |
 | D-N13 | Approved with monitoring: Dallas binds every merge; Parker also reviews Lambert's code; the cost and latency are measured; review is never silently weakened | §2.14, §2.10 |
-| D-N14 | Approved: Parker's $70 kept for at least one complete measured cycle after Lambert's activation | §2.10 |
+| D-N14 | Approved: Parker's $70 kept for at least one complete measured cycle after Lambert's activation. **Replaced by D-N25.** | §2.10 |
 | D-N18 | 2026-12-15: 1.0 is SquadOps only. Other Backspring projects are set aside for now; authority over SquadOps implies none over another project. | §0, `GOVERNANCE.md` §1 |
 | D-N19 | 2026-12-15: the governance amendment, from the owner's governance and hygiene guidance as reviewed. Adopted: a root `GOVERNANCE.md` now, with decision rights and each rule's maturity (documented, adopted, enforced, verified); the Constitution at 1.0; the item fields and work classes in `crewctl work` and the ledger; a check on self-generated work; learning that isn't self-modification; an `AGENTS.md` for the sessions that change this repository. Not adopted: separate policy and contract files and schemas (the tracking issue and the writer's validation serve), and cross-project governance (D-N18). | §2.1, §2.10, §2.11, §4, G10 |
 | D-N20 | Supported in principle on 2026-12-22, and adopted by the merge of PR #70: the evidence-based release roadmap, 0.1 to 1.0. A release is demonstrated capability, not merged work. Existing version markers establish no release. `v1.0.0` is the commit live at graduation. No graduation row is weakened, and Lambert is a prerequisite of none. | §2.12, [the roadmap](nostromo-release-roadmap.md) |
@@ -1536,6 +1541,37 @@ $4), what each may do on GitHub, the checks of Campaigns, and Dallas's place as 
 
 **Open:** the reading of the falling balance, and the first turns on real keys
 ([the runbook](../runbooks/model-switch-2026-12-28.md)).
+
+### 9.6 Ruled by the owner on 2026-12-30 and 2026-12-31 (D-N25)
+
+**The question** came from the owner, after batch 2 had cost about $31: "What else can we do to save money? This
+type of spend is really not sustainable." **The rulings:** "yes, prepare the PR with both and run the test reviews"
+(the two changes of model and cache), and "yes, run the test reviews and add the caps", after the owner had set the two
+limits in the Console. Adopted by the merge of this section's pull request.
+
+| Ruling | Why |
+|---|---|
+| Dallas moves from GPT-5.6 Sol to GPT-6.2 Sol | Dallas is what the crew costs in cash. Batch 2's tokens cost $9.99, and $3.26 at the new model's prices. Two past reviews were repeated with it: $0.53 instead of $1.84, both with the right verdict |
+| Anthropic keeps Ripley's and Parker's sessions for an hour, not five minutes | 34% and 42% of their cost was context written a second time after a longer pause. About $3.30 a batch, estimated |
+| Ripley up to $75 and Parker up to $45, out of the same $100 | At $25, Ripley's limit allows about two batches a month, and leaves most of the credits unused. No cash is added. It replaces D-N14 |
+
+[The evidence](../../infrastructure/spark/evidence/cost-per-batch-2026-12-31.md) has the measurements, the two reviews,
+and the other models that were compared.
+
+**What it doesn't change:** Ripley stays on Opus 5.6 and Parker on Sonnet 5.6, both at medium effort. Dallas stays
+on another company's model than theirs, and reviews every merge as before. The bound on one turn stays, and so do the
+models that check Campaigns.
+
+**Where this is going (the owner, 2026-12-31):** all development on local models, with the paid ones for design, dev
+lead and adversarial review. Not yet: the crew is to run by itself first, and the local model isn't strong enough for
+the main development. So Parker's $45 is expected to shrink.
+
+**Open:**
+- the installed Codex doesn't know GPT-6.2 Sol, and runs it with its fallback settings. A Codex that knows it needs a
+  newer adapter, which our harness refuses (D-N21);
+- the saving from the one-hour cache, which the next batch will show;
+- Ripley's checks of Campaigns are still on GPT-5.6 Sol, and Dallas's on Opus 5.5. Both can move with the next change to
+  the Campaign broker.
 
 ---
 

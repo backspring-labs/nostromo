@@ -107,6 +107,10 @@ def shown(b):
                      + (f", checks of Campaigns from {PAID_FROM[m['reviews_paid_from']]}" if m["reviews_paid_from"] else ""))
         if m["unknown"]:
             lines.append(f"           NOT CURRENT, nothing is admitted: {m['unknown']}")
+    if "budget" in b["credits"]:
+        lines.append(f"  the Claude credits together: room for {dollars(max(b['credits']['free'], 0))}: {told(b['credits'])}")
+    else:
+        lines.append(f"  the Claude credits together: UNKNOWN, nothing is admitted from them: {b['credits']['unknown']}")
     lines.append("open reservations:" if b["reservations"] else "no open reservations")
     for r in b["reservations"]:
         lines.append(f"  {r['reservation']:<6} {r['item'] or 'no item yet':<11} {r['class']:<11} {r['what']}")

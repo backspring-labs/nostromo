@@ -20,13 +20,14 @@ This page listed five checks to make before linking anything. They found a link 
 | Limit | Amount | Where |
 |---|---:|---|
 | The organization's monthly limit | $100 | <https://platform.claude.com/spending/spend-limits> |
-| `nostromo-ripley` | $25 | the same page, **Workspace limits** |
-| `nostromo-parker` | $70 | the same |
+| `nostromo-ripley` | $75 | the same page, **Workspace limits** |
+| `nostromo-parker` | $45 | the same |
 | `nostromo-dallas`, for the checks of Campaigns | $6 | the same |
 
 `crew/budgets.yaml` has the roles' amounts as well, for the budget ledger. **The Console's limit is the boundary on
-money, and the two are changed together.** The three add up to $1 more than the organization's: the ledger counts
-$6 of Ripley's for checks that are paid at OpenAI, so it lets through $95 at most.
+money, and the two are changed together.** The three add up to more than the organization's $100 on purpose (plan
+§9.6), so that whoever has the work can use the credits. The organization's limit stops them all, and the ledger
+admits nothing for Ripley or Parker that the $100 can't pay. `crewctl budget` shows what is left of it.
 
 **Anyone with a key in this organization draws on the same $100.** Give another user a workspace with a limit
 first, so that it can't use up what the crew needs.

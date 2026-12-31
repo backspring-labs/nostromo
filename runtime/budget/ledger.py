@@ -12,6 +12,9 @@ What there is for a new reservation, for each role:
     the month's budget - what is spent - what is protected - what open reservations still hold - one whole turn
 The last, because nothing stops a turn when its item's reservation is used up. Only the next step is refused.
 
+The roles that are paid from the Claude credits share one amount, and their own budgets can add up to more than it
+(plan §9.6). So what is reserved for them has to fit into what is left of the credits as well.
+
 It is an estimate from the roles' own logs. The limits in the providers' consoles stay the boundary on money.
 """
 import bisect
@@ -65,6 +68,7 @@ class Ledger:
         self.state, self.now = Path(state or STATE), now
         read = {f: yaml.safe_load((crew / f"{f}.yaml").read_text()) for f in ("manifest", "budgets", "work", "lifecycle")}
         self.rules, self.lanes = read["work"], read["lifecycle"]["lanes"]
+        self.credits_usd = read["budgets"]["monthly_claude_credits_usd"]
         self.roles = {role: {**read["budgets"]["profiles"][agent["budget_profile"]], "turn_usd": agent.get("max_turn_usd"),
                              "reviews_paid_from": REVIEWS_PAID_FROM.get(agent.get("review_provider"))}
                       for role, agent in metered(read["manifest"]).items()}
@@ -212,6 +216,10 @@ class Ledger:
             month = self.month(role, used)
             if month["free"] + month["reserved"] < 0:
                 raise Refused(f"{name(role)} has no room for another turn this month: {told(month)}")
+        if self.on_credits(lines):
+            shared = self.credits(used)
+            if shared["free"] + shared["reserved"] < 0:
+                raise Refused(f"the Claude credits have no room for another turn this month: {told(shared)}")
 
     # ---- the sums --------------------------------------------------------------------------------
     def known(self, role):
@@ -256,6 +264,31 @@ class Ledger:
         month["free"] = month["budget"] - month["spent"] - month["protected"] - month["reserved"] - month["turn"]
         return month
 
+    def on_credits(self, roles):
+        return [role for role in roles if self.roles[role].get("paid_from") == "claude_credits"]
+
+    def credits(self, used):
+        """The month of the Claude credits, in cents: what all the roles together take from them. A role's checks of
+        Campaigns can be paid from somewhere else than its turns, so each is counted where it is paid. What one of them
+        has spent has to be known for the others as well, since it is the same money."""
+        shared = {"budget": cents(self.credits_usd), "spent": 0, "protected": 0, "reserved": 0, "turn": 0}
+        for role, its in self.roles.items():
+            turns, checks = bool(self.on_credits([role])), its["reviews_paid_from"] == "claude_credits"
+            if not (turns or checks):
+                continue
+            self.known(role)
+            month = self.month(role, used)
+            if turns:
+                shared["spent"] += month["spent"] - month["reviews"]
+                shared["protected"] += cents(its.get("recovery_usd", 0))
+                shared["reserved"] += month["reserved"]
+                shared["turn"] += month["turn"]  # they can all be in a turn at once
+            if checks:
+                shared["spent"] += month["reviews"]
+                shared["protected"] += max(cents(its.get("protected_usd", 0)) - month["reviews"], 0)
+        shared["free"] = shared["budget"] - shared["spent"] - shared["protected"] - shared["reserved"] - shared["turn"]
+        return shared
+
     def fits(self, lines):
         used = self.used()
         for role, line in lines.items():
@@ -263,6 +296,11 @@ class Ledger:
             month = self.month(role, used)
             if line > month["free"]:
                 raise Refused(f"{dollars(line)} for {name(role)} don't fit. There is room for {dollars(max(month['free'], 0))} this month: {told(month)}")
+        if sharing := self.on_credits(lines):
+            shared, together = self.credits(used), sum(lines[role] for role in sharing)
+            if together > shared["free"]:
+                raise Refused(f"{dollars(together)} for {' and '.join(map(name, sharing))} don't fit into the Claude credits. "
+                              f"There is room for {dollars(max(shared['free'], 0))} in them this month: {told(shared)}")
 
     def lines(self, given):
         if not isinstance(given, dict) or not given:
@@ -356,11 +394,15 @@ class Ledger:
                 roles[role] = {"unknown": str(error) if row["current"] else why(row)}
                 continue
             outside[role] = max(roles[role]["spent"] - roles[role]["reviews"] - on_items.get(role, 0), 0)
+        try:
+            credits = self.credits(used or {})
+        except Refused as error:
+            credits = {"unknown": str(error)}
         items = self.items()
         rows = [{"reservation": r["id"], "what": r["what"], "class": r["class"], "item": items.get(r["id"], {}).get("id"), "state": items.get(r["id"], {}).get("state"),
                  "lines": {role: {"reserved": line, "used": None if used is None else used.get((r["id"], role), 0)} for role, line in json.loads(r["lines"]).items()}}
                 for r in self.open_ones()]
-        return {"since": start, "roles": roles, "reservations": rows, "by_class": by_class, "outside": outside,
+        return {"since": start, "roles": roles, "credits": credits, "reservations": rows, "by_class": by_class, "outside": outside,
                 "unreconciled": self.unreconciled(), "unknown": None if used is not None else unknown,
                 "reconciled": [dict(r) for r in self.db.execute("SELECT role,month,billed,measured FROM reconciled ORDER BY month DESC, role LIMIT 12")]}
 

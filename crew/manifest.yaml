@@ -143,7 +143,7 @@ agents:
     workdir: ~/src/squad-ops
     requires_clone: true
     # Design work: read widely, write a document. Not an edit/test/re-run loop, and
-    # metered — every round is money against a $25 envelope.
+    # metered — every round is money.
     max_rounds: 30
     # Metered. The ACP session transcript is re-sent every turn and never rotated by
     # default, so a long-lived session gets more expensive the longer it lives. Raised from 8 to 12
@@ -289,7 +289,7 @@ agents:
     workdir: ~/src/squad-ops
     requires_clone: true
     # Implementation: read, edit, run the suite, read again. The longest loop in the
-    # crew, against the largest envelope ($70).
+    # crew.
     max_rounds: 50
     # Metered. The ACP session transcript is re-sent every turn and never rotated by
     # default, so a long-lived session gets more expensive the longer it lives.
