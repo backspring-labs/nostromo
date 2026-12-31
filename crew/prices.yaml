@@ -6,6 +6,9 @@
 # so on every run and warns once an entry is old or its promotion has ended. Re-check, then edit
 # `checked`, rather than letting the warning become furniture.
 #
+# `provider` is the company that is paid. The budget ledger counts each call there, so a model that a role has
+# used stays in this table until that month is over.
+#
 # Output includes reasoning tokens (Codex's total_tokens = input + output). A request whose input
 # exceeds long_context_over is billed at long_context_input_x / long_context_output_x for the whole
 # request; compaction (codex_auto_compact_token_limit) keeps the crew well under it.
@@ -13,6 +16,7 @@
 version: 1
 models:
   gpt-6.2-sol:
+    provider: openai
     input: 2.00
     cached_input: 0.10
     cache_write: 2.50            # kept for 30 minutes
@@ -23,6 +27,7 @@ models:
     source: https://developers.openai.com/api/docs/models/gpt-6.2-sol
     checked: 2026-12-30
   gpt-5.6-sol:                   # Ripley's checks of Campaigns; until 2026-12-30 Dallas too
+    provider: openai
     input: 5.00
     cached_input: 0.50
     cache_write: 6.25            # "1.25x the uncached input rate"
@@ -37,6 +42,7 @@ models:
   # prices each Claude call by the model the API recorded, so the model a role actually ran is the one billed here. A 1-hour cache write is 2x
   # input; US-only inference (inference_geo "us") is 1.1x everything; fast mode is priced below.
   claude-opus-5-6:
+    provider: anthropic
     input: 4.00
     cached_input: 0.20             # "0.05x the base input price" on the 5.6 and 5.5 models
     cache_write: 5.00              # 5-minute
@@ -47,6 +53,7 @@ models:
     source: https://platform.claude.com/docs/en/about-claude/pricing
     checked: 2026-12-28
   claude-sonnet-5-6:
+    provider: anthropic
     input: 2.00
     cached_input: 0.10
     cache_write: 2.50              # 5-minute
@@ -55,6 +62,7 @@ models:
     source: https://platform.claude.com/docs/en/about-claude/pricing
     checked: 2026-12-28
   claude-haiku-5-5:                # Claude Code gives some of its helpers this one
+    provider: anthropic
     input: 0.10
     cached_input: 0.01
     cache_write: 0.125             # 5-minute
@@ -66,6 +74,7 @@ models:
     source: https://platform.claude.com/docs/en/about-claude/pricing
     checked: 2026-12-28
   claude-opus-5-5:
+    provider: anthropic
     input: 4.00
     cached_input: 0.20             # "0.05x the base input price" on Opus 5.5
     cache_write: 5.00              # 5-minute
@@ -76,6 +85,7 @@ models:
     source: https://platform.claude.com/docs/en/about-claude/pricing
     checked: 2026-12-24
   claude-opus-5:
+    provider: anthropic
     input: 5.00
     cached_input: 0.50
     cache_write: 6.25              # 5-minute

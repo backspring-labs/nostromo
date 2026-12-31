@@ -211,6 +211,23 @@ def test_metered_models_have_a_dated_price(agents):
         assert entry.get("source", "").startswith("https://"), f"{agent['model']}: no source"
 
 
+def test_every_price_names_the_company_that_is_paid(agents):
+    """The budget ledger counts each call at the company of its model, so a wrong one would count at the wrong place."""
+    from runtime.budget.ledger import PAID_FROM
+    from runtime.campaigns.review import MODELS as CHECKS
+    prices = yaml.safe_load((CREW / "prices.yaml").read_text())["models"]
+    site = {"openai": "https://developers.openai.com/", "anthropic": "https://platform.claude.com/"}
+    for model, entry in prices.items():
+        assert entry["source"].startswith(site[entry.get("provider")]), model
+    profiles = yaml.safe_load((CREW / "budgets.yaml").read_text())["profiles"]
+    for role in ("ripley", "parker", "dallas"):
+        agent = agents[role]
+        assert prices[agent["model"]]["provider"] == agent["provider"], role
+        assert profiles[agent["budget_profile"]].get("paid_from", "cash") == PAID_FROM[agent["provider"]], role
+        if role in CHECKS:
+            assert prices[CHECKS[role]]["provider"] == agent["review_provider"], role
+
+
 def test_model_labels_stay_out_of_display_names(agents):
     # Crew @mentions resolve on the exact display name (buzz CLI, resolve_content_mentions);
     # "Dallas (Opus 5.5)" would make "@Dallas" fail to notify.

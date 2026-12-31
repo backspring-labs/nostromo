@@ -13,7 +13,8 @@ What there is for a new reservation, for each role:
 The last, because nothing stops a turn when its item's reservation is used up. Only the next step is refused.
 
 The roles that are paid from the Claude credits share one amount, and their own budgets can add up to more than it
-(plan §9.6). So what is reserved for them has to fit into what is left of the credits as well.
+(plan §9.6). So what is reserved for them has to fit into what is left of the credits as well. Each call counts at the
+company whose model it was, whichever company its role is with now.
 
 It is an estimate from the roles' own logs. The limits in the providers' consoles stay the boundary on money.
 """
@@ -35,9 +36,9 @@ from .spent import STATE, dollars, metered, month_start, spent, told
 
 CREW = Path(__file__).resolve().parents[2] / "crew"
 MOST = 100_000  # cents, in one line of a reservation
-# A role's checks of Campaigns can be at another company than its turns (review_provider in crew/manifest.yaml), and what
-# Anthropic is paid comes from the credits (plan §9.5).
-REVIEWS_PAID_FROM = {"openai": "cash", "anthropic": "claude_credits"}
+# What pays each company (plan §9.5). A role's checks of Campaigns can be at another one than its turns (review_provider in
+# crew/manifest.yaml), and a role can change company within a month.
+PAID_FROM = {"openai": "cash", "anthropic": "claude_credits"}
 
 
 def cents(usd):
@@ -66,11 +67,12 @@ class Ledger:
 
     def __init__(self, path, state=None, now=time.time, crew=CREW):
         self.state, self.now = Path(state or STATE), now
-        read = {f: yaml.safe_load((crew / f"{f}.yaml").read_text()) for f in ("manifest", "budgets", "work", "lifecycle")}
+        read = {f: yaml.safe_load((crew / f"{f}.yaml").read_text()) for f in ("manifest", "budgets", "work", "lifecycle", "prices")}
         self.rules, self.lanes = read["work"], read["lifecycle"]["lanes"]
         self.credits_usd = read["budgets"]["monthly_claude_credits_usd"]
+        self.paid_from = {model: PAID_FROM[price["provider"]] for model, price in read["prices"]["models"].items()}
         self.roles = {role: {**read["budgets"]["profiles"][agent["budget_profile"]], "turn_usd": agent.get("max_turn_usd"),
-                             "reviews_paid_from": REVIEWS_PAID_FROM.get(agent.get("review_provider"))}
+                             "reviews_paid_from": PAID_FROM.get(agent.get("review_provider"))}
                       for role, agent in metered(read["manifest"]).items()}
         self.db = sqlite3.connect(path, isolation_level=None)
         self.db.row_factory = sqlite3.Row
@@ -210,6 +212,8 @@ class Ledger:
                 raise Refused(f"{row['id']} holds nothing for {name(role)}, who works on the item. Add an amount first (`crewctl budget add`)")
         used = self.used()
         for role, line in lines.items():
+            if role not in self.roles:
+                continue  # it isn't paid by use any more, so its steps cost nothing
             self.known(role)
             if used.get((row["id"], role), 0) >= line:
                 raise Refused(f"{name(role)}'s {dollars(line)} for this item are used up ({row['id']}). Ask {name(self.rules['planner'])} or the owner, who can add to it")
@@ -222,31 +226,35 @@ class Ledger:
                 raise Refused(f"the Claude credits have no room for another turn this month: {told(shared)}")
 
     # ---- the sums --------------------------------------------------------------------------------
-    def known(self, role):
-        """Unknown or stale spending admits nothing."""
+    def known(self, role, still_read=True):
+        """Unknown or stale spending admits nothing. The logs of a role that isn't paid by use any more aren't read again:
+        its last reading was taken after it had stopped (docs/runbooks/model-switch-2026-12-28.md), and may be old."""
         row = spent(role, self.now(), self.state)
-        if not row["current"]:
+        if row.get("problem") or row["unpriced"] or row["failed"] or row["read_at"] is None or still_read and not row["current"]:
             raise Refused(f"what {name(role)} has spent isn't known ({why(row)}), so nothing is admitted. `crewctl spend` says more")
 
     def calls(self, role):
-        """How to ask for the dollars that the role's calls came to between two times: all of them, or one kind's.
-        The record is read once, so that whatever is asked of one reading belongs to the same moment."""
+        """How to ask for the dollars that the role's calls came to between two times: all of them, one kind's, or those
+        that were paid from one place. The record is read once, so that whatever is asked of one reading belongs to the
+        same moment."""
         try:
             db = sqlite3.connect(f"file:{self.state / role / 'calls.sqlite3'}?mode=ro", uri=True)
             try:
-                rows = db.execute("SELECT at,coalesce(usd,0),kind FROM calls ORDER BY at").fetchall()
+                rows = db.execute("SELECT at,coalesce(usd,0),kind,model FROM calls ORDER BY at").fetchall()
             finally:
                 db.close()
         except sqlite3.Error as error:
             raise Refused(f"what {name(role)} has spent isn't known (no readable record: {error}), so nothing is admitted") from None
 
         @functools.cache
-        def series(kind):
-            its = [(at, usd) for at, usd, its_kind in rows if kind in (None, its_kind)]
+        def series(kind, source):
+            its = [(at, usd) for at, usd, its_kind, model in rows if kind in (None, its_kind) and source in (None, self.paid_from.get(model))]
             return [at for at, _usd in its], [0, *itertools.accumulate(usd for _at, usd in its)]
 
-        def between(since, until, kind=None):
-            times, sums = series(kind)
+        def between(since, until, kind=None, source=None):
+            if source and (strange := {model for at, _usd, _kind, model in rows if since <= at < until} - set(self.paid_from)):
+                raise Refused(f"crew/prices.yaml doesn't say which company {', '.join(map(repr, sorted(strange)))} is from, so nothing is admitted")
+            times, sums = series(kind, source)
             return sums[bisect.bisect_left(times, until)] - sums[bisect.bisect_left(times, since)]
         return between
 
@@ -257,7 +265,7 @@ class Ledger:
             raise Refused(f"nothing says what one turn of {name(role)}'s can cost at most (max_turn_usd in crew/manifest.yaml)")
         calls = self.calls(role)  # one reading: a review that only one of the two sums had would be money that isn't there
         month = {"budget": cents(its["amount_usd"]), "spent": cents(calls(start, math.inf)), "reviews": cents(calls(start, math.inf, "review")),
-                 "turn": cents(its["turn_usd"])}
+                 "from_credits": cents(calls(start, math.inf, source="claude_credits")), "turn": cents(its["turn_usd"])}
         # What Campaigns' reviews have used of their share is spent already, so it isn't held a second time.
         month["protected"] = max(cents(its.get("protected_usd", 0)) - month["reviews"], 0) + cents(its.get("recovery_usd", 0))
         month["reserved"] = sum(max(json.loads(row["lines"]).get(role, 0) - used.get((row["id"], role), 0), 0) for row in self.open_ones())
@@ -265,27 +273,31 @@ class Ledger:
         return month
 
     def on_credits(self, roles):
-        return [role for role in roles if self.roles[role].get("paid_from") == "claude_credits"]
+        return [role for role in roles if self.roles.get(role, {}).get("paid_from") == "claude_credits"]
+
+    def went(self):
+        """Roles that have a record and aren't paid by use any more. What they spent before stays spent."""
+        folders = {one.name for one in self.state.iterdir() if one.is_dir()} if self.state.is_dir() else set()
+        return sorted(folders - set(self.roles))
 
     def credits(self, used):
-        """The month of the Claude credits, in cents: what all the roles together take from them. A role's checks of
-        Campaigns can be paid from somewhere else than its turns, so each is counted where it is paid. What one of them
-        has spent has to be known for the others as well, since it is the same money."""
+        """The month of the Claude credits, in cents: what all the roles together take from them. What is spent goes by the
+        model of each call, and what is kept for later goes by where the role's turns and its checks of Campaigns are paid
+        now. What one of them has spent has to be known for the others as well, since it is the same money."""
         shared = {"budget": cents(self.credits_usd), "spent": 0, "protected": 0, "reserved": 0, "turn": 0}
         for role, its in self.roles.items():
-            turns, checks = bool(self.on_credits([role])), its["reviews_paid_from"] == "claude_credits"
-            if not (turns or checks):
-                continue
             self.known(role)
             month = self.month(role, used)
-            if turns:
-                shared["spent"] += month["spent"] - month["reviews"]
+            shared["spent"] += month["from_credits"]
+            if self.on_credits([role]):
                 shared["protected"] += cents(its.get("recovery_usd", 0))
                 shared["reserved"] += month["reserved"]
                 shared["turn"] += month["turn"]  # they can all be in a turn at once
-            if checks:
-                shared["spent"] += month["reviews"]
+            if its["reviews_paid_from"] == "claude_credits":
                 shared["protected"] += max(cents(its.get("protected_usd", 0)) - month["reviews"], 0)
+        for role in self.went():
+            self.known(role, still_read=False)
+            shared["spent"] += cents(self.calls(role)(month_start(self.now()), math.inf, source="claude_credits"))
         shared["free"] = shared["budget"] - shared["spent"] - shared["protected"] - shared["reserved"] - shared["turn"]
         return shared
 

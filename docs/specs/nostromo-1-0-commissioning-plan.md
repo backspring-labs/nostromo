@@ -717,6 +717,8 @@ The owner sets the bounds at graduation.
   from the credits. The totals above hold either way.
 - **Ripley's and Parker's amounts add up to more than the credits** (D-N25), so that whoever has the work can use
   them. The ledger admits nothing that the $100 can't pay, and Anthropic's limit on the organization stops both.
+  It counts each call at the company whose model it was, so a role that changes company within a month is counted at
+  both, and one that goes to a local model keeps what it had taken from the credits.
 - **No role switches automatically to a paid fallback.** A paid fallback (for example credit
   bought for Parker) stays inside the ceiling and needs the owner's explicit authorization.
 - **Parker's amount is $45 since 2026-12-31** (D-N25). It replaces D-N14, which kept $70 until Lambert had been
