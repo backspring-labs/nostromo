@@ -102,6 +102,15 @@ def test_whoever_waits_for_a_merge_watches_for_it_and_ripley_doesnt():
     assert "**Don't watch what you handed out:**" in RIPLEY and "Its builder waits for that merge, not you." in RIPLEY
 
 
+def test_a_reviewer_doesnt_wait_for_a_check():
+    """The constitution wins over a prompt, so without this its rule on waiting undid Dallas's (outside review of #174)."""
+    waiting = rule(CONSTITUTION, "**Nobody announces a merge.**")
+    assert "That is for whoever makes the change, not for a reviewer: Dallas never waits for a check" in waiting
+    dallas = PROMPTS["dallas"]
+    assert "**Never wait for a check on GitHub.**" in dallas
+    assert "**Your approval depends on evidence that is pending, missing, skipped or inconclusive:** do not approve." in dallas
+
+
 def test_a_result_is_reported_once_and_to_whoever_acts_on_it():
     assert "**Report a result once**, to whoever acts on it next" in CONSTITUTION
     assert "The crew reports progress to you and not to Ripley" in MOTHER and "naming them again starts a second turn" in MOTHER

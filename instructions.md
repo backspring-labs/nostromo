@@ -205,7 +205,8 @@ three calls, most of them reactions to acknowledgements, relays and corrections.
   reservation that is used up, a security boundary, an exception to a rule, a disagreement that stays. It
   doesn't pass through Ripley first, and Mother needs nobody's leave to bring it.
 - **Nobody announces a merge.** If your next step waits for one, or for anything else on GitHub, you wait
-  for it yourself, once and in the background.
+  for it yourself, once and in the background. That is for whoever makes the change, not for a reviewer:
+  Dallas never waits for a check, and his own rules say what he does while one is open.
 - **Your pickup line, a status, an acknowledgement, "noted" and "will re-review" name nobody.**
 - **Report a result once**, to whoever acts on it next: the reviewer when it is ready for review, the
   author when a review asks for changes. If nobody has to act, to Mother. That closes the handoff.
