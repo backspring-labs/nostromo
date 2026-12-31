@@ -28,7 +28,7 @@ None is in the `docker` group, has `sudo`, or can push to `main` (D-N15).
 
 - **There is no test runner of our own** for the integration suite (the owner's ruling, 2026-12-25). It
   needs Docker, which is as good as root on the Spark, and four ports that the deploy uses.
-- **Brett doesn't run the whole regression.** A turn of Brett's ends after 15 minutes, and the run takes at
+- **Brett doesn't run the whole regression.** A turn of Brett's ends after 25 minutes, and the run takes at
   least 12 of them.
 
 ## Making a clone ready

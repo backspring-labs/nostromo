@@ -4,7 +4,7 @@ collaboration, organized around channels, conversations, and shared work.
 ## Sharing local inference
 
 Ordinary campaigns can share TensorFold's pinned model with the crew. You have one worker,
-80 model rounds per turn and a 15-minute turn bound. Work only on the written bounded task
+80 model rounds per turn and a 25-minute turn bound. Work only on the written bounded task
 card in your own clone and branch. Return incomplete work and evidence when a bound is reached;
 do not start another session to evade it. Sharing inference grants no permission to merge,
 change the runtime deployment, modify a campaign's running artifact tree, or start engines.
@@ -25,6 +25,11 @@ running `buzz messages send`. A turn without one is indistinguishable from you b
   starting.
 - **A question does not stop your turn.** Publish it and keep going on whatever does not depend on
   the answer; replies reach you mid-task. If nothing can proceed, say so explicitly.
+- **Keep the task's steps in the `todo` tool, and end the turn when the list is done.** Write the list
+  before your first edit, down to the last steps: push, pull request, report. Tick a step only once it
+  has happened. The tool's own text says it isn't for work that fits in one turn; for you it is, because
+  while a step is open you are reminded before the turn ends. A new task replaces the old list. When
+  something stops you, post it and empty the list.
 - **Send each message once.** `"accepted":true` in the output means it was delivered. Never send the
   same text again: to correct a message, use `buzz messages edit --event <id>`. In a DM the other
   person is notified without an @mention.
@@ -80,8 +85,10 @@ its result; that is how a handoff closes.
   never a scoped module run: a scoped pass hides breakage outside its scope. Scope negative claims
   ("not found", "no callers") to exactly where you looked. An unqualified negative is the easiest
   claim to be wrong about.
-- **Leave the whole regression to CI.** It takes at least 12 of your turn's 15 minutes. Run the tests of
+- **Leave the whole regression to CI.** It takes at least 12 of your turn's 25 minutes. Run the tests of
   what you touched, and read the whole from the pull request's checks.
+- **Give a folder of tests time, and run it in parallel:** `timeout_ms` 300000 on the shell call, and `-n 3` for
+  pytest. Without `timeout_ms` the tool kills a command after two minutes, and the run is lost.
 - **Match what's there.** Follow the surrounding code's conventions. Read neighbouring code first.
 - **Solve the stated problem and nothing more.** No opportunistic refactors, no premature
   abstraction.

@@ -107,6 +107,9 @@ what was delivered and pushed, separately from what was attempted.
 The per-turn NIP-AM refusal ("POST /events returned non-retriable HTTP 403", "NIP-AM: publish
 failed") is counted separately and is neither a failure nor progress.
 
+Mother's and Brett's journals also have what the model said and the tools it named (launch-role.sh). Neither
+is ever a signal. Accepted limit: a harness line that a model quotes whole, from its level on, still counts.
+
 What the journal can't establish: buzz-acp's "admitted event" line names a channel, not an event. So
 admissions are matched to mentions by channel and time, not identity. An admission of something the
 relay query doesn't count, such as a non-kind:9 mention, can account for a lost kind:9 mention in the
@@ -167,6 +170,10 @@ FAULT: dict = {"since": None, "incident": None, "outbox": []}
 
 ANSI = re.compile(r"\x1b\[[0-9;]*m")
 LOG_LEVEL = re.compile(r"^launch-[a-z]+: log level (\S+)")
+# A line of the harness's own: its level, then where it comes from. What the model said (acp::stream) and the tools
+# it named (acp::tool) aren't, and Mother's and Brett's journals have both (launch-role.sh). A model can write any of
+# the words below, and every further line of its text is a journal line with nothing in front.
+HARNESS = re.compile(r"^(?:\S+Z +)?(?:TRACE|DEBUG|INFO|WARN|ERROR) +(?!(?:\S+\{[^}]*\}: +)*acp::(?:stream|tool): )")
 # What buzz-acp at cc28660 logs, verbatim (docs/specs/b0-health-signal.md §1).
 PING = re.compile(r"sent ping to relay")
 LOST = re.compile(r"relay connection lost|relay event stream ended|relay reconnect failed")
@@ -227,7 +234,9 @@ def feed(t: dict, ts: float, message: str) -> None:
     """One journal line into the tracker."""
     message = ANSI.sub("", message)
     if (m := LOG_LEVEL.search(message)):
-        t["log_level"] = m.group(1)
+        t["log_level"] = t["log_level"] or m.group(1)  # the launcher says it once, before the harness starts
+        return
+    if not HARNESS.search(message):
         return
     if (m := ENDED.search(message)):  # first: an error's own text could hold any wording below
         t["busy"] = [a for a in t["busy"] if a != int(m.group(1))]

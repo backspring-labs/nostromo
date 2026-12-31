@@ -5,9 +5,9 @@ It does not approve another cycle, a paid review, an automatic owner decision, o
 policy exception. A framing run ending is insufficient: the named campaign must be completed.
 
 Ordinary new campaigns default to shared inference. Mother stays online, and Brett has one
-worker, 80 model rounds (20 until 2026-12-27) and a 900-second turn bound. The existing task-card and repository
-boundaries still apply. Existing approvals retain exclusive mode; counted verification uses
-an explicit exclusive approval and the existing counted-mode launcher guard.
+worker, 80 model rounds (20 until 2026-12-27) and a 1,500-second turn bound (900 until 2026-12-30).
+The existing task-card and repository boundaries still apply. Existing approvals retain exclusive mode;
+counted verification uses an explicit exclusive approval and the existing counted-mode launcher guard.
 
 The pinned TensorFold CUDA recipe defaults to one lane. Concurrent requests can queue there;
 two-lane generation requires explicit `--parallel 2`. The separate candidate recipe preserves
