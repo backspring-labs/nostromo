@@ -148,6 +148,11 @@ crewctl budget release NB-4 --reason "..."
 - **There is room only for what is left** after this month's spending, Campaigns' protected share, the recovery
   allowance, the open reservations, and one turn that goes to its limit. The figures are in `crew/budgets.yaml` and
   `crew/manifest.yaml`. They are the owner's. Campaigns stay within their share in turn: the broker sees to that.
+- **Ripley and Parker share the Claude credits.** Their own amounts add up to more, so an amount for them also has to
+  fit into what is left of the credits. While one's spending isn't known, nothing is admitted for the other either.
+- **Each call counts at the company whose model it was,** also after its role has gone to another company within the
+  month, or to a local model. A role's own budget is for its whole month, wherever it was spent. So `provider` in
+  `crew/prices.yaml` has to be right, and a model stays in that table until the last month in which it was used is over.
 - **At every step that spends, the ledger is asked again.** When an amount is used up, the item stops, and its holder
   asks Ripley or the owner, who can `add` to it. It can always be blocked or dropped.
 - **An escalation waits for Ripley, so Ripley needs an amount too** before the item goes back to `INVESTIGATING`. It
@@ -158,7 +163,9 @@ crewctl budget release NB-4 --reason "..."
   the item holds what it held before as well.
 
 **Once a month, the owner compares the bills (about 10 minutes).** From the first day of a month in UTC, look up the
-past month's cost of each paid role on its provider's usage page. Then, in your own account on the Spark:
+past month's cost of each paid role on its provider's usage page. If a role was paid at two companies in that month,
+add both up: after a switch, and for Ripley and Dallas when they checked Campaigns. Then, in your own account on the
+Spark:
 
 ```bash
 crewctl budget reconcile ripley 2026-12 --billed 21.40

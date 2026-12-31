@@ -34,7 +34,7 @@ def put(tmp_path):
 
 @pytest.mark.parametrize("role, provider, model, header", [
     ("ripley", "anthropic", "claude-opus-5-6", f"x-api-key: {KEY}"), ("parker", "anthropic", "claude-sonnet-5-6", f"x-api-key: {KEY}"),
-    ("dallas", "openai", "gpt-5.6-sol", f"Authorization: Bearer {KEY}")])
+    ("dallas", "openai", "gpt-6.2-sol", f"Authorization: Bearer {KEY}")])
 def test_a_key_that_works_is_put_where_the_role_reads_it(put, role, provider, model, header):
     done = put(role)
     assert done.returncode == 0 and done.stdout.startswith("OK: "), done.stderr

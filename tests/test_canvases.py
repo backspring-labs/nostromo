@@ -122,7 +122,7 @@ def test_the_nostromo_canvas_shows_each_roles_live_state_and_budget(facts):
     page = canvas.render(NOSTROMO, facts, 'nostromo', now=0)
     assert '{{' not in page and len(page) <= canvas.BUDGET
     assert '| Mother | running | Local Qwen 3.8 27B (TensorFold) | local, no metered spend |' in page
-    assert '| Ripley | paused by budget-watch until 2026-11-01 | Anthropic Opus 5.6 | $25 a month, hard limit |' in page
+    assert '| Ripley | paused by budget-watch until 2026-11-01 | Anthropic Opus 5.6 | $75 a month, hard limit |' in page
     assert '| Lambert | not running: unit disabled |' in page
     assert '| Parker | not installed |' in page  # absent from crewctl's answer
     assert '| Ash | not installed | OpenAI GPT-6 Astra (subscription) | $20 a month, subscription |' in page

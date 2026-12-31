@@ -79,7 +79,7 @@ def test_a_role_on_claude_starts_with_its_model_its_limits_and_the_older_protoco
     for setting in (f"ANTHROPIC_MODEL={AGENTS[role]['model']}", "ANTHROPIC_API_KEY=made-up", "CLAUDE_CODE_DISABLE_MODEL_ACCESS_FALLBACK=1",
                     "CLAUDE_CODE_DISABLE_CLAUDE_MDS=1",
                     "BASH_MAX_OUTPUT_LENGTH=16000", "MAX_MCP_OUTPUT_TOKENS=4000", "CLAUDE_CODE_FILE_READ_MAX_OUTPUT_TOKENS=10000",
-                    "CLAUDE_CODE_AUTO_COMPACT_WINDOW=100000"):
+                    "CLAUDE_CODE_AUTO_COMPACT_WINDOW=100000", "CLAUDE_CODE_PROMPT_CACHE_TTL=1h"):
         assert setting in said
     assert not any(line.startswith("OPENAI_API_KEY=") for line in said)
 
@@ -91,7 +91,8 @@ def test_dallas_on_codex_is_started_without_it(tmp_path):
     assert said[said.index("arg --agent-command") + 1] == "arg codex-acp"
     assert "OPENAI_API_KEY=made-up" in said and not any(line.startswith("ANTHROPIC_") for line in said)
     config = (tmp_path / "home/.codex/config.toml").read_text()
-    assert 'model = "gpt-5.6-sol"' in config and "tool_output_token_limit = 4000" in config
+    assert f'model = "{AGENTS["dallas"]["model"]}"' in config and "tool_output_token_limit = 4000" in config
+    assert 'model_reasoning_effort = "medium"' in config
 
 
 def test_the_launcher_still_refuses_with_its_reason(tmp_path):
