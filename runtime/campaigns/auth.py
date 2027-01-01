@@ -119,9 +119,9 @@ class API:
         except urllib.error.HTTPError as error:
             if error.code == 404:
                 return False
-            raise Refused("GitHub didn't say whether `next` holds this commit; nothing was asked of SquadOps") from None
+            raise Refused("GitHub didn't say whether `next` holds this commit; this wasn't sent to SquadOps") from None
         except (OSError, ValueError, KeyError, TypeError, http.client.HTTPException):
-            raise Refused("GitHub didn't say whether `next` holds this commit; nothing was asked of SquadOps") from None
+            raise Refused("GitHub didn't say whether `next` holds this commit; this wasn't sent to SquadOps") from None
 
     def token(self, principal):
         held = self.tokens.get(principal)
