@@ -338,6 +338,42 @@ def canvas(packets, names):
     return "\n".join(lines) + "\n"
 
 
+def mention(whom, keys):
+    """The CLI's words to mention somebody: the owner (True) when it is their move, which starts no turn and makes Desktop
+    notify them. Of the crew only Brett, about a deployment: that model is local, and a paid role's turn would cost."""
+    return ["--mention", keys[{True: "owner", "brett": "brett"}[whom]]] if whom else []
+
+
+UNREAD_DEPLOY = 30  # polls. A deploy restarts SquadOps's sign-in server, so a few minutes unread are usual.
+
+
+def deploy_notice(item, record, current):
+    """What to tell about a deployment the crew asked for, as (what it is, text, whom to wake), or None.
+
+    The local roles can't wait for one: their turns end, and nothing else wakes them. Posts here are signed with Mother's
+    key, and a harness ignores what its own role posts. So Brett is the one who is woken, and passes a failure on to her.
+    """
+    from .drafting import shown
+    what, state, short = item["action"], record["state"], f"`{item['revision'][:9]}`"
+    if state in {"verified", "refused"}:
+        return None
+    why = f" {shown(str(record.get('said') or ''))[:400]}".rstrip()
+    if state == "interrupted" or state == "failed" and what == "rollback":
+        return state, f"@jladd **SquadOps {what} {state}:** {short}.{why} Recovering from that is yours. Next: you.", True
+    if current.get("recovery_overdue") and current.get("act_on") == item["record"]:
+        return "overdue", (f"@jladd **SquadOps {what} overdue:** {short} is {shown(state.replace('_', ' '))}, past the time "
+                           "SquadOps gives it. Next: you."), True
+    if state == "waiting_for_verification":
+        done = "is running" if what == "deploy" else "is back"
+        return state, (f"**SquadOps {what} finished:** {short} {done}, not verified yet. Brett, ask for that with `campaignctl "
+                       f"deploy-verify`, record `{item['record']}`, and say here what it reads. If it doesn't match, tell Mother. "
+                       "Next: Brett."), "brett"
+    if state == "failed":
+        return state, (f"**SquadOps deploy failed:** {short}.{why} Brett, read `campaignctl deploy-record`, record "
+                       f"`{item['record']}`, and tell Mother what failed: a rollback is hers to ask for. Next: Brett."), "brett"
+    return None
+
+
 class Watcher:
     def __init__(self, db, rpc, publish, publish_report, publish_canvas=None):
         self.db, self.rpc, self.publish, self.publish_report = db, rpc, publish, publish_report
@@ -417,6 +453,31 @@ class Watcher:
             self.db.commit()
             self.adopting = False
         self.refresh_canvas(tracked, packets, names)
+
+    def tell_deploy(self):
+        """The deployment the crew asked for last: each thing about it is told once, in the thread of its request."""
+        for item in self.rpc({"command": "deploy-tracked", "args": {}}):
+            key = "deploy:" + item["record"]
+            row = self.db.execute("SELECT value FROM watcher_meta WHERE key=?", (key,)).fetchone()
+            was = json.loads(row[0]) if row else {"told": [], "unread": 0}
+            if was.get("over"):
+                continue
+            try:
+                record = self.rpc({"command": "deploy-record", "args": {"record": item["record"]}})
+                current = self.rpc({"command": "deploy-current", "args": {}})
+            except Exception:
+                was["unread"] += 1
+                if was["unread"] == UNREAD_DEPLOY:
+                    self.publish(item, f"@jladd **SquadOps {item['action']} unread:** I couldn't read how `{item['revision'][:9]}` is "
+                                       f"doing for {UNREAD_DEPLOY} minutes, so nothing is assumed. Next: you.", True)
+            else:
+                was["unread"], was["over"] = 0, record["state"] == "verified"
+                told = deploy_notice(item, record, current)
+                if told and told[0] not in was["told"]:
+                    self.publish(item, told[1], told[2])
+                    was["told"].append(told[0])
+            self.db.execute("INSERT OR REPLACE INTO watcher_meta VALUES(?,?)", (key, json.dumps(was)))
+            self.db.commit()
 
     def known(self, tracked, packets):
         """Every tracked campaign's name, and which of them have closed, read now or remembered.
@@ -506,15 +567,9 @@ def main():
             raise RuntimeError("Buzz publication failed")
         return publication_result(command, result.stdout)
 
-    owner = config["public_keys"]["owner"]
-
-    def publish(item, text, mention_owner=False):
-        # Never a crew mention: every named agent would start a paid turn. The owner is mentioned only
-        # when it is the owner's move, which starts no turn and makes Desktop notify them.
-        command = ["messages", "send", "--channel", item["channel"], "--reply-to", item["thread"]]
-        if mention_owner:
-            command += ["--mention", owner]
-        return run(command, text)
+    def publish(item, text, whom=False):
+        return run(["messages", "send", "--channel", item["channel"], "--reply-to", item["thread"],
+                    *mention(whom, config["public_keys"])], text)
 
     def publish_report(cid, text, label):
         name = "closing-" + cid
@@ -538,6 +593,10 @@ def main():
             watcher.poll()
         except Exception:
             print("campaign watcher: source unavailable; retrying at the next scheduled observation", flush=True)
+        try:
+            watcher.tell_deploy()
+        except Exception:
+            print("campaign watcher: a deployment wasn't told; retrying at the next scheduled observation", flush=True)
         if args.once:
             break
         time.sleep(args.interval)

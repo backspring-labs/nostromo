@@ -1,4 +1,4 @@
-"""The broker's three SquadOps clients: what they may hold, what is done about one that holds more, and
+"""The broker's five SquadOps clients: what they may hold, what is done about one that holds more, and
 which prepared keys the installer takes (prepare-campaign-auth.py, install-campaign-control.sh).
 
 `Realm` answers the few Keycloak admin routes the script uses. How it treats composites, scope mappings
@@ -27,9 +27,11 @@ provisioning = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(provisioning)
 
 EXPECTED = {"campaign-operations": {"campaign-supervisor"}, "campaign-review": {"campaign-supervisor"},
-            "campaign-evidence": {"campaign-triage"}}
-PRINCIPALS = {"control": "campaign-operations", "review": "campaign-review", "read": "campaign-evidence"}
+            "campaign-evidence": {"campaign-triage"}, "deploy-operations": {"deployer"}, "deploy-verification": {"deploy-verifier"}}
+PRINCIPALS = {"control": "campaign-operations", "review": "campaign-review", "read": "campaign-evidence",
+              "deploy": "deploy-operations", "verify": "deploy-verification"}
 SCOPES = {"campaign-supervisor": {"campaigns:supervise", "cycles:read"}, "campaign-triage": {"campaigns:read"},
+          "deployer": {"deploys:read", "deploys:execute"}, "deploy-verifier": {"deploys:read", "deploys:verify"},
           "operator": {"cycles:write"}}  # enough of SquadOps's role table for what is tested here
 
 
@@ -151,7 +153,7 @@ MAY_SAY = re.compile("|".join([
 
 @pytest.fixture
 def spark(tmp_path, monkeypatch, signing_key, capsys):
-    """The owner's staging folder, a realm whose three clients are right, and SquadOps with no Campaign."""
+    """The owner's staging folder, a realm whose five clients are right, and SquadOps with no Campaign."""
     pem, public = signing_key
     staging = tmp_path / "campaign-provision"
     staging.mkdir(mode=0o700)
@@ -183,6 +185,10 @@ def spark(tmp_path, monkeypatch, signing_key, capsys):
         def __call__(self, principal, method, path, body, query=None):
             assert method == "GET"
             s.during(path)
+            if path == "/api/v1/deploys/current":
+                assert self.config["clients"][principal]["api_url"] == "http://127.0.0.1:8010"
+                return {}
+            assert "api_url" not in self.config["clients"][principal]
             if path == "/api/v1/projects":
                 return [{"project_id": "empty"}, {"project_id": "group_run"}]
             if (principal, path) == ("read", "/api/v1/box/lease"):
@@ -256,11 +262,25 @@ def overprivileged(spark):
     return review
 
 
-def test_no_client_holds_more_than_its_one_campaign_role():
-    # `operator` on the review client let it answer an escalated plan gate the campaign never delegated.
+def test_no_client_holds_more_than_its_one_role():
+    # `operator` on the review client let it answer an escalated plan gate the campaign never delegated. And SquadOps keeps a
+    # deployer and a verifier apart by the client, so one client with both roles could verify its own deploy.
     assert provisioning.CLIENTS == {"control": ("campaign-operations", ["campaign-supervisor"]),
                                     "review": ("campaign-review", ["campaign-supervisor"]),
-                                    "read": ("campaign-evidence", ["campaign-triage"])}
+                                    "read": ("campaign-evidence", ["campaign-triage"]),
+                                    "deploy": ("deploy-operations", ["deployer"]),
+                                    "verify": ("deploy-verification", ["deploy-verifier"])}
+
+
+def test_operator_can_be_removed_before_the_deploy_clients_exist(spark, capsys):
+    # Preparation refuses while the review client holds it, so the two can't be made first.
+    overprivileged(spark)
+    for principal in ("deploy", "verify"):
+        del spark.realm.clients[PRINCIPALS[principal]]
+        (spark.staging / (principal + ".pem")).unlink()
+    assert spark.run(*PREPARE) == 1 and "deploy-operations" not in spark.realm.clients
+    assert spark.run("--remove-operator") == 0
+    assert spark.run(*PREPARE) == 0 and set(spark.realm.clients) == set(EXPECTED)
 
 
 @pytest.mark.parametrize("mode", [PREPARE, ("--check",)])
@@ -326,7 +346,7 @@ def test_a_late_refusal_removes_only_the_clients_just_made(spark, capsys):
     assert spark.run(*PREPARE) == 1
     assert ("DELETE", "/clients/id-campaign-operations", None) in spark.realm.writes
     assert "newly created clients removed" in capsys.readouterr().err
-    assert set(spark.realm.clients) == {"campaign-review", "campaign-evidence"}
+    assert set(spark.realm.clients) == set(EXPECTED) - {"campaign-operations"}
 
 
 def test_ctrl_c_in_a_first_setup_leaves_no_client_without_its_role(spark, monkeypatch, capsys):
@@ -936,18 +956,18 @@ def test_a_first_setup_leaves_its_keys_and_configuration_only_once_everything_ha
     for path in spark.staging.iterdir():
         path.unlink()
     good = spark.scopes["campaign-triage"]
-    spark.scopes["campaign-triage"] = {"campaigns:control"}  # found last, when all three clients and keys are made
+    spark.scopes["campaign-triage"] = {"campaigns:control"}  # found at the end, when every client and key is made
     assert spark.run(*PREPARE) == 1
     assert staged(spark) == {} and spark.realm.clients == {}
     spark.scopes["campaign-triage"] = good
     assert spark.run(*PREPARE) == 0
-    assert set(staged(spark)) == {"config.json", "control.pem", "review.pem", "read.pem"}
+    assert set(staged(spark)) == {"config.json", *(p + ".pem" for p in PRINCIPALS)}
     clients = json.loads((spark.staging / "config.json").read_text())["clients"]
     for principal, name in PRINCIPALS.items():
         pem = spark.staging / (principal + ".pem")
         assert clients[principal]["key_file"] == str(pem) and pem.stat().st_mode & 0o777 == 0o600
         assert clients[principal]["public_key"] == public_half(pem) == spark.realm.clients[name].body["attributes"]["jwt.credential.public.key"]
-    assert len({c["public_key"] for c in clients.values()}) == 3
+    assert len({c["public_key"] for c in clients.values()}) == 5
 
 
 def test_a_staged_key_is_registered_with_a_new_client_and_kept(spark):

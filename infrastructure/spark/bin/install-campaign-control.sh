@@ -13,7 +13,7 @@ python3 - "$STAGING" <<'PY'
 import json, pathlib, subprocess, sys
 staging=pathlib.Path(sys.argv[1])
 clients=json.loads((staging/'config.json').read_text())['clients']
-for role in ('control','review','read'):
+for role in ('control','review','read','deploy','verify'):
     key=staging/(role+'.pem')
     if not key.is_file():
         key=pathlib.Path('/etc/nostromo/secrets/campaign-'+role+'.pem')
@@ -67,7 +67,7 @@ PY
 for role in ripley dallas; do
   install -d -m 700 -o "$role" -g "$role" "/home/$role/.local/state/nostromo-reviews"
 done
-for role in control review read; do
+for role in control review read deploy verify; do
   if [[ -f "$STAGING/$role.pem" ]]; then
     install -m 600 -o nostromo-broker -g nostromo "$STAGING/$role.pem" "/etc/nostromo/secrets/campaign-$role.pem"
   fi

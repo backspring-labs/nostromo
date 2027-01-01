@@ -88,6 +88,8 @@ class Store:
             CREATE TABLE IF NOT EXISTS observations(id TEXT PRIMARY KEY, fingerprint TEXT,
                 status TEXT, failures INTEGER DEFAULT 0, report TEXT);
             CREATE TABLE IF NOT EXISTS analyses(campaign TEXT PRIMARY KEY, body TEXT);
+            CREATE TABLE IF NOT EXISTS deploys(record TEXT PRIMARY KEY, action TEXT NOT NULL, revision TEXT NOT NULL,
+                channel TEXT NOT NULL, thread TEXT NOT NULL, asked REAL NOT NULL);
             CREATE TABLE IF NOT EXISTS launches(definition TEXT PRIMARY KEY, request TEXT UNIQUE, campaign TEXT);
             CREATE TABLE IF NOT EXISTS definition_checks(name TEXT PRIMARY KEY, body TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS refusal_tests(campaign TEXT PRIMARY KEY, body TEXT NOT NULL);
@@ -205,6 +207,9 @@ class Broker:
         from .launch import COMMANDS as LAUNCH_COMMANDS, Launches
         if command in LAUNCH_COMMANDS:
             return Launches(self).handle(caller, command, args, request)
+        from .deploys import COMMANDS as DEPLOY_COMMANDS, Deploys
+        if command in DEPLOY_COMMANDS:
+            return Deploys(self).handle(caller, command, args, request)
         from .evidence import COMMANDS, Evidence
         if command in COMMANDS:
             return Evidence(self).handle(command, args)

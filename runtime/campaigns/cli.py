@@ -13,6 +13,7 @@ from pathlib import Path
 
 from .core import Refused, canonical, record_line
 from .decisions import helpers
+from .deploys import ASKS
 
 
 def call(request, path="/run/nostromo-campaigns/control.sock"):
@@ -56,7 +57,7 @@ def read_event(eid, relay="https://nostromo.backspring.xyz"):
 
 def main():
     p = argparse.ArgumentParser(description=__doc__)
-    p.add_argument("command", help="Read: status/log/ledger/package/escalations/packet/tracked/progress/cycle/run/checkpoints/artifacts/artifact/automation/triage/launches/launch-status/approval (an approved definition, SquadOps's check of it and its creation); Mother, Ripley: draft (a campaign from a plain-language goal; stores nothing)/propose (draft it and post its card for the owner to approve); Mother: launch/create/start/pause/resume/abort/materialize/lease-take/lease-give/open-window/advance/refusal-tests (an exercise's five acts that have to be refused, on its test campaign); Ripley: plan/increment/analysis; owner: approve-definition/approve-budget/review-recovery-authorize/restore-shared")
+    p.add_argument("command", help="Read: status/log/ledger/package/escalations/packet/tracked/progress/cycle/run/checkpoints/artifacts/artifact/automation/triage/launches/launch-status/approval (an approved definition, SquadOps's check of it and its creation); Mother, Ripley: draft (a campaign from a plain-language goal; stores nothing)/propose (draft it and post its card for the owner to approve); Mother: launch/create/start/pause/resume/abort/materialize/lease-take/lease-give/open-window/advance/refusal-tests (an exercise's five acts that have to be refused, on its test campaign); Ripley: plan/increment/analysis; SquadOps's deployments: deploy-current/deploy-record (reads), Parker: deploy-request, Brett: deploy-verify, Mother: deploy-rollback; owner: approve-definition/approve-budget/review-recovery-authorize/restore-shared")
     p.add_argument("--args", default="-", help="JSON file; - reads stdin")
     p.add_argument("--request-id", help="stable retry identity for a write")
     p.add_argument("--decision", help="signed Buzz decision event id")
@@ -75,6 +76,10 @@ def main():
                 print(record_line("campaign-definition", body))
             elif args.command == "analysis":
                 print(record_line("campaign-analysis", body))
+            elif args.command in ASKS:
+                if not args.request_id:
+                    raise Refused("a deployment needs a stable --request-id")
+                print(record_line("squadops-deploy", request))
             else:
                 if not args.request_id:
                     raise Refused("gate decisions need a stable --request-id")

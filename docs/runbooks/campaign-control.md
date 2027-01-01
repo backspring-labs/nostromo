@@ -43,13 +43,14 @@ work as the supervisor.
 
 ```bash
 python3 "$C/infrastructure/spark/bin/prepare-campaign-auth.py" --channels \
-  60cf6624-62d1-4c37-9522-f6dbf884fd25 d6eb31a3-a79a-42cb-b812-21101736b1f1
+  60cf6624-62d1-4c37-9522-f6dbf884fd25 d6eb31a3-a79a-42cb-b812-21101736b1f1 \
+  d31a788c-23dd-46db-989e-f8eebb478ca0
 sudo bash "$C/infrastructure/spark/bin/install-campaign-control.sh" "$C" \
   "$HOME/.config/nostromo/campaign-provision"
 ```
 
 Preparation uses the existing Keycloak owner's bootstrap login in memory to provision only
-the three service clients, and proves each can read the deployed API. It creates no admin
+the five service clients, and proves each can read the deployed API. It creates no admin
 grant. Keep its staging directory owner-only; it contains recovery copies of signing keys.
 The root installer installs keys, units, the broker configuration, and a polkit rule allowing
 only the broker account to start/stop `nostromo@mother` and `nostromo@brett`. It grants no sudo
@@ -82,7 +83,9 @@ records the public half of each key. Before it changes anything, the installer c
 each client will have, the staged one or, if none is staged, the one already installed.
 
 **The first installation after 2026-12-22 needs one new preparation,** because an older `config.json`
-doesn't record its keys. If all three clients are right, it changes nothing in Keycloak.
+doesn't record its keys. If all the clients it finds are right, it changes none of them in Keycloak, and makes those that
+aren't there yet: the two for [deployments](#deploying-squadops) came last. **`campaign-review` has to lose `operator`
+first** (below), because preparation refuses it until then.
 
 **If a staged key is missing,** copy the broker's back and prepare again. For the review client:
 
@@ -217,6 +220,33 @@ reads `SquadOps refused the operation (HTTP ...)`, with the status alone. The ch
 operation whose refusal shows SquadOps's own words: its message can repeat a value of the request, and
 this request holds only the definition. The broker shows at most 400 characters of it, on one line.
 The refusal tests below record its words too, for four fixed requests that hold nothing private.
+
+## Deploying SquadOps
+
+SquadOps's own service builds, deploys and rolls back (its `docs/ops/deploy_route.md`). The crew asks it through the
+broker, and no role gets Docker access. **It is off until the owner has made its two clients** with the two steps above.
+
+| who | command | arguments |
+|---|---|---|
+| Parker, until Lambert is active (#140) | `deploy-request` | `{"revision","reason"}` |
+| Brett | `deploy-verify` | `{"record"}` |
+| Mother | `deploy-rollback` | `{"revision","reason"}`, the revision that `deploy-current` names as `rollback_returns_to` |
+| Any role | `deploy-current`, `deploy-record` | `{}`, `{"record"}` |
+
+- **The owner authorizes each revision first,** in SquadOps: `squadops deploys authorize deploy <revision> --hours 8`
+  shows what it changes, and `--apply` gives the word. A rollback needs none, unless it restores a backup. Then the
+  refusal names the backup, and the owner authorizes that.
+- **The crew deploys only what SquadOps's `next` holds.** The broker asks GitHub, and without an answer deploys nothing.
+- **Each of the three acts is signed.** `--explain` prints the line to post, in the thread of the work. Then the same
+  command goes with `--decision EVENT_ID`. Every act has its own `--request-id`.
+- **If the answer gets lost, send it again with the same `--request-id`.** SquadOps takes that as the same request. After
+  a refusal, a new attempt needs a new one.
+- **A deploy takes a while, and nobody waits for it.** The campaign watcher posts in the thread when it has finished or
+  failed, and wakes Brett. It signs with Mother's key, and a harness ignores what its own role posts, so Brett is the one
+  who tells Mother of a failure.
+- **The owner is called** when a rollback fails, when the deploy service itself was interrupted, when SquadOps says that
+  something is overdue, and when nothing could be read for half an hour.
+- **SquadOps starts no Campaign until a verification reads `matched`.**
 
 ## The refusal tests of an exercise
 
