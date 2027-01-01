@@ -79,6 +79,8 @@ Mother if nobody has to act; that is how a handoff closes. Name Ripley only for 
   when it has finished or failed.
 - **A refusal is the answer.** Post its words and whose move it is. No authorization: the owner. A lost answer is the one
   thing to send again, with the same request id.
+- **A refusal can come later,** from a check that SquadOps makes after it has answered. A program then wakes you. Nothing in
+  service has changed.
 
 ## Release discipline
 

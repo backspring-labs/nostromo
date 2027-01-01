@@ -5,9 +5,11 @@ was refused; a refusal in its one shape; no verification by the client that aske
 """
 import io
 import json
+import re
 import sqlite3
 import time
 import urllib.error
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -233,6 +235,21 @@ def test_what_next_doesnt_hold_is_refused_before_anybody_signs_for_it(world):
     assert world.service.calls == [] and world.broker.store.db.execute("SELECT count(*) FROM receipts").fetchone()[0] == 0
 
 
+def test_the_runbooks_three_checks_of_lambert_answer_what_it_says(world):
+    """What the owner compares by eye before Lambert is started: each command as it is written there, from her account."""
+    runbook = (Path(__file__).resolve().parents[1] / "docs/runbooks/campaign-control.md").read_text()
+    steps = runbook[runbook.index("### Starting Lambert"):runbook.index("## The refusal tests of an exercise")]
+    commands = re.findall(r"""ssh lambert@spark 'echo "(.+)" \| campaignctl (\S+) --request-id (\S+)'""", steps)
+    answers = re.findall(r"^   - (`+)(.+)\1$", steps, re.M)
+    assert [c[1] for c in commands] == ["deploy-verify", "deploy-rollback", "deploy-request"] and len(answers) == 3
+    for (args, command, rid), (_, answer) in zip(commands, answers):
+        args = json.loads(args.replace('\\"', '"').replace("COMMIT", MAIN_ONLY))
+        with pytest.raises(Refused) as refused:
+            world.broker.handle("lambert", {"command": command, "args": args, "request_id": rid})
+        assert str(refused.value) == answer
+    assert world.service.calls == []
+
+
 def test_only_a_deploy_is_asked_about_next(world):
     world.service.held.clear()
     record = ask(world, "mother", "deploy-rollback", revision=OLD, reason="the deploy failed")["result"]["record"]
@@ -397,9 +414,9 @@ def test_a_finished_deploy_wakes_brett_once_in_the_thread_of_the_request(watched
 
 
 def test_a_program_wakes_no_paid_role():
-    keys = {role: role + "'s key" for role in ("owner", "brett", "parker", "ripley", "dallas", "mother")}
-    assert (mention(False, keys), mention(True, keys), mention("brett", keys)) == (
-        [], ["--mention", "owner's key"], ["--mention", "brett's key"])
+    keys = {role: role + "'s key" for role in ("owner", "brett", "parker", "ripley", "dallas", "mother", "lambert")}
+    assert (mention(False, keys), mention(True, keys), mention("brett", keys), mention("lambert", keys)) == (
+        [], ["--mention", "owner's key"], ["--mention", "brett's key"], ["--mention", "lambert's key"])
     for paid in ("parker", "ripley", "dallas"):
         with pytest.raises(KeyError):
             mention(paid, keys)
@@ -474,8 +491,8 @@ def test_a_deploy_refused_after_its_answer_is_told_once_with_its_reason(watched)
     assert watched.poll(2) == []
     watched.service.records[record].update(state="refused", said="the model qwen3.8-27b isn't loaded")
     [(thread, whom, text)] = watched.poll(31)
-    assert thread == THREAD and whom is False and "refused:" in text and "the model qwen3.8-27b isn't loaded. Nothing in service changed" in text
-    assert "there is nothing to roll back" in text and f"record `{record}`, has the details" in text and text.endswith("Next: Parker, who asked for it.")
+    assert thread == THREAD and whom == "lambert" and "refused:" in text and "the model qwen3.8-27b isn't loaded. Nothing in service changed" in text
+    assert "there is nothing to roll back" in text and f"record `{record}`" in text and text.endswith("Next: Lambert.")
     watched.service.calls.clear()
     assert watched.poll(2) == [] and watched.service.calls == []
 

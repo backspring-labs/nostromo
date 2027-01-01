@@ -35,6 +35,28 @@ def test_every_text_gives_the_deploy_request_to_the_role_the_broker_takes_it_fro
         assert f"| {role.capitalize()} | `{command}` |" in runbook
 
 
+def test_brett_asks_for_a_verification_only_of_what_waits_for_one():
+    """The outside review of 2027-01-01: he was told to ask for it after a failure too. SquadOps refuses that, he stops at a
+    refusal, and Mother never hears of the failure."""
+    text = (ROOT / "crew/personas/brett.md").read_text()
+    section = text[text.index("## Verifying a deployment"):]
+    section = section[:section.index("\n## ")]
+    cases = dict(re.findall(r"^- \*\*(.+?):\*\* ((?:.|\n(?!- ))+)", section, re.M))
+    assert set(cases) == {"It waits for verification", "The verification doesn't match", "The deploy failed", "A rollback failed"}
+    assert [case for case, told in cases.items() if "deploy-verify" in told] == ["It waits for verification"]
+    assert "`campaignctl deploy-record`" in cases["The deploy failed"] and "tell Mother" in " ".join(cases["The deploy failed"].split())
+    assert "tell Mother" in cases["The verification doesn't match"] and "the owner's" in cases["A rollback failed"]
+
+
+def test_she_is_started_only_after_the_plans_checks():
+    runbook = (ROOT / "docs/runbooks/campaign-control.md").read_text()
+    steps = runbook[runbook.index("### Starting Lambert"):runbook.index("## The refusal tests of an exercise")]
+    order = ["tensorfold.key", "verify-role-isolation.sh", "campaignctl deploy-verify", "campaignctl deploy-rollback",
+             "campaignctl deploy-request", 'install-units.sh" lambert', "in Buzz Desktop"]
+    found = [steps.index(part) for part in order]
+    assert found == sorted(found) and "stop: she isn't started" in " ".join(steps.split())
+
+
 def test_nothing_still_describes_the_old_role():
     for path in ("instructions.md", "README.md", "crew/personas/lambert.md", "crew/personas/mother.md", "crew/prompts/base-lambert.md",
                  "crew/manifest.yaml", "crew/capabilities.yaml", ".plugin/plugin.json"):

@@ -247,22 +247,43 @@ broker, and no role gets Docker access. **It is off until the owner has made its
   failed, and wakes Brett. It signs with Mother's key, and a harness ignores what its own role posts, so Brett is the one
   who tells Mother of a failure.
 - **SquadOps may refuse a deploy after it has answered,** for example because a model is missing. The watcher posts the
-  reason once. Nothing in service has changed, so nothing is rolled back.
+  reason once and wakes Lambert. Nothing in service has changed, so nothing is rolled back.
 - **The owner is called** when a rollback fails, when the deploy service itself was interrupted, when SquadOps says that
   something is overdue, and when nothing could be read for half an hour.
 - **SquadOps starts no Campaign until a verification reads `matched`.**
 
 ### Starting Lambert
 
-Once, by the owner, from the same root-owned clone `"$C"` and after the two steps of [Install on Spark](#install-on-spark):
+Once, after the two steps of [Install on Spark](#install-on-spark), in this order. **If a check doesn't give what is
+written here, stop: she isn't started.**
 
-```bash
-sudo install -m 600 -o lambert -g lambert ~brett/.config/nostromo/secrets/tensorfold.key ~lambert/.config/nostromo/secrets/
-sudo bash "$C/infrastructure/spark/bin/install-units.sh" lambert
-```
+1. **Her key for the local model,** by the owner on the Spark, from the same root-owned clone `"$C"`:
+   ```bash
+   sudo install -m 600 -o lambert -g lambert ~brett/.config/nostromo/secrets/tensorfold.key ~lambert/.config/nostromo/secrets/
+   ```
+2. **The isolation of every account,** from the Mac. It ends with "every role is isolated from every other, and from the owner":
+   ```bash
+   infrastructure/spark/bin/verify-role-isolation.sh
+   ```
+3. **Three refusals, shown from her own account,** from the Mac. Each has to give exactly this error. `COMMIT` is the newest commit
+   of SquadOps's `main`, if `next` doesn't hold it, or else any commit of another branch:
+   ```bash
+   ssh lambert@spark 'echo "{\"record\":\"dpl_000000000000\"}" | campaignctl deploy-verify --request-id lambert-check-verify'
+   ssh lambert@spark 'echo "{\"revision\":\"COMMIT\",\"reason\":\"a check\"}" | campaignctl deploy-rollback --request-id lambert-check-rollback'
+   ssh lambert@spark 'echo "{\"revision\":\"COMMIT\",\"reason\":\"a check\"}" | campaignctl deploy-request --request-id lambert-check-next'
+   ```
+   - `deploy-verify belongs to Brett`
+   - `deploy-rollback belongs to Mother`
+   - ``SquadOps's branch `next` doesn't hold this commit, and the crew deploys nothing else``
 
-The first gives her the crew's key for the local model. The second starts her, and she stays on after a reboot. Then add
-Lambert to `#nostromo` and to the channel where deployments are asked for, in Buzz Desktop. `crewctl stop lambert` stops her.
+   None of them reaches SquadOps. "The owner has to create its two logins first" means that the installation isn't done, and
+   shows nothing about her.
+4. **Her start,** by the owner on the Spark. It uses her key, and she doesn't start if the model's server refuses it. She stays
+   on after a reboot, and `crewctl stop lambert` stops her:
+   ```bash
+   sudo bash "$C/infrastructure/spark/bin/install-units.sh" lambert
+   ```
+5. **Her channels,** in Buzz Desktop: `#nostromo`, and the one where deployments are asked for.
 
 ## The refusal tests of an exercise
 
