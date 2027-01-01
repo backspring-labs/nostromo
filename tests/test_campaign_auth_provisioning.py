@@ -1099,3 +1099,20 @@ def test_an_upgrade_can_go_by_the_installed_keys(spark, install):
     for principal in PRINCIPALS:
         (spark.staging / (principal + ".pem")).rename(install.installed / f"campaign-{principal}.pem")
     assert install().went_ahead
+
+
+def test_the_installer_compares_and_installs_every_key_that_preparation_makes():
+    text = INSTALLER.read_text()
+    [compared] = re.findall(r"^for role in \(([^)]*)\):$", text, re.M)
+    [installed] = [loop for loop, body in re.findall(r"^for role in ([a-z ]+); do\n(.*?)^done$", text, re.M | re.S) if "$role.pem" in body]
+    assert [name.strip("'") for name in compared.split(",")] == installed.split() == list(provisioning.CLIENTS)
+
+
+def test_a_check_before_the_two_deployment_logins_exist_says_how_they_are_made(spark):
+    for principal in ("deploy", "verify"):
+        (spark.staging / (principal + ".pem")).unlink()
+    with pytest.raises(SystemExit, match="The two for deployments are made by the first preparation with --channels"):
+        spark.run("--check")
+    (spark.staging / "review.pem").unlink()
+    with pytest.raises(SystemExit, match="review.pem.*copy the broker's back"):
+        spark.run("--check")

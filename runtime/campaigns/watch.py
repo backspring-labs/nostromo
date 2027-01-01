@@ -346,6 +346,8 @@ def mention(whom, keys):
 
 
 UNREAD_DEPLOY = 30  # polls. A deploy restarts SquadOps's sign-in server, so a few minutes unread are usual.
+UNANSWERED = 5  # polls in which SquadOps's list was read and doesn't have the request.
+STILL_HELD = 3  # polls. SquadOps writes a refusal down first, and gives its box back a moment later.
 
 
 def deploy_notice(item, record, current):
@@ -371,7 +373,8 @@ def deploy_notice(item, record, current):
     if state == "interrupted" or state == "failed" and what == "rollback":
         return state, f"@jladd **SquadOps {what} {state}:** {short}.{why} Recovering from that is yours. Next: you.", True
     if current.get("recovery_overdue") and current.get("act_on") == item["record"]:
-        return "overdue", (f"@jladd **SquadOps {what} overdue:** {short} is {shown(state.replace('_', ' '))}, past the time "
+        # Once for each state: a slow step that the owner heard of says nothing of a failure that nobody acts on later.
+        return "overdue:" + state, (f"@jladd **SquadOps {what} overdue:** {short} is {shown(state.replace('_', ' '))}, past the time "
                            "SquadOps gives it. Next: you."), True
     if state == "waiting_for_verification":
         done = "is running" if what == "deploy" else "is back"
@@ -468,12 +471,49 @@ class Watcher:
         """Each thing about a deployment the crew asked for is told once, in the thread of its request.
 
         Two are followed: the newest that isn't over, and the one that SquadOps says waits for somebody, should that be
-        another.
+        another. What can't be posted is tried again at the next poll, and keeps nothing else from being told.
         """
+        failed = []
+        for tell in (self.tell_unanswered, self.tell_followed):
+            try:
+                tell(failed)
+            except Exception as error:
+                failed.append(error)
+        if failed:
+            raise failed[0]
+
+    def remembered(self, key, fresh):
+        row = self.db.execute("SELECT value FROM watcher_meta WHERE key=?", (key,)).fetchone()
+        return json.loads(row[0]) if row else fresh
+
+    def remember(self, key, was):
+        self.db.execute("INSERT OR REPLACE INTO watcher_meta VALUES(?,?)", (key, json.dumps(was)))
+        self.db.commit()
+
+    def tell_unanswered(self, failed):
+        """A request that SquadOps has is followed from here on. About any other, the owner is asked: its role's turn has ended."""
+        answer = self.rpc({"command": "deploy-unanswered", "args": {}})
+        for item in answer["requests"]:
+            key = f"deploy-request:{item['id']}:{item['sent']}"  # sent again, it is waited for again
+            was = self.remembered(key, {"told": [], "missing": 0, "unread": 0})
+            kind = "missing" if answer["read"] else "unread"
+            was[kind] += 1
+            what, by = f"**SquadOps {item['action']} without an answer:** `{item['revision'][:9]}`", item["by"].capitalize()
+            try:
+                if was[kind] >= {"missing": UNANSWERED, "unread": UNREAD_DEPLOY}[kind] and kind not in was["told"]:
+                    self.publish(item, f"@jladd {what}. " + (
+                        f"{by}'s request isn't in SquadOps's list after {UNANSWERED} minutes, so nothing began. Sending it again is "
+                        f"{by}'s, with the same request id. Next: you." if kind == "missing" else
+                        f"For {UNREAD_DEPLOY} minutes I couldn't read whether {by}'s request arrived, so nothing is assumed. Next: you."), True)
+                    was["told"].append(kind)
+                self.remember(key, was)
+            except Exception as error:
+                failed.append(error)
+
+    def tell_followed(self, failed):
         followed = []
         for item in self.rpc({"command": "deploy-tracked", "args": {}}):
-            row = self.db.execute("SELECT value FROM watcher_meta WHERE key=?", ("deploy:" + item["record"],)).fetchone()
-            was = json.loads(row[0]) if row else {"told": [], "unread": 0}
+            was = self.remembered("deploy:" + item["record"], {"told": [], "unread": 0})
             if was.get("over") == "verified":
                 break  # Whatever came before it is settled.
             if not was.get("over"):
@@ -491,20 +531,33 @@ class Watcher:
                 record = current and self.rpc({"command": "deploy-record", "args": {"record": item["record"]}})
             except Exception:
                 record = None
-            if record is None:
-                was["unread"] += 1
-                if was["unread"] == UNREAD_DEPLOY:
-                    self.publish(item, f"@jladd **SquadOps {item['action']} unread:** I couldn't read how `{item['revision'][:9]}` is "
-                                       f"doing for {UNREAD_DEPLOY} minutes, so nothing is assumed. Next: you.", True)
-            else:
-                was["unread"], was["over"] = 0, record["state"] if record["state"] in {"verified", "refused"} else None
-                told = deploy_notice(item, record, current)
-                if told and told[0] not in was["told"]:
-                    self.publish(item, told[1], told[2])
-                    was["told"].append(told[0])
-            # Only now, so that what couldn't be posted is told at the next poll.
-            self.db.execute("INSERT OR REPLACE INTO watcher_meta VALUES(?,?)", ("deploy:" + item["record"], json.dumps(was)))
-            self.db.commit()
+            try:
+                if record is None:
+                    was["unread"] += 1
+                    if was["unread"] == UNREAD_DEPLOY:
+                        self.publish(item, f"@jladd **SquadOps {item['action']} unread:** I couldn't read how `{item['revision'][:9]}` is "
+                                           f"doing for {UNREAD_DEPLOY} minutes, so nothing is assumed. Next: you.", True)
+                else:
+                    self.tell_record(item, was, record, current)
+                # Only now, so that what couldn't be posted is told at the next poll.
+                self.remember("deploy:" + item["record"], was)
+            except Exception as error:
+                failed.append(error)
+
+    def tell_record(self, item, was, record, current):
+        state = record["state"]
+        # Refused and not let go: the runtime was away when SquadOps gave its box back. It never calls that overdue.
+        held = state == "refused" and item["record"] in (current.get("act_on"), current.get("box_held_by"))
+        was["held"] = was.get("held", 0) + 1 if held else 0
+        was["unread"], was["over"] = 0, state if state in {"verified", "refused"} and not held else None
+        told = deploy_notice(item, record, current)
+        if told and told[0] not in was["told"]:
+            self.publish(item, told[1], told[2])
+            was["told"].append(told[0])
+        elif was["held"] >= STILL_HELD and "held" not in was["told"]:
+            self.publish(item, f"@jladd **SquadOps still holds its box** for the {item['action']} of `{item['revision'][:9]}` that it "
+                               "refused, so no Campaign can start. Next: you.", True)
+            was["told"].append("held")
 
     def known(self, tracked, packets):
         """Every tracked campaign's name, and which of them have closed, read now or remembered.

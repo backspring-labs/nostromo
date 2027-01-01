@@ -128,6 +128,39 @@ def test_a_role_that_is_switched_off_needs_no_stop_but_one_that_runs_does(window
     assert (["systemctl", "stop", "nostromo@lambert"] in calls) is not closes
 
 
+@pytest.mark.parametrize("state, pid, closes", [("failed", 0, True), ("activating", 0, False), ("failed", 7, False), ("deactivating", 0, False)])
+@pytest.mark.parametrize("enabled", ["enabled", "disabled"])
+def test_a_role_whose_start_failed_for_good_holds_up_no_campaign(window, enabled, state, pid, closes):
+    """The review of 2027-01-01, on systemd 255: after ten failed starts a unit is `failed`, and stopping or disabling it
+    leaves it so. Every counted Campaign was refused until somebody ran `reset-failed`."""
+    box, calls = window
+    original = box.run
+
+    def broken(args, **kwargs):
+        if args[2] != "nostromo@lambert":
+            return original(args, **kwargs)
+        calls.append(args)
+        return {"is-enabled": SimpleNamespace(returncode=int(enabled == "disabled"), stdout=enabled + "\n"),
+                "stop": SimpleNamespace(returncode=0, stdout=""),
+                "show": SimpleNamespace(returncode=0, stdout=f"ActiveState={state}\nMainPID={pid}\n")}[args[1]]
+    box.run = broken
+    if closes:
+        box.close()
+    else:
+        with pytest.raises(Refused, match="did not become quiescent: lambert"):
+            box.close()
+
+
+@pytest.mark.parametrize("enabled, show, said", [("masked", 0, "could not stop"), ("", 0, "could not stop"), ("disabled", 1, "could not stop")])
+def test_an_answer_that_says_nothing_certain_skips_no_stop(window, enabled, show, said):
+    box, _ = window
+    box.run = lambda args, **kwargs: {"is-enabled": SimpleNamespace(returncode=1, stdout=enabled + "\n"),
+                                      "stop": SimpleNamespace(returncode=1, stdout=""),
+                                      "show": SimpleNamespace(returncode=show, stdout="ActiveState=inactive\nMainPID=0\n")}[args[1]]
+    with pytest.raises(Refused, match=said):
+        box.close()
+
+
 def test_failed_local_stop_does_not_clear_the_reboot_guard(window):
     box, _ = window
     box.run = lambda *args, **kwargs: SimpleNamespace(returncode=1, stdout="denied")

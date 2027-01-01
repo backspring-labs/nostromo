@@ -627,8 +627,9 @@ The owner sets the bounds at graduation.
       - **A rollback is verified in the same way.** Until it reads `matched`, SquadOps's service keeps the box, and
         no Campaign starts.
       - So "verified by another identity" holds at the role level, not only at the client level.
-      - **Until Lambert is active, and if she can't be, Parker requests the deploy** (D-N26). One role can at a
-        time, never both, and a reviewed pull request changes which. So exercise B doesn't wait for her.
+      - **Lambert alone requests a deploy** (D-N26), from the merge of her settings on. Until she has started, nobody in
+        the crew can, and a lane does it as before. If she can't, a reviewed pull request gives it to Parker. One role
+        can at a time, never both. So exercise B doesn't wait for her.
     - **The crew deploys only from `next`:** a revision that is authorized (§2.6) and on that branch, whoever asks,
       Parker included. SquadOps's service takes `main` as well, so the broker itself refuses a revision that only
       `main` holds. A rollback keeps its own rule, and returns to a verified revision.
@@ -906,8 +907,8 @@ economics show one is necessary.
   - **Parker** performs the engineering mechanics: cut steps 1–4 and 7, on a branch, by pull request.
   - **Dallas** reviews independently.
   - **The owner** keeps SIP promotion (step 5), the tag (step 6) and the public release.
-- **After Lambert's activation:** the mechanics move from Parker to Lambert. Every other assignment
-  stays. She also requests SquadOps's deploys (§2.7).
+- **After Lambert's activation:** the mechanics move from Parker to Lambert, and the drafts of the release notes from
+  Ash to her. Every other assignment stays. She also requests SquadOps's deploys (§2.7).
 - **No merge while a release is open:** it is one of the delegation's conditions.
 - **Nostromo's own releases (D-N20)** follow [the release roadmap](nostromo-release-roadmap.md), with
   version tags and a changelog from 0.1. 0.1 to 0.9 each name capability shown against acceptance
@@ -1375,7 +1376,7 @@ the crew when it passes independent commissioning.
 | N1 | 1. The gap assessment and its gate | **The crew's half of the matrix**, with live readings (Ash reads, Ripley writes, Dallas challenges). The answer to squad-ops #2760. The crew's baseline costs and throughput for the gate's item 6. #3's probe. The owner's pre-link checks (§2.14). | **The crew**; the owner | Guided |
 | N2 | 2. The repair fixes and P0 | `crewctl work` with D-N2's App, with its authority checks and negative tests (§2.1). The three contracts. The budget ledger, with admission, reservation, failing closed and each turn's exposure bounded (§2.10). One price table, and Claude session reporting. The Claude credits aren't a condition of it (D-N22). | Claude Code; the owner (Console, App) | Foundation |
 | N3 | 3. The groundwork | §2.6's structural controls on both repositories, with negative tests and a production readback. The guard manifest and `CODEOWNERS`. The workspace with lease admission (#1's admission half). D-N15's execution boundary. Implementing roles kept from held-out material. | Claude Code; a SquadOps lane (#3538); the owner (settings) | Foundation |
-| N3L | Beside N3 | **Lambert's activation**, once N3's controls hold: her App, policy entry, manifest change, the counted window's stop and permission probes | Claude Code; the owner (App, policy) | Foundation |
+| N3L | Beside N3 | **Lambert's activation**, in two steps (§2.14). First deployments and drafts: her settings, her own key, the broker's refusals and the counted window's stop. Then, once N3's controls hold: her App, policy entry and permission probes | Claude Code; the owner (App, policy) | Foundation |
 | N4 | 4. Rungs 1–3, then A | The engineering loop on real issues: Ripley files, Parker implements, or Brett on a card, Dallas reviews the commit, the owner merges, a lane deploys rung 3. #56's bounded measurement after B0. The broker re-read against the 2.11 API. The stand-in replaced. The delegation draft begun. Lambert's qualification items 1–2. | **The crew** | Guided; independent for A |
 | N5 | 5. Cut 2.11.0 | The crew-side lines of the floor read | — | — |
 | N6 | 6. Deploy and rollback; B's prerequisites | The broker's deploy command, with the crew's failed deploy, rollback and recovery: Lambert requests the deploy, or Parker if she isn't active (§2.7). Lambert's qualification item 3, if she is. #16. The restart drill, the reboot and the backup. Dallas's identity built for R1 and D8. | Claude Code; the crew demonstrates | Foundation, then guided |

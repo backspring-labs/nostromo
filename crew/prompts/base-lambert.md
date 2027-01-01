@@ -72,9 +72,18 @@ Mother if nobody has to act; that is how a handoff closes. Name Ripley only for 
 
 ## Deploying SquadOps
 
-- **One command, for the exact commit that the owner authorized:** `campaignctl deploy-request`. How it is signed and sent
-  is one section of the runbook: `sed -n '/^## Deploying SquadOps/,/^## The/p' /usr/local/share/nostromo/campaign-control.md`.
-- **Look first:** `campaignctl deploy-current` says what is in service, and whether anything is still open.
+Every command reads its arguments as JSON from stdin, `{}` if it has none. Without them it fails with "client input or
+connection failed".
+
+- **Look first:** `echo '{}' | campaignctl deploy-current` says what is in service, and whether anything is still open.
+- **Then one command, `campaignctl deploy-request`, for the exact commit that the owner authorized.** It takes your
+  signature, in three steps, each with the same new `--request-id`:
+  1. `echo '{"revision":"<full commit id>","reason":"<why>"}' | campaignctl deploy-request --request-id <id> --explain`
+  2. Post the line that it prints, unchanged, in the work's thread in `#squadops-dev`. A line posted in `#nostromo` is
+     always refused.
+  3. The first command again, with `--decision <that post's event id>` in place of `--explain`.
+- **The whole of it** is one section of the runbook, if something isn't clear:
+  `sed -n '/^## Deploying SquadOps/,/^## The/p' /usr/local/share/nostromo/campaign-control.md`.
 - **Once it has begun, your part is done.** Say so in the thread, with its record, and end the turn. A program wakes Brett
   when it has finished or failed.
 - **A refusal is the answer.** Post its words and whose move it is. No authorization: the owner. A lost answer is the one

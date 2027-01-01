@@ -9,16 +9,17 @@ import re
 import sqlite3
 import time
 import urllib.error
+from datetime import datetime, timezone
 from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 
-from runtime.campaigns import cli
+from runtime.campaigns import auth, cli, watch
 from runtime.campaigns.auth import API, said
-from runtime.campaigns.core import SIGN_IN_AWAY, Broker, Refused, RefusedBySquadOps, Store
+from runtime.campaigns.core import SIGN_IN_AWAY, Broker, NotSent, Refused, RefusedBySquadOps, Store
 from runtime.campaigns.deploys import ASKS, CLIENTS
-from runtime.campaigns.watch import UNREAD_DEPLOY, Watcher, mention
+from runtime.campaigns.watch import STILL_HELD, UNANSWERED, UNREAD_DEPLOY, Watcher, mention
 
 NEXT, MAIN_ONLY, OLD = "a" * 40, "b" * 40, "c" * 40
 NOSTROMO = "e36650a0bc4f237b899252183f5352821ec7d711"
@@ -28,7 +29,7 @@ CHANNEL, THREAD = "d31a788c", "f" * 64
 class Service:
     def __init__(self):
         self.calls, self.records, self.keys, self.held = [], {}, {}, {NEXT}
-        self.authorized, self.lose, self.overdue = {NEXT, MAIN_ONLY}, None, False
+        self.authorized, self.lose, self.overdue, self.holds = {NEXT, MAIN_ONLY}, None, False, None
 
     def on_next(self, revision):
         return revision in self.held
@@ -41,7 +42,7 @@ class Service:
         rid = f"dpl_{len(self.records):012x}"
         self.records[rid] = {
             "record_id": rid, "kind": kind, "revision": revision, "state": state, "refusal": None, "said": "", "found": {},
-            "leaves": None, "requested_at": f"2027-01-04T15:{len(self.records):02}:00.000001Z", "requested_by": {"name": "a person", "client": client, "role": "deployer"},
+            "leaves": None, "requested_at": datetime.now(timezone.utc).isoformat(timespec="microseconds"), "requested_by": {"name": "a person", "client": client, "role": "deployer"},
             "steps": [{"step": "deploy", "started_at": "x", "overdue_at": "y", "ended_at": None, "result": None,
                        "facts": {"tail": ["a script's output"]}}], "images": {"runtime": "sha256:1"}, "verification": None}
         return self.records[rid]
@@ -49,17 +50,21 @@ class Service:
     def __call__(self, client, method, path, body):
         self.calls.append((client, method, path, body))
         if self.lose == "before":
-            raise Refused(SIGN_IN_AWAY)
+            raise NotSent(SIGN_IN_AWAY)
+        if self.lose == "on its way":
+            raise Refused("SquadOps response unreadable; do not infer success or retry a write")
         answer = self.answer(client, method, path, body)
-        if self.lose == "after":
+        if self.lose == "after" and method == "POST":
             raise Refused("SquadOps response unreadable; do not infer success or retry a write")
         return json.loads(json.dumps(answer))
 
     def answer(self, client, method, path, body):
         if path == "/api/v1/deploys/current":
             # The newest that isn't settled. A refused one never stood for anything.
-            return {"act_on": max((k for k, r in self.records.items() if r["state"] not in {"refused", "verified"}), default=None),
-                    "recovery_overdue": self.overdue}
+            return {"act_on": max((k for k, r in self.records.items() if r["state"] not in {"refused", "verified"}), default=self.holds),
+                    "recovery_overdue": self.overdue, "box_held_by": self.holds}
+        if (method, path) == ("GET", "/api/v1/deploys"):
+            return {"deploys": [self.records[k] for k in sorted(self.records, reverse=True)]}  # newest first
         if method == "GET":
             return self.records[path.rsplit("/", 1)[1]]
         if path.endswith("/verifications"):
@@ -86,7 +91,7 @@ class Service:
 
 @pytest.fixture
 def world(tmp_path):
-    service, policy = Service(), {"clients": {"deploy": {}, "verify": {}}}
+    service, policy = Service(), {"clients": {"deploy": {"client_id": "deploy"}, "verify": {"client_id": "verify"}}}
 
     def verify(event, signer, prefix, expected):
         if not event or (event["signer"], event["prefix"], event["payload"]) != (signer, prefix, expected):
@@ -379,7 +384,7 @@ def watched(world):
     world.posts, world.db, world.away = [], sqlite3.connect(":memory:"), False
 
     def rpc(request):
-        if world.away and request["command"] != "deploy-tracked":
+        if world.away and request["command"] in {"deploy-current", "deploy-record"}:
             raise Refused("SquadOps's sign-in server unreadable")
         return world.broker.handle("mother", request)
 
@@ -513,7 +518,7 @@ def test_the_one_that_waits_for_somebody_is_followed_beside_a_newer_one(watched)
     waits = ended(watched, "waiting_for_verification")
     back = ask(watched, "mother", "deploy-rollback", rid="back", revision=OLD, reason="r")["result"]["record"]
     watched.service.records[back].update(state="refused", said="a model it needs isn't there")
-    told = watched.poll(3)  # both at the first look
+    told = watched.poll()  # both at the first look, before the refused one is over
     assert [whom for _, whom, _ in told] == ["brett", "brett"]
     assert "rollback refused" in told[0][2] and "deploy finished" in told[1][2] and waits in told[1][2]
 
@@ -529,8 +534,297 @@ def test_what_could_not_be_posted_is_told_at_the_next_poll(watched):
     assert item["record"] == record and len(watched.poll(3)) == 1
 
 
-@pytest.mark.parametrize("tags, thread", [([["h", CHANNEL]], "9" * 64), ([["h", CHANNEL], ["e", THREAD, "", "reply"]], THREAD)])
+def test_one_post_that_always_fails_keeps_nothing_else_from_being_told(watched):
+    waits = ended(watched, "waiting_for_verification")
+    back = ask(watched, "mother", "deploy-rollback", rid="back", revision=OLD, reason="r")["result"]["record"]
+    watched.service.records[back].update(state="refused", said="a model it needs isn't there")
+    posts = []
+
+    def publish(item, text, whom):
+        if item["record"] == back:
+            raise RuntimeError("its thread is gone")
+        posts.append(text)
+    for _ in range(3):
+        with pytest.raises(RuntimeError, match="its thread is gone"):
+            Watcher(watched.db, lambda request: watched.broker.handle("mother", request), publish, None).tell_deploy()
+    assert len(posts) == 1 and waits in posts[0]
+
+
+@pytest.mark.parametrize("tags, thread", [([["h", CHANNEL]], "9" * 64), ([["h", CHANNEL], ["e", THREAD, "", "reply"]], THREAD),
+                                          ([["h", "elsewhere", ""], ["h", CHANNEL]], "9" * 64)])
 def test_the_thread_is_the_requests_own(world, tags, thread):
     deploy(world, tags=tags)
     [row] = read(world, "deploy-tracked")
     assert (row["channel"], row["thread"]) == (CHANNEL, thread)
+
+
+# A request whose answer never came (the review of 2027-01-01: nobody followed it until its role sent it again).
+
+ACTS = {"deploy": ("lambert", "deploy-request", NEXT), "rollback": ("mother", "deploy-rollback", OLD)}
+
+
+def lost(world, how="after", action="deploy", rid="ask-1"):
+    caller, command, commit = ACTS[action]
+    world.service.lose = how
+    with pytest.raises(Refused, match="answer didn't arrive"):
+        ask(world, caller, command, rid=rid, revision=commit, reason="batch 3 is merged")
+    world.service.lose = None
+    return max(world.service.records, default=None)
+
+
+@pytest.mark.parametrize("action", ACTS)
+def test_a_request_without_an_answer_is_followed_although_nobody_sends_it_again(watched, action):
+    record, sent = lost(watched, action=action), len(writes(watched))
+    watched.service.records[record]["state"] = "waiting_for_verification"
+    [(thread, whom, text)] = watched.poll(3)
+    assert (thread, whom) == (THREAD, "brett") and f"SquadOps {action} finished" in text and record in text
+    caller, command, commit = ACTS[action]  # and sent again after that, it is answered without asking SquadOps
+    assert ask(watched, caller, command, revision=commit, reason="batch 3 is merged")["replayed"] is True and len(writes(watched)) == sent
+
+
+def test_one_that_next_no_longer_holds_cant_be_sent_again_and_is_followed_all_the_same(watched):
+    record = lost(watched)
+    watched.service.held.clear()
+    with pytest.raises(Refused, match="may have arrived all the same"):
+        deploy(watched)
+    watched.service.records[record].update(state="failed", said="its deploy script failed")
+    [(_, whom, text)] = watched.poll(3)
+    assert whom == "brett" and "SquadOps deploy failed" in text
+
+
+def test_a_broker_that_stopped_in_the_middle_finds_its_request_again(watched, tmp_path):
+    answer = watched.service.answer
+
+    def stopped(*call):
+        answer(*call)
+        raise KeyboardInterrupt
+    watched.service.answer = stopped
+    with pytest.raises(KeyboardInterrupt):
+        deploy(watched)
+    watched.service.answer = answer
+    watched.broker = Broker(Store(tmp_path / "b.sqlite3"), watched.service, watched.policy, None)
+    watched.service.records["dpl_000000000000"]["state"] = "waiting_for_verification"
+    assert [whom for _, whom, _ in watched.poll(3)] == ["brett"]
+
+
+def test_one_that_never_arrived_reaches_the_owner_once_and_can_still_be_sent_again(watched):
+    lost(watched, "on its way")
+    assert watched.poll(UNANSWERED - 1) == []
+    [(thread, whom, text)] = watched.poll(30)
+    assert (thread, whom) == (THREAD, True) and "nothing began" in text and "Lambert's, with the same request id" in text
+    assert deploy(watched)["state"] == "running" and len(watched.service.records) == 1
+    assert read(watched, "deploy-unanswered") == {"read": True, "requests": []}
+
+
+def test_while_squadops_list_cant_be_read_nothing_is_said_to_have_failed(watched):
+    record = lost(watched)
+    watched.service.lose = "before"
+    assert watched.poll(UNREAD_DEPLOY - 1) == []
+    [(_, whom, text)] = watched.poll(5)
+    assert whom is True and "nothing is assumed" in text and "nothing began" not in text
+    watched.service.lose = None
+    watched.poll()
+    assert [row["record"] for row in read(watched, "deploy-tracked")] == [record]
+
+
+def test_a_refusal_that_nobody_heard_is_told_with_its_reason(watched):
+    record = lost(watched)
+    watched.service.records[record].update(state="refused", said="no live authorization covers this")
+    [(_, whom, text)] = watched.poll(3)
+    assert whom == "lambert" and "no live authorization covers this" in text
+    with pytest.raises(Refused, match="no live authorization covers this.*new attempt needs a new request id"):
+        deploy(watched)
+
+
+@pytest.mark.parametrize("authorized", [True, False])
+def test_what_another_request_was_answered_with_isnt_taken_for_the_lost_one(world, authorized):
+    lost(world, "on its way")
+    if authorized:
+        deploy(world, rid="ask-2")
+    else:
+        world.service.authorized.clear()
+        with pytest.raises(Refused, match="no live authorization"):
+            deploy(world, rid="ask-2")
+    assert [row["id"] for row in read(world, "deploy-unanswered")["requests"]] == ["ask-1"]
+
+
+@pytest.mark.parametrize("client, kind, commit", [("squadops-cli", "deploy", NEXT), ("deploy", "rollback", NEXT), ("deploy", "deploy", OLD)])
+def test_somebody_elses_record_isnt_taken_for_ours(world, client, kind, commit):
+    lost(world, "on its way")
+    world.service.record(kind, commit, client)
+    assert len(read(world, "deploy-unanswered")["requests"]) == 1
+
+
+def test_a_record_from_before_the_request_isnt_taken_for_it(world):
+    world.service.record("deploy", NEXT, "deploy")
+    lost(world, "on its way")
+    assert len(read(world, "deploy-unanswered")["requests"]) == 1
+
+
+def test_without_an_open_request_squadops_isnt_asked_for_its_list(world):
+    deploy(world)
+    world.service.calls.clear()
+    assert read(world, "deploy-unanswered") == {"read": True, "requests": []} and world.service.calls == []
+
+
+def test_what_was_not_sent_is_no_lost_answer_unless_an_earlier_one_is(watched):
+    watched.service.lose = "before"
+    with pytest.raises(Refused, match="the request was not sent. Send it again with the same request id"):
+        deploy(watched)
+    assert read(watched, "deploy-unanswered")["requests"] == []  # its role has heard it
+    lost(watched)
+    watched.service.lose = "before"
+    with pytest.raises(Refused, match="the request was not sent"):
+        deploy(watched)
+    watched.service.lose = None
+    watched.poll()
+    assert len(read(watched, "deploy-tracked")) == 1
+
+
+@pytest.mark.parametrize("fault, said", [(http(401, {}), "service authentication failed; ask the owner to check provisioning"),
+                                         (http(400, {}), "service authentication failed; ask the owner to check provisioning"),
+                                         (http(503, {}), "the request was not sent. Send it again"), (None, "client signing key must be")])
+def test_a_refused_sign_in_is_told_as_what_it_is(world, monkeypatch, tmp_path, fault, said):
+    """The review of 2027-01-01: each of these read "SquadOps's answer didn't arrive. Send it again", for ever."""
+    login = {"client_id": "deploy", "token_url": "http://keycloak/t", "api_url": "http://deployer", "kid": "k", "key_file": str(tmp_path / "none.pem")}
+    api, _ = client(fault)
+    api.config["clients"]["deploy"], api.tokens, api.on_next = login, {}, lambda revision: True
+    if fault:
+        monkeypatch.setattr(auth, "assertion", lambda c: "signed")
+    world.broker.api = api
+    with pytest.raises(Refused, match=said) as refused:
+        deploy(world)
+    assert "didn't arrive" not in str(refused.value)
+    assert ("Send it again" in str(refused.value)) is ("503" in str(getattr(fault, "code", "")))
+    assert read(world, "deploy-unanswered")["requests"] == []
+
+
+def test_squadops_own_refusal_with_a_5xx_is_an_answer_and_any_other_isnt(world):
+    answer = world.service.answer
+    for told, waits in ((lambda *_: world.service.refuse(503, "host_unreadable", "docker doesn't answer", record_id="dpl_00000000000a"), 0),
+                        (lambda *_: (_ for _ in ()).throw(RefusedBySquadOps(502)), 1)):
+        world.service.answer = told
+        with pytest.raises(Refused, match="again with the same request id"):
+            deploy(world)
+        world.service.answer = answer
+        assert len(read(world, "deploy-unanswered")["requests"]) == waits
+
+
+def test_a_refusal_inside_the_answer_has_begun_nothing(world):
+    answer = world.service.answer
+    world.service.answer = lambda *call: {**answer(*call), "state": "refused", "said": "a check had ended already"}
+    with pytest.raises(Refused, match="SquadOps refused: a check had ended already"):
+        deploy(world)
+    assert read(world, "deploy-tracked") == [] and read(world, "deploy-unanswered")["requests"] == []
+
+
+def test_a_revision_that_is_verified_already_is_not_followed(world):
+    answer = world.service.answer
+    world.service.answer = lambda *call: {**answer(*call), "state": "verified"}
+    assert deploy(world)["state"] == "verified" and read(world, "deploy-tracked") == []
+
+
+# What one thing told must not silence.
+
+@pytest.mark.parametrize("later", ["failed", "waiting_for_verification", "not_matched"])
+def test_a_slow_step_told_as_overdue_silences_nothing_later(watched, later):
+    """The review of 2027-01-01: after the slow step, an overdue failure that held SquadOps's box was told to nobody."""
+    record = ended(watched, "running")
+    watched.service.overdue = True
+    assert [whom for _, whom, _ in watched.poll(3)] == [True]
+    watched.service.overdue = False
+    watched.service.records[record]["state"] = later
+    watched.poll(3)
+    watched.service.overdue = True
+    [(_, whom, text)] = watched.poll(3)
+    assert whom is True and "overdue" in text and later.replace("_", " ") in text.replace("\\", "")
+
+
+def test_an_overdue_record_of_somebody_elses_isnt_told_as_ours(watched):
+    ended(watched, "failed")
+    watched.poll()
+    watched.service.record("rollback", OLD, "squadops-cli")
+    watched.service.overdue = True
+    assert watched.poll(3) == []
+
+
+def test_a_refused_deploy_is_followed_until_squadops_gives_its_box_back(watched):
+    """The review of 2027-01-01: the runtime was away as the box was to be given back, and SquadOps calls that never overdue."""
+    record = ended(watched, "refused", "the model isn't loaded")
+    watched.service.holds = record
+    told = watched.poll(STILL_HELD + 3)
+    assert [whom for _, whom, _ in told] == ["lambert", True] and "still holds its box" in told[1][2]
+    watched.service.holds = None
+    assert watched.poll() == []
+    watched.service.calls.clear()
+    assert watched.poll(2) == [] and watched.service.calls == []
+
+
+def test_a_box_given_back_a_moment_after_the_refusal_is_no_news(watched):
+    record = ended(watched, "refused", "the model isn't loaded")
+    watched.service.holds = record
+    assert len(watched.poll(STILL_HELD - 1)) == 1
+    watched.service.holds = None
+    assert watched.poll(5) == []
+
+
+def test_half_an_hour_without_an_answer_is_counted_afresh_after_each_answer(watched):
+    ended(watched, "running")
+    for away in (True, False, True):
+        watched.away = away
+        assert watched.poll(1 if not away else UNREAD_DEPLOY - 1) == []
+
+
+# The program around it.
+
+@pytest.fixture
+def program(watched, monkeypatch, tmp_path):
+    """The watcher's own main(), with Buzz's command line and the clock replaced."""
+    config = {"watcher_auth_tag": "tag", "public_keys": {"owner": "the owner's key", "brett": "brett's key"}}
+    read_text = Path.read_text
+    monkeypatch.setattr(Path, "read_text", lambda self, *a, **k: {"buzz.key": "k", "campaign-broker.json": json.dumps(config)}.get(
+        self.name) or read_text(self, *a, **k))
+    watched.sent, watched.refuse_reads = [], 0
+
+    def call(request):
+        if request["command"] == "tracked":
+            return []
+        if watched.refuse_reads and request["command"] == "deploy-tracked":
+            watched.refuse_reads -= 1
+            raise Refused("the broker is away")
+        return watched.broker.handle("mother", request)
+
+    def buzz(command, **options):
+        if command[1:3] == ["messages", "send"]:
+            watched.sent.append((command, options["input"]))
+        return SimpleNamespace(returncode=0, stdout=json.dumps({"event_id": "e" * 64, "accepted": True}))
+    monkeypatch.setattr(watch, "call", call)
+    monkeypatch.setattr(watch, "publication_result", lambda command, out: {})
+    monkeypatch.setattr(watch.subprocess, "run", buzz)
+
+    def run(polls):
+        left = iter(range(polls - 1))
+
+        def sleep(_):
+            if next(left, None) is None:
+                raise StopIteration
+        monkeypatch.setattr(watch.time, "sleep", sleep)
+        monkeypatch.setattr("sys.argv", ["campaign-watch", "--state", str(tmp_path / "watch.sqlite3")])
+        with pytest.raises(StopIteration):
+            watch.main()
+        return watched.sent
+    watched.run = run
+    return watched
+
+
+def test_the_program_tells_a_finished_deploy_in_its_thread_and_wakes_brett(program):
+    record = ended(program, "waiting_for_verification")
+    [(command, text)] = program.run(3)
+    assert command[command.index("--channel") + 1] == CHANNEL and command[command.index("--reply-to") + 1] == THREAD
+    assert command[command.index("--mention") + 1] == "brett's key" and record in text
+
+
+def test_the_program_outlives_a_broker_that_is_away(program):
+    ended(program, "waiting_for_verification")
+    program.refuse_reads = 2
+    assert len(program.run(4)) == 1

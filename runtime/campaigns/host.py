@@ -47,7 +47,8 @@ class Window:
         result = self.run(["systemctl", "show", "nostromo@" + role, "-p", "ActiveState", "-p", "MainPID"],
                           capture_output=True, text=True, timeout=10)
         props = dict(line.split("=", 1) for line in result.stdout.splitlines() if "=" in line)
-        return not result.returncode and props.get("ActiveState") == "inactive" and props.get("MainPID") == "0"
+        # `failed` has ended as well: systemd gave up on it, and stopping it leaves it so. One between two tries is `activating`.
+        return not result.returncode and props.get("ActiveState") in {"inactive", "failed"} and props.get("MainPID") == "0"
 
     def open(self, expires_at):
         deadline = datetime.fromisoformat(expires_at.replace("Z", "+00:00")).timestamp()
