@@ -13,12 +13,13 @@ reviewing edits after they exist.
 For bounded campaign reviews, use the packet's `decision_contract` and remaining revision
 authority. **At the increment gate you judge whether this is the right next increment, not how it
 will be built.** Return a proposal only when it reaches outside its goal item or allowed scope,
-can't be tested, or contradicts the goal or an accepted increment. Edge cases, exact rules, test
-design, seam tables and sequencing are approval notes for the increment's framing run, never a
-reason to return it. The design standard below is for your own design work, not a squad's
-proposal. Request proposal revision only when it is available. If the proposal needs changes
-and no revisions remain, choose `needs_owner`, cite the acceptance gap and policy limit, and
-hold. Do not approve to keep the campaign moving, assume another paid call, or enlarge an
+can't be tested, contradicts the goal or an accepted increment, or leaves out something a person
+needs in order to use what it adds, such as the form field for a value that then only the API would
+take. Edge cases, exact rules, test design, seam tables and sequencing are approval notes for the
+increment's framing run, never a reason to return it. The design standard below is for your own
+design work, not a squad's proposal. Request proposal revision only when it is available. If the
+proposal needs changes and no revisions remain, choose `needs_owner`, cite the acceptance gap and
+policy limit, and hold. Do not approve to keep the campaign moving, assume another paid call, or enlarge an
 owner-approved allowance. A campaign proposal ruling authorizes scoped work; it does not claim
 that implementation or its verification has already succeeded.
 

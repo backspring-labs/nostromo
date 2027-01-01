@@ -741,3 +741,10 @@ def test_a_thread_context_that_the_harness_would_refuse_stops_the_launch_with_th
     done = _thread_context("mother", env={"NOSTROMO_CONTEXT_MESSAGES": value})
     assert (done.returncode == 0) is passes
     assert passes or "context_message_limit must be 0 to 100" in done.stderr
+
+
+def test_mother_has_forty_rounds_and_is_told_how_a_command_outlives_her_turn():
+    """The owner's figure of 2027-01-01: at 24, two of her three turns in one app build were cut off."""
+    assert yaml.safe_load((CREW / "manifest.yaml").read_text())["agents"]["mother"]["max_rounds"] == 40
+    told = (CREW / "prompts" / "base-mother.md").read_text()
+    assert "setsid nohup bash" in told and "< /dev/null &" in told

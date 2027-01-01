@@ -1108,9 +1108,9 @@ def test_the_increment_gate_returns_only_out_of_scope_untestable_or_contradictin
 def test_ripleys_design_standard_is_scoped_to_her_own_work():
     from pathlib import Path
     root = Path(__file__).resolve().parents[1]
-    persona = (root / "crew/personas/ripley.md").read_text()
+    persona = " ".join((root / "crew/personas/ripley.md").read_text().split())  # wherever its lines break
     assert "not the bar for a squad's campaign proposal" in persona
-    assert "never a\nreason to return it" in persona
+    assert "never a reason to return it" in persona
     assert "For your own design and code work." in (root / "crew/prompts/base-ripley.md").read_text()
 
 

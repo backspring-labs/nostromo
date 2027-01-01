@@ -5,6 +5,10 @@ items in order, and optionally how success is measured. The product's registry e
 (campaigns/projects/<project>.yaml) supplies everything else. A size preset sets the increments, the
 hours and the review allowance. The result is validated exactly as an approval would validate it,
 then returned with the readable card the owner will see.
+
+A ready-made campaign (campaigns/definitions/<name>.yaml) goes the same way. The owner's merge put its
+terms there, so nobody supplies a goal: the request names the file, and this adds the dates, the
+allowance and a name of its own.
 """
 import math
 import re
@@ -23,6 +27,8 @@ PRESETS = {"small": (3, 3), "medium": (6, 6), "large": (8, 8)}
 REVIEWS_PER_INCREMENT = 5
 # How long the owner has to approve a card before its cutoff starts to bite.
 APPROVAL_WINDOW_S = 24 * 3600
+# The calibration that takes the product's integrated commit, where others build the product from its PRD.
+SOURCE_PROFILE = "campaign-increment-source"
 DEFAULT_MEASUREMENT = ("its own tests pass on the product's runner, and everything accepted before it "
                        "still passes")
 
@@ -63,6 +69,21 @@ def entry(project):
     value = yaml.safe_load(path.read_text())
     if not isinstance(value, dict) or not value.get("project_id") or not value.get("allowed_scope"):
         raise Refused(f"{project}'s registry entry needs at least project_id and allowed_scope")
+    return value
+
+
+def ready_made(name):
+    """A ready-made campaign's file, by its name ('group-run-app-build')."""
+    folder = ROOT / "campaigns" / "definitions"
+    path = folder / f"{name}.yaml"
+    if not isinstance(name, str) or not re.fullmatch(r"[a-z0-9][a-z0-9-]{0,40}", name) or not path.is_file():
+        raise Refused("no ready-made campaign has that name; these exist: "
+                      + (", ".join(sorted(p.stem for p in folder.glob("*.yaml"))) or "none"))
+    import yaml
+    value = yaml.safe_load(path.read_text())
+    if not isinstance(value, dict):
+        raise Refused(f"{path.name} holds no definition")
+    exact(value, {"title", "project_id", "objective", "policy", "crew"})
     return value
 
 
@@ -178,10 +199,9 @@ def campaign_number(store, project_id):
 
 
 def draft(broker, args, now=None):
-    from .automation import MAX_ALLOWANCE_MICROUSD
-    from .review import price_basis, reservation_microusd
-    from .share import Share
     now = time.time() if now is None else now
+    if "definition" in args:
+        return draft_ready_made(broker, args, now)
     exact(args, {"project", "goal", "thread", "goals_commit"}, {"size", "hours"})
     identifier(args["thread"])
     registered = entry(args["project"])
@@ -217,12 +237,6 @@ def draft(broker, args, now=None):
     if type(hours) not in (int, float) or not 1 <= hours <= PRESETS["large"][1]:
         raise Refused(f"hours is between 1 and {PRESETS['large'][1]}")
     reviews = REVIEWS_PER_INCREMENT * increments + 1
-    # Enough for every review at the largest size, or the most that an allowance may be. Each review
-    # reserves for its own size, so a long campaign needs less than the first.
-    cap = min(math.ceil(reviews * reservation_microusd(now)), MAX_ALLOWANCE_MICROUSD)
-    not_after = now + APPROVAL_WINDOW_S + hours * 3600
-    name = free_name(broker.store, args["project"], now)
-    allowance = {"name": name, "cap_microusd": cap, "max_dispatches": reviews, "expires_at": iso(not_after + 3600)}
     statement = goal["statement"].strip().rstrip(".")
     if items:
         statement += ". In order: " + "; ".join(i.strip() for i in items[:increments])
@@ -234,35 +248,83 @@ def draft(broker, args, now=None):
                       **({"requirements": registered["requirements"]} if registered.get("requirements") else {}),
                       **({"work_class": registered["work_class"]} if registered.get("work_class") else {})},
         "policy": {**(registered.get("policy") or {}), "max_cycles": 2 * increments + 2,
-                   "max_elapsed_s": int(hours * 3600), "budget_tokens": 2000000 * increments},
-        "crew": {**(registered.get("crew") or {}), "paid_dispatches": reviews,
-                 "automation": {"budget": name, "not_after": iso(not_after)}},
+                   "max_elapsed_s": round(hours * 3600), "budget_tokens": 2000000 * increments},
+        "crew": {**(registered.get("crew") or {}), "paid_dispatches": reviews},
     }
-    approval = {"name": name, "definition": definition, "channel": campaigns_channel(), "thread": args["thread"]}
-    from .automation import Automation
+    return offered(broker, definition, args["project"], args["thread"], registered.get("display_name", registered["project_id"]),
+                   goal["title"].strip(), f"- **Goals:** from {shown(source['path'])} at {source['commit'][:7]}.",
+                   items[increments:], now)
+
+
+def draft_ready_made(broker, args, now):
+    """The same card for a campaign whose terms the owner has merged. Mother only names the file."""
+    exact(args, {"definition", "thread"})
+    identifier(args["thread"])
+    held = ready_made(args["definition"])
+    plain(held["title"], "the title", LIMITS["title"])
+    definition = {key: held[key] for key in ("project_id", "objective", "policy", "crew")}
+    crew, policy, objective = definition["crew"], definition["policy"], definition["objective"]
+    if not all(isinstance(part, dict) for part in (crew, policy, objective)):
+        raise Refused(f"{args['definition']}.yaml needs an objective, a policy and a crew block")
+    # The card's own words come from these, and a launch without the crew's reviews needs no allowance.
+    plain(objective.get("statement"), "the objective's statement", LIMITS["statement"])
+    plain(objective.get("measurement"), "the objective's measurement", LIMITS["measurement"])
+    exact(crew, {"paid_dispatches"}, {"require_dallas", "inference_mode"})
+    if type(crew["paid_dispatches"]) is not int or crew["paid_dispatches"] < 1:
+        raise Refused("a campaign on a card has at least one review")
+    for field in ("max_elapsed_s", "max_cycles", "budget_tokens"):
+        if type(policy.get(field)) is not int or policy[field] < 1:
+            raise Refused(f"policy.{field} needs a positive bound")
+    # One that starts from the product's own code needs what earlier campaigns added to it, as in draft().
+    pending = unmerged_work(broker, definition["project_id"]) if policy.get("calibration_profile") == SOURCE_PROFILE else []
+    if pending:
+        raise Refused(f"{definition['project_id']} doesn't have earlier campaign work yet. {'; '.join(pending)}. "
+                      "Tell the owner it has to be in the product, and synced, before this campaign is launched.")
+    source = (f"- **Terms:** campaigns/definitions/{args['definition']}.yaml. At most {policy['max_cycles']} cycles and "
+              f"{policy['budget_tokens']:,} tokens of the squad's model.")
+    return offered(broker, definition, args["definition"], args["thread"], shown(definition["project_id"]), held["title"].strip(),
+                   source, [], now)
+
+
+def offered(broker, definition, label, thread, product, title, source, left_out, now):
+    """What the owner is offered: the definition with its dates and a name of its own, its allowance, and
+    the card. Checked as an approval would check it, and nothing is stored."""
+    from .automation import MAX_ALLOWANCE_MICROUSD, Automation
+    from .review import price_basis, reservation_microusd
+    from .share import Share
+    reviews, hours = definition["crew"]["paid_dispatches"], definition["policy"]["max_elapsed_s"] / 3600
+    # Enough for every review at the largest size, or the most that an allowance may be. Each review
+    # reserves for its own size, so a long campaign needs less than the first.
+    cap = min(math.ceil(reviews * reservation_microusd(now)), MAX_ALLOWANCE_MICROUSD)
+    not_after = now + APPROVAL_WINDOW_S + hours * 3600
+    name = free_name(broker.store, label, now)
+    allowance = {"name": name, "cap_microusd": cap, "max_dispatches": reviews, "expires_at": iso(not_after + 3600)}
+    definition = {**definition, "crew": {**definition["crew"], "automation": {"budget": name, "not_after": iso(not_after)}}}
+    approval = {"name": name, "definition": definition, "channel": campaigns_channel(), "thread": thread}
     Automation(broker, now=now).validate_allowance(allowance)
     broker.check_definition(approval, allowance=allowance)
     # SquadOps's own check too, so that the owner is never shown a card that can't be launched.
     broker.squadops_check(name, definition)
     # Nor one that this month's money can't start.
     paid = Share(broker.store.db, now).admits(reviews)
-    card = render_card(registered, approval, allowance, campaign_number(broker.store, registered["project_id"]),
-                       goal["title"].strip(), hours, items[increments:], source,
+    card = render_card(product, approval, allowance, campaign_number(broker.store, definition["project_id"]),
+                       title, hours, left_out, source,
                        covered=cap // reservation_microusd(now), doubled=bool(price_basis(now)), paid=paid)
     return {"card": card, "approval": approval, "allowance": allowance}
 
 
-def render_card(registered, approval, allowance, number, title, hours, left_out, source, covered, doubled, paid):
+def render_card(product, approval, allowance, number, title, hours, left_out, source, covered, doubled, paid):
     """The proposal the owner reads and approves. A pure function of what it describes, so that
     approval-by-reply can re-render it and check the signed card says exactly this. `covered` is how many
     reviews the allowance pays for if each has the largest size, `paid` how many this month's money for
-    Campaigns does, and `doubled` whether each reserves twice its price."""
+    Campaigns does, `doubled` whether each reserves twice its price, and `source` the line that says where
+    the goals or the terms come from."""
     objective = approval["definition"]["objective"]
     cutoff = datetime.strptime(approval["definition"]["crew"]["automation"]["not_after"],
                                "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc).timestamp()
     increments = objective["target_accepted_increments"]
     # The terms first, before any text the crew wrote, and that text escaped.
-    lines = [f"**{registered.get('display_name', registered['project_id'])} campaign {number}: {shown(title.rstrip('.'))}**",
+    lines = [f"**{product} campaign {number}: {shown(title.rstrip('.'))}**",
              "",
              f"- **Reviews:** at most {allowance['max_dispatches']} reviews, from a "
              f"${allowance['cap_microusd'] / 1e6:.2f} allowance. Ripley rules each gate and Dallas checks each ruling."
@@ -273,7 +335,7 @@ def render_card(registered, approval, allowance, number, title, hours, left_out,
                 "than what is held for it. If the money runs out, no more reviews are made and the campaign stops for you."]
                if paid < min(covered, allowance["max_dispatches"]) else []),
              f"- **Scope:** {shown(', '.join(objective['allowed_scope']))}.",
-             f"- **Goals:** from {shown(source['path'])} at {source['commit'][:7]}.",
+             source,
              f"- **Time:** runs for up to {hours:g} hours once started. Approve it by {et(cutoff - hours * 3600)}.",
              f"- **Increments:** up to {increments}.",
              f"- **Accepted when:** {shown(objective['measurement'].rstrip('.'))}.",

@@ -141,7 +141,8 @@ never notified. Hold only on what you name, and send it to the owner with the me
 ## Design discipline
 
 For your own design and code work. A squad's campaign proposal is judged by the increment-gate rule
-in your persona: the right next work and in scope, with how to build it left to approval notes.
+in your persona: the right next work, in scope and usable by a person, with how to build it left to
+approval notes.
 
 - **Ground the design in repository state, not in memory of it.** Read the actual files. A design
   built on what the code used to do is an expensive edit waiting to happen.

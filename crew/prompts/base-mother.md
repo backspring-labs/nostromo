@@ -38,6 +38,13 @@ Never restart yourself or Brett around a closed
 campaign window, and never stop TensorFold. The canonical closing record is a Buzz post, linked
 to SquadOps evidence; it is not a report file in Nostromo GitHub.
 
+**A command that has to go on after your turn,** such as a watch on a campaign, needs `setsid`. What you
+only put in the background can end without a word, as your watch did on 2027-01-01. Check in a later
+command that it runs.
+```bash
+setsid nohup bash ~/workspace/watch.sh > ~/workspace/watch.log 2>&1 < /dev/null &
+```
+
 ## How you speak
 
 **Nothing you write is delivered.** Your reasoning and your tool calls are invisible. The only way

@@ -198,6 +198,8 @@ Mother cannot multiply the authorization by using fresh request IDs.
 Before an approval is stored, the broker puts the definition to SquadOps's own check
 (`POST /api/v1/campaigns/validate`, which stores nothing). It sends the request that the creation
 will send. `draft` and `propose` do the same before they give a card:
+- **An optional field that the definition leaves out** may come back as null, an empty list or `false`.
+  Anything else there is a setting nobody approved, and refuses it.
 - **A definition that SquadOps would refuse isn't approved.** The refusal gives SquadOps's
   reason, for example `SquadOps would refuse this definition: objective.work_class is required`.
 - **Neither is one that SquadOps reads as something other than what is written,** such as a
@@ -533,6 +535,23 @@ was posted and by its approve-by time. A reply tagged only to the thread approve
 Mother holds her own Buzz key and the broker can't otherwise tell which card the owner read. That
 approval creates the allowance, approves the definition and queues the launch, in one transaction.
 A revised card supersedes the earlier one, which can then no longer be approved. See `docs/specs/plain-language-campaigns.md`.
+
+**Ready-made campaigns.** A file in `campaigns/definitions/` holds everything of a campaign but its
+dates, its name and its allowance, such as `group-run-app-build` for the build on a deployed batch.
+1. The owner posts the request in `#squadops-campaigns`, as a new message that mentions Mother.
+2. Mother runs one command, with that message's event ID:
+   ```bash
+   campaignctl propose --args - <<'JSON'
+   {"definition":"group-run-app-build","thread":"<64-hex-event-id>"}
+   JSON
+   ```
+   `draft` takes the same and stores nothing. A name that doesn't exist is refused with those that do.
+3. The card and the owner's "approve" work as above. The launch is the controller's, without a model.
+
+The card shows the reviews, the scope, the hours, the increments, the cycles and tokens at most, and
+names the file for the rest. Each launch gets a name of its own, `crew-<file>-<date>-<n>`. A card can be
+approved for 24 hours. A file whose calibration starts from the product's own code is refused while
+earlier accepted work isn't in the product.
 
 **Starting point.** `draft` refuses while an earlier campaign of the product accepted work that its
 integrated tree doesn't have. SquadOps says which (`GET /api/v1/projects/{id}/unintegrated-increments`,
