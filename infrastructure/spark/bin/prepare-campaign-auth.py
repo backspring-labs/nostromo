@@ -392,9 +392,12 @@ def main():
         return prepare(args, staging)
     config = {"api_url": args.api, "clients": {principal: credentials(args, staging, principal, CLIENTS[principal][0])
                                                for principal in (CAMPAIGN if args.remove_operator else CLIENTS)}}
-    missing = [c["key_file"] for c in config["clients"].values() if not Path(c["key_file"]).exists()]
+    missing = {principal: c["key_file"] for principal, c in config["clients"].items() if not Path(c["key_file"]).exists()}
     if missing:
-        raise SystemExit("no staged signing key: " + ", ".join(missing) + ". To copy the broker's back: docs/runbooks/campaign-control.md")
+        new = ("" if set(missing) <= set(CAMPAIGN) else
+               " The two for deployments are made by the first preparation with --channels: until then there is nothing to copy for them.")
+        raise SystemExit("no staged signing key: " + ", ".join(missing.values()) +
+                         ". To copy the broker's back: docs/runbooks/campaign-control.md." + new)
     wrong, say = [], evidence if args.remove_operator else log
     try:
         if args.remove_operator:

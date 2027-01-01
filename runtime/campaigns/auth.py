@@ -12,7 +12,7 @@ import urllib.request
 import uuid
 from pathlib import Path
 
-from .core import Refused, RefusedBySquadOps, canonical
+from .core import NotSent, Refused, RefusedBySquadOps, canonical
 
 
 def b64(raw):
@@ -26,12 +26,12 @@ def assertion(client, now=None):
               "iat": now, "exp": now + 60, "jti": str(uuid.uuid4())}
     message = (header + "." + b64(canonical(claims).encode())).encode()
     key = Path(client["key_file"])
-    if key.is_symlink() or key.stat().st_mode & 0o077:
-        raise Refused("client signing key must be an owner-only regular file")
+    if key.is_symlink() or not key.is_file() or key.stat().st_mode & 0o077:
+        raise NotSent("client signing key must be an owner-only regular file")
     result = subprocess.run(["openssl", "dgst", "-sha256", "-sign", str(key)],
                             input=message, capture_output=True, timeout=10)
     if result.returncode:
-        raise Refused("client assertion signing failed")
+        raise NotSent("client assertion signing failed")
     return message.decode() + "." + b64(result.stdout)
 
 
@@ -148,8 +148,8 @@ class API:
             if (error.code in {502, 503, 504} if isinstance(error, urllib.error.HTTPError)
                     else isinstance(error, (OSError, http.client.HTTPException))):
                 from .core import SIGN_IN_AWAY
-                raise Refused(SIGN_IN_AWAY) from None
-            raise Refused("service authentication failed; ask the owner to check provisioning") from None
+                raise NotSent(SIGN_IN_AWAY) from None
+            raise NotSent("service authentication failed; ask the owner to check provisioning") from None
 
     def __call__(self, principal, method, path, body, *, query=None):
         raw = self.request(principal, method, path, body, query=query)
