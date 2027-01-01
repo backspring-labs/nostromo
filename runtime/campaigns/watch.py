@@ -355,9 +355,18 @@ def deploy_notice(item, record, current):
     """
     from .drafting import shown
     what, state, short = item["action"], record["state"], f"`{item['revision'][:9]}`"
-    if state in {"verified", "refused"}:
+    if state == "verified":
         return None
-    why = f" {shown(str(record.get('said') or ''))[:400]}".rstrip()
+    said = shown(str(record.get("said") or ""))[:400].rstrip(". ")
+    why = f" {said}." if said else ""
+    if state == "refused":
+        # By a check that SquadOps makes after it has answered, such as the one for the models a revision needs.
+        told = f"**SquadOps {what} refused:** {short}.{why} Nothing in service changed"
+        if what == "rollback":  # Today SquadOps refuses one only in its answer, which Mother reads herself.
+            return state, (f"{told}, so what it was to replace still stands. Brett, tell Mother: another one is hers to ask for. "
+                           "Next: Brett."), "brett"
+        return state, (f"{told}, so there is nothing to roll back. `campaignctl deploy-record`, record `{item['record']}`, has the "
+                       "details. Next: Parker, who asked for it."), False
     if state == "interrupted" or state == "failed" and what == "rollback":
         return state, f"@jladd **SquadOps {what} {state}:** {short}.{why} Recovering from that is yours. Next: you.", True
     if current.get("recovery_overdue") and current.get("act_on") == item["record"]:
@@ -455,28 +464,45 @@ class Watcher:
         self.refresh_canvas(tracked, packets, names)
 
     def tell_deploy(self):
-        """The deployment the crew asked for last: each thing about it is told once, in the thread of its request."""
+        """Each thing about a deployment the crew asked for is told once, in the thread of its request.
+
+        Two are followed: the newest that isn't over, and the one that SquadOps says waits for somebody, should that be
+        another.
+        """
+        followed = []
         for item in self.rpc({"command": "deploy-tracked", "args": {}}):
-            key = "deploy:" + item["record"]
-            row = self.db.execute("SELECT value FROM watcher_meta WHERE key=?", (key,)).fetchone()
+            row = self.db.execute("SELECT value FROM watcher_meta WHERE key=?", ("deploy:" + item["record"],)).fetchone()
             was = json.loads(row[0]) if row else {"told": [], "unread": 0}
-            if was.get("over"):
+            if was.get("over") == "verified":
+                break  # Whatever came before it is settled.
+            if not was.get("over"):
+                followed.append((item, was))
+        if not followed:
+            return
+        try:
+            current = self.rpc({"command": "deploy-current", "args": {}})
+        except Exception:
+            current = None
+        for item, was in followed:
+            if item is not followed[0][0] and (current is None or item["record"] != current.get("act_on")):
                 continue
             try:
-                record = self.rpc({"command": "deploy-record", "args": {"record": item["record"]}})
-                current = self.rpc({"command": "deploy-current", "args": {}})
+                record = current and self.rpc({"command": "deploy-record", "args": {"record": item["record"]}})
             except Exception:
+                record = None
+            if record is None:
                 was["unread"] += 1
                 if was["unread"] == UNREAD_DEPLOY:
                     self.publish(item, f"@jladd **SquadOps {item['action']} unread:** I couldn't read how `{item['revision'][:9]}` is "
                                        f"doing for {UNREAD_DEPLOY} minutes, so nothing is assumed. Next: you.", True)
             else:
-                was["unread"], was["over"] = 0, record["state"] == "verified"
+                was["unread"], was["over"] = 0, record["state"] if record["state"] in {"verified", "refused"} else None
                 told = deploy_notice(item, record, current)
                 if told and told[0] not in was["told"]:
                     self.publish(item, told[1], told[2])
                     was["told"].append(told[0])
-            self.db.execute("INSERT OR REPLACE INTO watcher_meta VALUES(?,?)", (key, json.dumps(was)))
+            # Only now, so that what couldn't be posted is told at the next poll.
+            self.db.execute("INSERT OR REPLACE INTO watcher_meta VALUES(?,?)", ("deploy:" + item["record"], json.dumps(was)))
             self.db.commit()
 
     def known(self, tracked, packets):

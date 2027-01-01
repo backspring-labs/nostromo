@@ -236,14 +236,18 @@ broker, and no role gets Docker access. **It is off until the owner has made its
 - **The owner authorizes each revision first,** in SquadOps: `squadops deploys authorize deploy <revision> --hours 8`
   shows what it changes, and `--apply` gives the word. A rollback needs none, unless it restores a backup. Then the
   refusal names the backup, and the owner authorizes that.
-- **The crew deploys only what SquadOps's `next` holds.** The broker asks GitHub, and without an answer deploys nothing.
+- **The crew deploys only what SquadOps's `next` holds.** The broker asks GitHub before every request it sends, also one
+  that is sent again, and without an answer deploys nothing.
 - **Each of the three acts is signed.** `--explain` prints the line to post, in the thread of the work. Then the same
   command goes with `--decision EVENT_ID`. Every act has its own `--request-id`.
 - **If the answer gets lost, send it again with the same `--request-id`.** SquadOps takes that as the same request. After
-  a refusal, a new attempt needs a new one.
+  a refusal, a new attempt needs a new one. If `next` no longer holds the commit, sending it again is refused, and
+  `deploy-current` shows whether the first request arrived.
 - **A deploy takes a while, and nobody waits for it.** The campaign watcher posts in the thread when it has finished or
   failed, and wakes Brett. It signs with Mother's key, and a harness ignores what its own role posts, so Brett is the one
   who tells Mother of a failure.
+- **SquadOps may refuse a deploy after it has answered,** for example because a model is missing. The watcher posts the
+  reason once. Nothing in service has changed, so nothing is rolled back.
 - **The owner is called** when a rollback fails, when the deploy service itself was interrupted, when SquadOps says that
   something is overdue, and when nothing could be read for half an hour.
 - **SquadOps starts no Campaign until a verification reads `matched`.**

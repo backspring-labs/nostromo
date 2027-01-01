@@ -7,6 +7,7 @@ only what it can't know: which role may ask for what, that the crew deploys `nex
 import json
 import re
 import time
+from datetime import datetime
 
 from .core import Refused, RefusedBySquadOps, SIGN_IN_AWAY, canonical, digest, exact, identifier
 
@@ -56,9 +57,10 @@ class Deploys:
 
     def handle(self, caller, command, args, request):
         if command == "deploy-tracked":
-            # The one the crew asked for last, for the watcher. Whatever came before it, somebody has acted on.
+            # For the watcher: what the crew asked for, newest first as SquadOps took it. An answer that comes late,
+            # to a request sent again, puts nothing old in front of what came after it.
             exact(args, set())
-            return [dict(row) for row in self.db.execute("SELECT * FROM deploys ORDER BY asked DESC LIMIT 1")]
+            return [dict(row) for row in self.db.execute("SELECT * FROM deploys ORDER BY asked DESC")]
         if not {"deploy", "verify"} <= set(self.b.policy.get("clients", {})):
             raise Refused("the crew can't deploy SquadOps yet: the owner has to create its two logins first")
         if command == "deploy-current":
@@ -97,9 +99,12 @@ class Deploys:
             event = request.get("decision_event")
             self.b.verify_event(event, caller, "squadops-deploy", {"command": command, "args": args, "request_id": rid})
             place = self.place(event)
-            # SquadOps takes main as well. What the crew deploys is `next` only, whoever authorized it.
-            if command == "deploy-request" and not self.b.api.on_next(args["revision"]):
-                raise Refused("SquadOps's branch `next` doesn't hold this commit, and the crew deploys nothing else")
+        # SquadOps takes main as well. What the crew deploys is `next` only, whoever authorized it. A request sent again
+        # is asked too: the first one may never have arrived, and the commit may have left `next` since.
+        if command == "deploy-request" and not self.b.api.on_next(args["revision"]):
+            raise Refused("SquadOps's branch `next` doesn't hold this commit, and the crew deploys nothing else"
+                          + (". The first request may have arrived all the same: read deploy-current" if old else ""))
+        if not old:
             self.db.execute("INSERT INTO receipts VALUES(?,?,?,?,?,?)",
                             (rid, caller, fingerprint, "pending", canonical(place), time.time()))
             self.b.store.save()
@@ -113,11 +118,12 @@ class Deploys:
             if str(error) == SIGN_IN_AWAY:
                 raise Refused(f"{error}. Send it again with the same request id") from None
             raise Refused(f"SquadOps's answer didn't arrive. {SAFE_TO_REPEAT}") from None
-        if record["state"] == "refused":  # the answer to a request sent again, when the first one was refused
+        if record["state"] == "refused":  # by a check that had ended before the answer was written
             self.refuse(rid, "SquadOps refused: " + str(record["said"]))
         if command != "deploy-verify" and record["state"] != "verified":
             self.db.execute("INSERT OR REPLACE INTO deploys VALUES(?,?,?,?,?,?)",
-                            (record["record"], ACTIONS[command], record["revision"], *place, time.time()))
+                            (record["record"], ACTIONS[command], record["revision"], *place,
+                             datetime.fromisoformat(record["requested_at"]).timestamp()))
         self.db.execute("UPDATE receipts SET state='done', result=? WHERE id=?", (canonical(record), rid))
         self.b.store.save()
         return {"replayed": False, "result": record}
