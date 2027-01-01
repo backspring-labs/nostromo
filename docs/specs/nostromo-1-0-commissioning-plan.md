@@ -1,11 +1,12 @@
 # Nostromo 1.0 commissioning plan: the crew takes over SquadOps engineering at 3.0
 
-**Status: ADOPTED, revision 8, 2026-12-31.** Revision 3 incorporated the owner's amendments of
+**Status: ADOPTED, revision 9, 2026-12-31.** Revision 3 incorporated the owner's amendments of
 2026-12-10; revision 4 adds the governance amendment (D-N18, D-N19); revision 5 writes down the owner's
 seven rulings of 2026-12-25 (D-N22, §9.3); revision 6 amends §2.6 where SquadOps's approved change control
 differs (D-N23, §9.4), adopted by the merge of its pull request (#123); revision 7 follows the Claude
 credits to where they were linked, and puts Ripley and Parker on them, with Dallas on GPT-5.6 Sol (D-N24, §9.5); revision 8 makes a batch cheaper: Dallas on GPT-6.2 Sol, and
-Ripley and Parker sharing the credits (D-N25, §9.6), adopted by the merge of its pull request. The owner
+Ripley and Parker sharing the credits (D-N25, §9.6), adopted by the merge of its pull request; revision 9 puts Lambert
+on the local model, as SquadOps's release and deployment engineer (D-N26, §9.7), adopted the same way. The owner
 reviewed revision 2: "Approve the plan subject to the amendments below, including the proposed
 activation of Lambert and use of the Claude Max API credits ... Proceed with plan adoption following
 these amendments."
@@ -63,6 +64,7 @@ It is not measured by the size or the capability of the crew.
   - 6 (2026-12-27): §2.6 follows SquadOps's approved change control for squad-ops (D-N23).
   - 7 (2026-12-28): the Claude credits as they are linked, Ripley and Parker on them, and Dallas on GPT-5.6 Sol (D-N24).
   - 8 (2026-12-31): Dallas on GPT-6.2 Sol, the one-hour cache, and Ripley and Parker sharing the credits (D-N25).
+  - 9 (2026-12-31): Lambert on the local model, for SquadOps's releases and deployments (D-N26).
 - **What it reads:**
   - the Platform Spec, the Bootstrap Plan and the Operating Model;
   - the manifests in `crew/`, the campaign broker and the runtime;
@@ -119,8 +121,7 @@ It is not measured by the size or the capability of the crew.
   new recorded attempt.
 - After graduation, Claude Code sessions are specialists (§8.2).
 - **The objective is to remove dependence on human-directed Claude development sessions, not to
-  remove Anthropic models.** Ripley, Parker and Lambert on Claude are consistent with
-  it.
+  remove Anthropic models.** Ripley and Parker on Claude are consistent with it.
 
 **What the claim is not.**
 - **Not a transfer of owner authority.** These stay the owner's:
@@ -199,13 +200,13 @@ row.
 | 4 | Campaign-to-framework feedback loop | Partial: manual | J | 12, 23 | Exercise D |
 | 5 | Role-bounded implementation, verification, review | Partial | J | 17 | Ladder rung 1 |
 | 6 | Structural governance, merge delegation, release governance | Designed, not built; defaults unenforced | J | 17, 19 | Ladder rung 1 (structural); graduation (executor) |
-| 7 | SquadOps deploy and rollback interfaces | Read only | S then J | 3, 13, 18 | Rung 4 and B |
+| 7 | SquadOps deploy and rollback interfaces | Partial: SquadOps's route is in service, and the crew can only read | S then J | 3, 13, 18 | Rung 4 and B |
 | 8 | Spark coordination and counted-window isolation | Partial (#1, squad-ops #3541) | J | 4, 22 | Exercise C |
 | 9 | Restart recovery and context continuity | Partial | N | 14, 20, 24 | Exercise B |
 | 10 | Budgets, admission and economic sustainability | Partial | N | 21, 22 | Exercise B; graduation |
 | 11 | Institutional learning and knowledge retention | Partial: thin | N | 2.11 §12 | Graduation |
 | 12 | Release preparation | Missing | N | 19 | A 2.11.x candidate |
-| — | Lambert's activation (§2.14) | Approved, after validation | N | 19, 25 | **Nothing.** Graduation must not depend on it. |
+| — | Lambert's activation (§2.14) | Approved, on the local model (D-N26) | N | 19, 25 | **Nothing.** Graduation must not depend on it. |
 
 ### 2.1 Durable engineering work-item state: Designed, not built (D-N2)
 
@@ -601,23 +602,37 @@ The owner sets the bounds at graduation.
 
 **Nostromo's own deployment remains an owner-authorized operation** (D-N9).
 
-### 2.7 SquadOps deploy and rollback interfaces: missing beyond reads
+### 2.7 SquadOps deploy and rollback interfaces: Partial, the crew's commands are missing
 
 - **What exists.**
   - The crew can read which revision is live (`campaignctl squadops-deploy`).
-  - On SquadOps's side, deploy is a shell script, and no framework rollback is documented (row 13).
+  - **SquadOps's deploy service is in service on the Spark since 2026-12-27.** Its design is accepted
+    (`sips/accepted/SIP-0119-Deploy-Route.md` in squad-ops). A lane made its demonstration that day, with a failed
+    deploy, a rollback and a recovery (squad-ops #3532). On 2026-12-30 it put batch 2 in service from the branch
+    `next`, authorized by the owner and verified by a second identity (squad-ops #3924).
   - Nostromo's own deploy and rollback are built (`nostromo-release.py`).
 - **1.0 work.**
-  - **S:** 2.11 §6's route (squad-ops #3532), designed at the gap assessment and built after 2.11.0.
-  - **J:** broker commands on that route. The design is `sips/proposed/SIP-Deploy-Route.md` on
-    squad-ops main. It is for the gate, and nothing is written against it before then.
+  - **S:** delivered, as above.
+  - **J:** the broker's commands on that route (#128), and the crew's own demonstration. Both are missing.
     - **Two new broker clients,** never one of the three Campaign clients:
       - `deployer` (`deploys:read`, `deploys:execute`);
       - `deploy-verifier` (`deploys:read`, `deploys:verify`).
     - **The broker binds each client to distinct callers.**
-      - Parker requests a deploy, and Mother a rollback to the known-good revision.
-      - Dallas requests the verification.
+      - Lambert requests a deploy, and Mother a rollback to the known-good revision.
+      - Brett requests the verification (D-N26), and reports what came back. SquadOps's service takes the readings
+        and says `matched` or `not_matched`, so no judgement is needed, and no paid turn.
+      - **A rollback is verified in the same way.** Until it reads `matched`, SquadOps's service keeps the box, and
+        no Campaign starts.
       - So "verified by another identity" holds at the role level, not only at the client level.
+      - **Until Lambert is active, and if she can't be, Parker requests the deploy** (D-N26). One role can at a
+        time, never both, and a reviewed pull request changes which. So exercise B doesn't wait for her.
+    - **The crew deploys only from `next`:** a revision that is authorized (§2.6) and on that branch, whoever asks,
+      Parker included. SquadOps's service takes `main` as well, so the broker itself refuses a revision that only
+      `main` holds. A rollback keeps its own rule, and returns to a verified revision.
+    - **A model only asks.** SquadOps's service does the build, the checks and the deploy by its own program, and none
+      of it in a crew account.
+    - **When a deploy, a verification or a rollback ends, a program tells whoever acts next.** The local roles can't
+      wait for one: their turns are bounded, and nothing wakes them.
     - **Each request** carries a signed decision bound to the commit, and a receipt.
     - **No crew client holds `box:operate`.** The deploy service's own client takes the lease.
   - **Rung 3's deploy is the one lane-assisted training rung,** recorded as planned assistance.
@@ -704,14 +719,13 @@ The owner sets the bounds at graduation.
 | Parker (Claude Sonnet 5.6) | 0 | up to 45 | — |
 | Ripley (Claude Opus 5.6) | 0 | up to 75 | — |
 | Dallas (GPT-6.2 Sol) | 25 | — | — |
-| Lambert | set when she is activated | set when she is activated | — |
+| Lambert (the local model) | 0 | — | — |
 | Ash (ChatGPT Plus) | 20 | — | — |
 | **Total** | **45 of 150** | **100, shared** | The Max plan, which the owner holds anyway |
 
 - **The $105 under the ceiling is contingency, not available spending.**
 - **Ripley and Parker are paid from the credits since 2026-12-28** (D-N24), each with a workspace of their
-  own and under the ledger. The credits are a condition of no release (D-N22). Lambert isn't activated
-  before they are validated (§2.14).
+  own and under the ledger. The credits are a condition of no release (D-N22).
 - **The checks of Campaigns stay on the models and keys they had** (`runtime/campaigns/review.py`): Ripley's
   at OpenAI, so up to $6 of Ripley's $25 is cash, and Dallas's at Anthropic, so up to $6 of Dallas's comes
   from the credits. The totals above hold either way.
@@ -723,8 +737,8 @@ The owner sets the bounds at graduation.
   bought for Parker) stays inside the ceiling and needs the owner's explicit authorization.
 - **Parker's amount is $45 since 2026-12-31** (D-N25). It replaces D-N14, which kept $70 until Lambert had been
   active for a billing cycle.
-- **Once Lambert is active, a reallocation** needs evidence of her accepted outcomes, the review burden and
-  actual throughput.
+- **Lambert gets no paid allocation** (D-N26). The owner considers one only after she has been qualified on real
+  batches, on evidence of her accepted outcomes, the review burden and actual throughput.
 
 **Admission and reservation, before the work, not a threshold after it.** An after-the-fact
 threshold is insufficient. The crew gets one budget ledger, reusing the broker's existing
@@ -742,7 +756,7 @@ refunds it (`runtime/campaigns/review.py`).
   analysis** (Ripley and Dallas), as review allowances do today.
 - **Priority: protected capacity first.**
   - **Dallas's remaining allocation is preserved before any further Lambert work is admitted.**
-    Lambert can never draw credit reserved for Dallas.
+    Her own turns and her deployments cost nothing, but each of her changes to code needs paid reviews.
   - **Ripley's capacity for gate rulings and closing analyses is preserved before discretionary
     planning or architecture work is admitted.**
 - **It tracks:**
@@ -890,7 +904,7 @@ economics show one is necessary.
   - **Dallas** reviews independently.
   - **The owner** keeps SIP promotion (step 5), the tag (step 6) and the public release.
 - **After Lambert's activation:** the mechanics move from Parker to Lambert. Every other assignment
-  stays.
+  stays. She also requests SquadOps's deploys (§2.7).
 - **No merge while a release is open:** it is one of the delegation's conditions.
 - **Nostromo's own releases (D-N20)** follow [the release roadmap](nostromo-release-roadmap.md), with
   version tags and a changelog from 0.1. 0.1 to 0.9 each name capability shown against acceptance
@@ -984,15 +998,14 @@ recorded verbatim, with its provenance, in
   reservations total $17.59, which is not a provider bill. Provider-billed cost and a representative
   throughput need an observation window and a reconciliation first.
 
-### 2.14 Lambert's activation, and the Claude Max credits (D-N10 superseded; D-N11 to D-N14, D-N24)
+### 2.14 Lambert's activation, and the Claude Max credits (D-N10 superseded; D-N11 to D-N14, D-N24, D-N26)
 
 **Why it is proposed.**
-- Lambert takes release engineering and bounded engineering, funded by credits the owner's Max plan
-  already includes.
-- She doesn't displace Brett. She complements Brett's local execution, and isn't given work only
-  because her credits are available.
-- **Graduation doesn't depend on her.** A third-party subscription benefit is a means, not a
-  prerequisite, and D-N4 is the fallback.
+- Lambert takes SquadOps's release engineering and its authorized deployments, on the local model that Mother and
+  Brett already use (D-N26). Her own turns cost nothing, and no new infrastructure is needed.
+- **Development and deployment come apart:** Parker develops, Lambert deploys, Brett verifies.
+- **Graduation doesn't depend on her.** Parker is the fallback, for the release mechanics (D-N4) and for
+  requesting a deploy (§2.7).
 
 **What the credits are** (Anthropic's documentation, read 2026-12-10):
 - **Amount:** $100 each billing cycle, into **one linked Console organization**. The link is
@@ -1021,8 +1034,7 @@ Dallas had run in since September, and only Anthropic's support can change a lin
   - `nostromo-ripley`, at $75 (D-N25; $25 until 2026-12-31);
   - `nostromo-parker`, at $45 (D-N25; $70 until 2026-12-31);
   - `nostromo-dallas`, for Dallas's checks of Campaigns, at $6 once Dallas's other work has moved;
-  - `nostromo-lambert`, not made. D-N11's $75 no longer fits. What pays for her, and how much, is decided
-    when she is activated.
+  - none for Lambert (D-N26).
 
 **Validation.** What remains of revision 2's five probes:
 1. **The promotional balance falls** after a turn of Ripley's, and the usage is attributed to
@@ -1031,37 +1043,50 @@ Dallas had run in since September, and only Anthropic's support can change a lin
 2. **The limits.** `budget-watch` recognizes the documented refusals for a workspace's limit, for the
    organization's and for a balance that is too low.
 3. **The effective model** in the spend record is `claude-opus-5-6` for Ripley and `claude-sonnet-5-6` for
-   Parker. **Open** until their first turns. Lambert's is read when she is activated.
+   Parker. **Open** until their first turns.
 
-**Lambert's activation (D-N12), approved after validation.**
+**Lambert's activation (D-N12, as amended by D-N26).**
 - **She needs all of these:**
-  - successful credit validation;
   - squad-ops `main` structurally protected (§2.6);
-  - role isolation (her own account, key, workspace, App and branch namespace, verified by the
+  - role isolation (her own account, key for the local model, App and branch namespace, verified by the
     isolation checks);
-  - **her effective permissions verified** by paired probes: her own namespace allowed, `main`
-    refused, another role's namespace refused, a guarded path refused.
-- **Her role: release engineer and bounded engineer.**
-  - Release engineering, CI, dependency maintenance, tests, documentation, and bounded
-    implementation on a Task Card.
-  - She stays subordinate to the existing leadership: Parker remains the primary implementation
-    engineer.
+  - **her effective permissions verified** by paired probes: her own namespace allowed; a push to `main` or `next`,
+    another role's namespace, a guarded path and a merge refused; and, at the broker, authorizing a deployment and
+    verifying one refused;
+  - **the constitution amended by the owner,** in the pull request that activates her (`instructions.md`). It wins over
+    a persona, and today it gives her bounded engineering and no deployment, and names only Mother and Brett as
+    roles on local inference alone;
+  - **the same treatment as Mother and Brett in a counted Campaign.** Today the broker stops those two, by name, and
+    starts them again afterwards (`runtime/campaigns/host.py`, `install-campaign-control.sh`), so she is added there.
+    If the owner settles for not engaging the crew instead (#1), that goes for all three.
+- **She needs no credit validation,** and #122 no longer comes first.
+- **Requesting a deploy comes with the broker's command** (#128). Her release engineering doesn't wait for it.
+- **Her role: SquadOps's release and deployment engineer.**
+  - The build and release mechanics (§2.12), CI, dependency maintenance, and their tests and documentation.
+  - Authorized deployments, requested through the broker (§2.7).
+  - Development stays Parker's, with Brett on Task Cards. Bounded implementation, which D-N12 gave her too, isn't
+    hers: Brett does it already, on the same model.
+  - **Who does the rest of a deployment:** the owner authorizes the revision, Brett requests its
+    verification, Mother coordinates it and requests a rollback, and Ripley decides a substantive technical question.
   - **Never:**
     - material architecture;
-    - independent acceptance;
+    - independent acceptance, or the verification of a deployment;
     - guarded paths;
-    - merge authorization;
+    - merge authorization, or the authorization of a deployment;
     - SIP promotion or tagging;
-    - held-out material.
-- **Her qualification uses real commissioning work,** each item with explicit acceptance criteria,
-  allowed paths and deterministic proof:
+    - held-out material;
+    - Docker, or any other route to root on the Spark (D-N15). SquadOps's service builds;
+    - Nostromo's own deployment (D-N9).
+- **Her qualification uses real work from the owner's approved batches,** each item with explicit acceptance
+  criteria, allowed paths and deterministic proof:
   1. a documentation or runbook change;
   2. a test, CI or dependency-maintenance change;
-  3. a bounded implementation change;
+  3. a deployment of an authorized revision, verified through Brett;
   4. a release candidate's preparation.
 
-  Measured: accepted outcomes, failed attempts, rework, review burden and cost. **Her assignment
-  classes widen on that evidence, not on what Sonnet is said to do.**
+  Measured: accepted outcomes, failed attempts, rework, review burden and cost, and whether a further user of
+  the local model slows the squad, Mother or Brett. **Her assignment classes widen on that evidence, and paid
+  inference isn't considered before it.**
 - **Her review (D-N13).**
   - Dallas's review binds every merge, to the exact revision.
   - Parker also reviews her code changes, for model-family diversity.
@@ -1069,15 +1094,17 @@ Dallas had run in since September, and only Anthropic's support can change a lin
     to mean more throughput.** If review becomes the bottleneck, the evidence and the alternatives
     go to the owner. Review isn't silently weakened.
 - **The manifest changes, made at activation by reviewed pull request, not before:**
-  - `harness: claude-acp`, `provider: anthropic`, `model: claude-sonnet-5-5`, with its label;
+  - `harness: buzz-agent`, `provider: tensorfold`, `model: qwen3.8-27b-tf-nvfp4`, with its label, and the bounds on
+    a turn and a session that Brett's work has shown to be needed;
   - `capability` and `capability_note` for her new role;
-  - a new budget profile on the credit cycle;
+  - `budget_profile: local`;
   - her `github` block;
-  - `crew/capabilities.yaml`.
+  - `crew/capabilities.yaml`;
+  - her persona, her line in Mother's roster, and the constitution. A test holds all of these to the same role.
 
 **The resource figures, worded correctly.**
 - At the caps, the crew's nominal allocation is about $145 a month at API prices: the $100 of credits that Ripley
-  and Parker share, Dallas $25, and Ash's $20 subscription. Lambert's share would add to that.
+  and Parker share, Dallas $25, and Ash's $20 subscription. Lambert adds nothing to it.
 - **That is a combined nominal resource allocation, not demonstrated capacity or a measured
   productivity increase.**
 - The one measured anchor is Ripley's session of 2026-10-01: 10.3M input tokens, 96% cached. On that
@@ -1149,7 +1176,7 @@ Dallas had run in since September, and only Anthropic's support can change a lin
 | Conflict | Settled by |
 |---|---|
 | The Constitution's version 0 mission | **Resolved.** Version 1.0, loaded by all six active roles on 2026-12-16 |
-| Lambert's Navigator persona, and her line in Mother's roster | **Superseded** by D-N12: release engineer and bounded engineer (§2.14). Her unit is disabled, so nothing loads the persona. Mother does load the roster line, so until N3L she may still describe Lambert by her old role. Both texts change with N3L's manifest change. |
+| Lambert's Navigator persona, and her line in Mother's roster | **Superseded** by D-N12, as amended by D-N26: SquadOps's release and deployment engineer (§2.14). Her unit is disabled, so nothing loads the persona. Mother does load the roster line, so until N3L she may still describe Lambert by her old role. Both texts change with N3L's manifest change. |
 | The review client's `operator` role | **Open until the live correction is verified:** the owner takes it off in the realm, and fresh tokens show it gone (§2.13) |
 | D-N17's interim control | **Interim, and named so** (§2.6). `main`'s ruleset (#92) covers its checks once the owner applies it; the owner's approval of each merge stands in for the non-author approval until the sessions have their own identity |
 
@@ -1194,7 +1221,7 @@ Nothing is left ambiguous.
 |---|---|
 | Ripley | Engineering leadership, planning and architecture |
 | Parker | Primary implementation, and complex diagnosis |
-| Lambert | Release engineering and bounded engineering, after activation |
+| Lambert | SquadOps's release engineering and authorized deployments, after activation, on the local model |
 | Brett | Local bounded implementation, and deterministic evidence |
 | Dallas | Independent assurance, and the held-out reviewing identity |
 | Ash | Research and context preparation, read-only |
@@ -1341,13 +1368,13 @@ the crew when it passes independent commissioning.
 | N1 | 1. The gap assessment and its gate | **The crew's half of the matrix**, with live readings (Ash reads, Ripley writes, Dallas challenges). The answer to squad-ops #2760. The crew's baseline costs and throughput for the gate's item 6. #3's probe. The owner's pre-link checks (§2.14). | **The crew**; the owner | Guided |
 | N2 | 2. The repair fixes and P0 | `crewctl work` with D-N2's App, with its authority checks and negative tests (§2.1). The three contracts. The budget ledger, with admission, reservation, failing closed and each turn's exposure bounded (§2.10). One price table, and Claude session reporting. The Claude credits aren't a condition of it (D-N22). | Claude Code; the owner (Console, App) | Foundation |
 | N3 | 3. The groundwork | §2.6's structural controls on both repositories, with negative tests and a production readback. The guard manifest and `CODEOWNERS`. The workspace with lease admission (#1's admission half). D-N15's execution boundary. Implementing roles kept from held-out material. | Claude Code; a SquadOps lane (#3538); the owner (settings) | Foundation |
-| N3L | Beside N3 | **Lambert's activation**, once N2's validation and N3's controls hold: her App, policy entry, manifest change and permission probes | Claude Code; the owner (App, policy) | Foundation |
-| N4 | 4. Rungs 1–3, then A | The engineering loop on real issues: Ripley files, Parker or Lambert implements on a card, Dallas reviews the commit, the owner merges, a lane deploys rung 3. #56's bounded measurement after B0. The broker re-read against the 2.11 API. The stand-in replaced. The delegation draft begun. Lambert's qualification items 1–2. | **The crew** | Guided; independent for A |
+| N3L | Beside N3 | **Lambert's activation**, once N3's controls hold: her App, policy entry, manifest change, the counted window's stop and permission probes | Claude Code; the owner (App, policy) | Foundation |
+| N4 | 4. Rungs 1–3, then A | The engineering loop on real issues: Ripley files, Parker implements, or Brett on a card, Dallas reviews the commit, the owner merges, a lane deploys rung 3. #56's bounded measurement after B0. The broker re-read against the 2.11 API. The stand-in replaced. The delegation draft begun. Lambert's qualification items 1–2. | **The crew** | Guided; independent for A |
 | N5 | 5. Cut 2.11.0 | The crew-side lines of the floor read | — | — |
-| N6 | 6. Deploy and rollback; B's prerequisites | The broker's deploy command, with the crew's failed deploy, rollback and recovery. #16. The restart drill, the reboot and the backup. Dallas's identity built for R1 and D8. | Claude Code; the crew demonstrates | Foundation, then guided |
+| N6 | 6. Deploy and rollback; B's prerequisites | The broker's deploy command, with the crew's failed deploy, rollback and recovery: Lambert requests the deploy, or Parker if she isn't active (§2.7). Lambert's qualification item 3, if she is. #16. The restart drill, the reboot and the backup. Dallas's identity built for R1 and D8. | Claude Code; the crew demonstrates | Foundation, then guided |
 | N7 | 7. Exercise B | Nothing built in the window. Mother measured; B0's signal live, with the times it detects and notifies recorded, and its automatic ntfy fallback exercised (the review of #89). | The crew | Independent |
 | N8 | 8. Exercise C | #1 complete before C's pre-registration. Supervision as §2.8 describes. | Claude Code before; the crew runs C | Independent |
-| N9 | 9. Rung 4, then D | Both deployed by the crew's route. The reviewer challenge. **The merge executor built and tested, grant disabled:** SquadOps builds it, and Nostromo checks it against §2.6 (D-N22). The delegation draft final, in SquadOps's handover record. Lambert's qualification item 3. | The crew; a SquadOps lane builds the executor before D | Independent |
+| N9 | 9. Rung 4, then D | Both deployed by the crew's route. The reviewer challenge. **The merge executor built and tested, grant disabled:** SquadOps builds it, and Nostromo checks it against §2.6 (D-N22). The delegation draft final, in SquadOps's handover record. | The crew; a SquadOps lane builds the executor before D | Independent |
 | N10 | 10. The final demonstration | Nothing built. Run on the configuration proposed for handover. A 2.11.x release candidate (G8) and an adopted patch plan (G9). Ash reads the 3.0 context as it lands. | The crew | Independent |
 | N11 | 11. The handover record and graduation | Knowledge transfer, and `GOVERNANCE.md` completed (G10). Open items (G11). Then the owner's decision and `v1.0.0`. | Claude Code (its last act); the owner | — |
 | N12 | 12. The 3.0 plan | §8.1 | The crew | 3.x |
@@ -1425,7 +1452,7 @@ never needed to build what the crew needs to use its delegated authority.
 | D-N9 | Approved: the crew can't weaken its own controls. Guarded paths stay owner-controlled. Nostromo's deploys stay owner-authorized. | §2.6 |
 | D-N10 | Superseded by D-N12. D-N4 is the fallback. | §2.12, §2.14 |
 | D-N11 | Conditionally approved: the dedicated organization, $25 and $75 workspaces, no payment method, no purchased credit, no auto-reload. Pre-link checks. Option (c) under admission controls. **Amended by D-N24.** | §2.14, §2.10 |
-| D-N12 | Approved after validation: Lambert as release and bounded engineer on Sonnet 5.5, subordinate to the existing leadership, qualified on real work, and not on graduation's critical path | §2.14 |
+| D-N12 | Approved after validation: Lambert as release and bounded engineer on Sonnet 5.5, subordinate to the existing leadership, qualified on real work, and not on graduation's critical path. **Amended by D-N26:** the local model, and deployment in place of bounded engineering. | §2.14 |
 | D-N13 | Approved with monitoring: Dallas binds every merge; Parker also reviews Lambert's code; the cost and latency are measured; review is never silently weakened | §2.14, §2.10 |
 | D-N14 | Approved: Parker's $70 kept for at least one complete measured cycle after Lambert's activation. **Replaced by D-N25.** | §2.10 |
 | D-N18 | 2026-12-15: 1.0 is SquadOps only. Other Backspring projects are set aside for now; authority over SquadOps implies none over another project. | §0, `GOVERNANCE.md` §1 |
@@ -1574,6 +1601,47 @@ the main development. So Parker's $45 is expected to shrink.
 - the saving from the one-hour cache, which the next batch will show;
 - Ripley's checks of Campaigns are still on GPT-5.6 Sol, and Dallas's on Opus 5.5. Both can move with the next change to
   the Campaign broker.
+
+### 9.7 Directed by the owner on 2026-12-31 (D-N26)
+
+**The direction:** "amend D-N12 to use the existing local Qwen model through buzz-agent instead of paid Claude
+inference. Lambert should own release engineering and deployment execution for SquadOps next, operating from the
+stable Nostromo environment." It adds: "Keep execution deterministic through the existing deployment broker.
+Preserve all authorization and separation-of-duty controls", "Avoid introducing new infrastructure or delaying
+crew graduation", and "Qualify Lambert through real batch work before considering any paid inference." The direction had
+Dallas verify deployments. The owner changed that the same day: "I don't think we need a paid review for a deployment;
+we could have Brett verify everything came up properly". Adopted by the merge of this section's pull request.
+
+| Who | What, for SquadOps |
+|---|---|
+| Parker | Development |
+| Lambert | The build and release mechanics, and requesting authorized deployments of `next` |
+| Brett | Requesting the verification of each deployment and rollback, and reporting its result |
+| Dallas | Reviewing every change before it is merged, as now. No part in a deployment |
+| Mother | Coordinating operations, and requesting a rollback |
+| Ripley | Substantive technical decisions |
+| The owner | Authorizing each named revision until graduation, and every rollback that restores a backup |
+
+**Why Brett can verify:** the verdict isn't his. SquadOps's service reads every container's image, files, migrations and
+health against the commit, by code that the deployed revision can't change (SIP-0119 §3.6), and it refuses a
+verification from the client that deployed. When the result is `not_matched`, Mother requests the rollback, and Ripley is
+asked only if there is something technical to decide.
+
+**What it costs:** the normal path takes no paid turn. Parker as the fallback takes one, and so does a question for Ripley.
+
+**What it doesn't change:** the four authorizations (§2.6), the two deploy clients bound to distinct callers (§2.7),
+D-N13's two reviews of Lambert's changes, D-N15 (no route to root), D-N9 (Nostromo's own deploys), and every row of §6.
+
+**How four points were read, each the owner's to correct:**
+- **"SquadOps next":** the branch `next`, where a batch runs before `main` takes it (§2.7).
+- **"Without delaying graduation":** Parker stays the fallback for requesting a deploy. Graduation needs the crew's own
+  deploy and rollback (§6), and would otherwise wait for Lambert.
+- **"Parker owns development":** Lambert no longer does bounded implementation. Brett does, on the same model.
+- **"The existing deployment broker":** the crew's broker exists, and SquadOps's deploy service is in service. The broker's
+  command on it isn't built (#128). Until it is, a lane asks that service for each deploy, as now.
+
+**Open:** whether the local model is good enough for this work, and whether a third crew role on it slows the others.
+Her qualification answers both.
 
 ---
 
