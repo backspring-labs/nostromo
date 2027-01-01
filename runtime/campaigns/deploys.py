@@ -93,18 +93,17 @@ class Deploys:
                 return {"replayed": True, "result": json.loads(old["result"])}
             if old["state"] == "refused":
                 raise Refused(json.loads(old["result"]) + ". A new attempt needs a new request id")
-            # The answer was lost. Its decision was checked before the receipt was written.
-            place = json.loads(old["result"])
-        else:
-            event = request.get("decision_event")
-            self.b.verify_event(event, caller, "squadops-deploy", {"command": command, "args": args, "request_id": rid})
-            place = self.place(event)
         # SquadOps takes main as well. What the crew deploys is `next` only, whoever authorized it. A request sent again
         # is asked too: the first one may never have arrived, and the commit may have left `next` since.
         if command == "deploy-request" and not self.b.api.on_next(args["revision"]):
             raise Refused("SquadOps's branch `next` doesn't hold this commit, and the crew deploys nothing else"
                           + (". The first request may have arrived all the same: read deploy-current" if old else ""))
-        if not old:
+        if old:  # The answer was lost. Its decision was checked before the receipt was written.
+            place = json.loads(old["result"])
+        else:
+            event = request.get("decision_event")
+            self.b.verify_event(event, caller, "squadops-deploy", {"command": command, "args": args, "request_id": rid})
+            place = self.place(event)
             self.db.execute("INSERT INTO receipts VALUES(?,?,?,?,?,?)",
                             (rid, caller, fingerprint, "pending", canonical(place), time.time()))
             self.b.store.save()

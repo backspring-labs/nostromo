@@ -225,6 +225,14 @@ def test_a_request_sent_again_deploys_only_what_next_still_holds(world, lose):
     assert len({c[3]["idempotency_key"] for c in writes(world)}) == 1
 
 
+def test_what_next_doesnt_hold_is_refused_before_anybody_signs_for_it(world):
+    """So the refusal can be shown from a role's account without its Buzz key, before it is started (the plan's §2.14)."""
+    with pytest.raises(Refused, match="`next` doesn't hold this commit, and the crew deploys nothing else$"):
+        world.broker.handle(ASKS["deploy-request"], {"command": "deploy-request", "request_id": "check-1",
+                                                     "args": {"revision": MAIN_ONLY, "reason": "a check"}})
+    assert world.service.calls == [] and world.broker.store.db.execute("SELECT count(*) FROM receipts").fetchone()[0] == 0
+
+
 def test_only_a_deploy_is_asked_about_next(world):
     world.service.held.clear()
     record = ask(world, "mother", "deploy-rollback", revision=OLD, reason="the deploy failed")["result"]["record"]
