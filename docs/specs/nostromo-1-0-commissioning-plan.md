@@ -1,12 +1,13 @@
 # Nostromo 1.0 commissioning plan: the crew takes over SquadOps engineering at 3.0
 
-**Status: ADOPTED, revision 9, 2026-12-31.** Revision 3 incorporated the owner's amendments of
+**Status: ADOPTED, revision 10, 2026-12-31.** Revision 3 incorporated the owner's amendments of
 2026-12-10; revision 4 adds the governance amendment (D-N18, D-N19); revision 5 writes down the owner's
 seven rulings of 2026-12-25 (D-N22, §9.3); revision 6 amends §2.6 where SquadOps's approved change control
 differs (D-N23, §9.4), adopted by the merge of its pull request (#123); revision 7 follows the Claude
 credits to where they were linked, and puts Ripley and Parker on them, with Dallas on GPT-5.6 Sol (D-N24, §9.5); revision 8 makes a batch cheaper: Dallas on GPT-6.2 Sol, and
 Ripley and Parker sharing the credits (D-N25, §9.6), adopted by the merge of its pull request; revision 9 puts Lambert
-on the local model, as SquadOps's release and deployment engineer (D-N26, §9.7), adopted the same way. The owner
+on the local model, as SquadOps's release and deployment engineer (D-N26, §9.7), adopted the same way; revision 10
+lets her start in two steps (§2.14), adopted with her settings. The owner
 reviewed revision 2: "Approve the plan subject to the amendments below, including the proposed
 activation of Lambert and use of the Claude Max API credits ... Proceed with plan adoption following
 these amendments."
@@ -65,6 +66,8 @@ It is not measured by the size or the capability of the crew.
   - 7 (2026-12-28): the Claude credits as they are linked, Ripley and Parker on them, and Dallas on GPT-5.6 Sol (D-N24).
   - 8 (2026-12-31): Dallas on GPT-6.2 Sol, the one-hour cache, and Ripley and Parker sharing the credits (D-N25).
   - 9 (2026-12-31): Lambert on the local model, for SquadOps's releases and deployments (D-N26).
+  - 10 (2026-12-31): Lambert starts in two steps: deployments and drafts first, and writing to squad-ops once its
+    `main` is protected (§2.14).
 - **What it reads:**
   - the Platform Spec, the Bootstrap Plan and the Operating Model;
   - the manifests in `crew/`, the campaign broker and the runtime;
@@ -1046,21 +1049,23 @@ Dallas had run in since September, and only Anthropic's support can change a lin
    Parker. **Open** until their first turns.
 
 **Lambert's activation (D-N12, as amended by D-N26).**
-- **She needs all of these:**
-  - squad-ops `main` structurally protected (§2.6);
-  - role isolation (her own account, key for the local model, App and branch namespace, verified by the
-    isolation checks);
-  - **her effective permissions verified** by paired probes: her own namespace allowed; a push to `main` or `next`,
-    another role's namespace, a guarded path and a merge refused; and, at the broker, authorizing a deployment and
-    verifying one refused;
-  - **the constitution amended by the owner,** in the pull request that activates her (`instructions.md`). It wins over
-    a persona, and today it gives her bounded engineering and no deployment, and names only Mother and Brett as
-    roles on local inference alone;
-  - **the same treatment as Mother and Brett in a counted Campaign.** Today the broker stops those two, by name, and
-    starts them again afterwards (`runtime/campaigns/host.py`, `install-campaign-control.sh`), so she is added there.
-    If the owner settles for not engaging the crew instead (#1), that goes for all three.
+- **She starts in two steps.** Requesting a deploy and drafting release notes write nothing to GitHub, so they don't
+  wait for squad-ops's protection.
+  - **Step 1, deployments and drafts, without a GitHub identity.** It needs:
+    - her own account, and a key for the local model in it, verified by the isolation checks;
+    - the broker's command and its two logins (#128);
+    - the broker refusing her, shown live: verifying a deployment, requesting a rollback, and a commit that `next`
+      doesn't hold. She has no way to authorize one: that is the owner's own login to SquadOps;
+    - **the constitution amended by the owner,** in the pull request that activates her (`instructions.md`), because it
+      wins over a persona;
+    - **the same treatment as Mother and Brett in a counted Campaign,** where the broker stops the local roles by name
+      and starts them again (`runtime/campaigns/host.py`, `install-campaign-control.sh`). If the owner settles for not
+      engaging the crew instead (#1), that goes for all three.
+  - **Step 2, writing to squad-ops, with her own App.** It needs:
+    - squad-ops `main` structurally protected (§2.6);
+    - her App and branch namespace, and **her effective permissions verified** by paired probes: her own namespace
+      allowed; a push to `main` or `next`, another role's namespace, a guarded path and a merge refused.
 - **She needs no credit validation,** and #122 no longer comes first.
-- **Requesting a deploy comes with the broker's command** (#128). Her release engineering doesn't wait for it.
 - **Her role: SquadOps's release and deployment engineer.**
   - The build and release mechanics (§2.12), CI, dependency maintenance, and their tests and documentation.
   - Authorized deployments, requested through the broker (§2.7).
@@ -1084,6 +1089,8 @@ Dallas had run in since September, and only Anthropic's support can change a lin
   3. a deployment of an authorized revision, verified through Brett;
   4. a release candidate's preparation.
 
+  The third belongs to step 1, and the others to step 2.
+
   Measured: accepted outcomes, failed attempts, rework, review burden and cost, and whether a further user of
   the local model slows the squad, Mother or Brett. **Her assignment classes widen on that evidence, and paid
   inference isn't considered before it.**
@@ -1093,12 +1100,12 @@ Dallas had run in since September, and only Anthropic's support can change a lin
   - The added review's cost and latency are measured. **More implementation capacity is not assumed
     to mean more throughput.** If review becomes the bottleneck, the evidence and the alternatives
     go to the owner. Review isn't silently weakened.
-- **The manifest changes, made at activation by reviewed pull request, not before:**
+- **The manifest changes, made by reviewed pull request, not before:**
   - `harness: buzz-agent`, `provider: tensorfold`, `model: qwen3.8-27b-tf-nvfp4`, with its label, and the bounds on
     a turn and a session that Brett's work has shown to be needed;
   - `capability` and `capability_note` for her new role;
   - `budget_profile: local`;
-  - her `github` block;
+  - her `github` block, in step 2;
   - `crew/capabilities.yaml`;
   - her persona, her line in Mother's roster, and the constitution. A test holds all of these to the same role.
 

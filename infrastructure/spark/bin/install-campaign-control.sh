@@ -101,7 +101,7 @@ install -m 644 "$REPO/infrastructure/spark/systemd/50-nostromo-campaign-window.r
 for name in nostromo-campaign-broker.service nostromo-campaign-watch.service nostromo-campaign-window.service nostromo-campaign-window.timer nostromo-campaign-review@.service nostromo-campaign-review@.timer nostromo-campaign-advance.service nostromo-campaign-advance.timer nostromo-campaign-launch.service nostromo-campaign-launch.timer; do
   install -m 644 "$REPO/infrastructure/spark/systemd/$name" /etc/systemd/system/
 done
-for role in mother brett; do
+for role in mother brett lambert; do
   install -d -m 755 "/etc/systemd/system/nostromo@$role.service.d"
   install -m 644 "$REPO/infrastructure/spark/systemd/20-campaign-window.conf" "/etc/systemd/system/nostromo@$role.service.d/20-campaign-window.conf"
 done

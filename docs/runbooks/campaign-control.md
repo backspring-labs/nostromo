@@ -53,7 +53,7 @@ Preparation uses the existing Keycloak owner's bootstrap login in memory to prov
 the five service clients, and proves each can read the deployed API. It creates no admin
 grant. Keep its staging directory owner-only; it contains recovery copies of signing keys.
 The root installer installs keys, units, the broker configuration, and a polkit rule allowing
-only the broker account to start/stop `nostromo@mother` and `nostromo@brett`. It grants no sudo
+only the broker account to start/stop `nostromo@mother`, `nostromo@brett` and `nostromo@lambert`. It grants no sudo
 or Docker access. An interactive sudo prompt must be completed by the owner.
 The owner is added to the `nostromo` group for socket access; use a fresh SSH login afterward.
 
@@ -228,7 +228,7 @@ broker, and no role gets Docker access. **It is off until the owner has made its
 
 | who | command | arguments |
 |---|---|---|
-| Parker, until Lambert is active (#140) | `deploy-request` | `{"revision","reason"}` |
+| Lambert | `deploy-request` | `{"revision","reason"}` |
 | Brett | `deploy-verify` | `{"record"}` |
 | Mother | `deploy-rollback` | `{"revision","reason"}`, the revision that `deploy-current` names as `rollback_returns_to` |
 | Any role | `deploy-current`, `deploy-record` | `{}`, `{"record"}` |
@@ -247,6 +247,18 @@ broker, and no role gets Docker access. **It is off until the owner has made its
 - **The owner is called** when a rollback fails, when the deploy service itself was interrupted, when SquadOps says that
   something is overdue, and when nothing could be read for half an hour.
 - **SquadOps starts no Campaign until a verification reads `matched`.**
+
+### Starting Lambert
+
+Once, by the owner, from the same root-owned clone `"$C"` and after the two steps of [Install on Spark](#install-on-spark):
+
+```bash
+sudo install -m 600 -o lambert -g lambert ~brett/.config/nostromo/secrets/tensorfold.key ~lambert/.config/nostromo/secrets/
+sudo bash "$C/infrastructure/spark/bin/install-units.sh" lambert
+```
+
+The first gives her the crew's key for the local model. The second starts her, and she stays on after a reboot. Then add
+Lambert to `#nostromo` and to the channel where deployments are asked for, in Buzz Desktop. `crewctl stop lambert` stops her.
 
 ## The refusal tests of an exercise
 
@@ -724,8 +736,8 @@ owner-only; there is no `answer` or action-bearing `resume` shortcut.
 
 ## Spark windows and recovery
 
-New approvals default to **shared** inference: Mother stays online and Brett shares bounded
-work through one worker, at most 80 model rounds and 1,500 seconds per turn. Declare
+New approvals default to **shared** inference: Mother stays online, and Brett and Lambert share bounded
+work through one worker each, at most 80 model rounds and 1,500 seconds per turn. Declare
 `crew.inference_mode: exclusive` for counted verification. Existing approvals migrate as
 exclusive and are never reinterpreted in place. The independent `crewctl mode counted`
 launcher guard still prevents local inference during measured runs. Shared inference does
@@ -735,7 +747,7 @@ The following lease/quiescence rules apply to exclusive approvals. Shared gate s
 still releases a broker-owned lease if one was explicitly taken, but does not stop the crew.
 
 Before start, gate submission, or lease release, the broker persists a reboot guard, stops
-Mother and Brett, and verifies both unit state and zero MainPID. It never stops TensorFold,
+Mother, Brett and Lambert, and verifies both unit state and zero MainPID. It never stops TensorFold,
 which the squad also needs. The watcher can reopen local roles at an increment gate only
 after taking the broker's own lease. A ten-second guard closes the window sixty seconds
 before expiry, including across restart. Failed stops prevent the squad action.

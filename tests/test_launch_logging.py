@@ -47,7 +47,7 @@ def test_what_mother_and_brett_say_is_logged_and_what_they_think_is_not():
     said = _filter("debug", "buzz-agent").removeprefix("warn,buzz_acp=debug,").split(",")
     assert said == ["acp::stream=info", "acp::tool=info", "pool::prompt=info"]
     agents = yaml.safe_load((ROOT / "crew/manifest.yaml").read_text())["agents"]
-    assert {role for role, a in agents.items() if a["harness"] == "buzz-agent"} == {"mother", "brett"}
+    assert {role for role, a in agents.items() if a["harness"] == "buzz-agent"} == {"mother", "brett", "lambert"}
     for harness in {a["harness"] for a in agents.values()} - {"buzz-agent"}:
         assert _filter("debug", harness) == "warn,buzz_acp=debug", harness
 

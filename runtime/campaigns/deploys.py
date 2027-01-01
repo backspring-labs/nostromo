@@ -10,8 +10,8 @@ import time
 
 from .core import Refused, RefusedBySquadOps, SIGN_IN_AWAY, canonical, digest, exact, identifier
 
-# One role for each act, never two. A deploy is Parker's until Lambert is active (#140): that pull request changes it here.
-ASKS = {"deploy-request": "parker", "deploy-rollback": "mother", "deploy-verify": "brett"}
+# One role for each act, never two. If Lambert can't request deploys, a reviewed pull request gives that to Parker here (D-N26).
+ASKS = {"deploy-request": "lambert", "deploy-rollback": "mother", "deploy-verify": "brett"}
 ACTIONS = {"deploy-request": "deploy", "deploy-rollback": "rollback"}
 # SquadOps keeps whoever asks apart from whoever verifies by the client, so the two never share one.
 CLIENTS = {"deploy-request": "deploy", "deploy-rollback": "deploy", "deploy-verify": "verify"}

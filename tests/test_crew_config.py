@@ -24,7 +24,7 @@ SPARK_AGENTS = {"mother", "ripley", "dallas", "parker", "brett"}  # NSTR-RUN-001
 # Retired 2026-09-14: no agent runs on the Mac (Operating Model §35.4), and the two roles this
 # named are gaining GitHub identities, so it no longer describes anything true.
 # MAC_AGENTS = {"ash", "lambert"}  # D-008
-LOCAL_AGENTS = {"mother", "brett"}  # NSTR-MOD-001, NSTR-MOD-002
+LOCAL_AGENTS = {"mother", "brett", "lambert"}  # NSTR-MOD-001, NSTR-MOD-002
 REPO_WRITING_AGENTS = {"ripley", "parker"}  # NSTR-ID-006, plan §8.7
 
 REQUIRED_AGENT_FIELDS = {
@@ -426,11 +426,6 @@ def test_ash_is_subscription_backed(agents):
     assert agents["ash"]["budget_profile"] == "chatgpt-plus"
 
 
-def test_lambert_is_zero_incremental(agents):
-    assert agents["lambert"]["provider"] == "gemini"
-    assert agents["lambert"]["budget_profile"] == "existing-subscription"
-
-
 # --- Author policy (NSTR-SEC-003, NSTR-ID-005, D-019) --------------------------------
 
 
@@ -488,14 +483,15 @@ def test_brett_holds_no_concluding_capability(capabilities):
     assert not held & concluding, f"brett holds {sorted(held & concluding)}"
 
 
-def test_bretts_turn_is_bounded_and_the_instructions_say_the_same(agents):
+@pytest.mark.parametrize("role", ["brett", "lambert"])
+def test_a_local_workers_turn_is_bounded_and_the_instructions_say_the_same(agents, role):
     """The owner's figures: the rounds of 2026-12-27, the minutes of 2026-12-30.
 
-    Brett reads them in the prompt, and the launcher takes them from the manifest."""
-    brett = agents["brett"]
-    assert (brett["max_rounds"], brett["max_turn_duration"]) == (80, 1500)
-    prompt = " ".join((ROOT / "crew/prompts/base-brett.md").read_text().split())
-    assert f"{brett['max_rounds']} model rounds per turn and a {brett['max_turn_duration'] // 60}-minute turn bound" in prompt
+    They read them in the prompt, and the launcher takes them from the manifest."""
+    agent = agents[role]
+    assert (agent["max_rounds"], agent["max_turn_duration"]) == (80, 1500)
+    prompt = " ".join((ROOT / f"crew/prompts/base-{role}.md").read_text().split())
+    assert f"{agent['max_rounds']} model rounds per turn and a {agent['max_turn_duration'] // 60}-minute turn bound" in prompt
 
 
 def test_every_role_has_a_session_for_each_thread(agents):

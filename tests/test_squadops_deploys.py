@@ -94,7 +94,7 @@ def ask(world, caller, command, rid="ask-1", signer=None, signed=None, tags=None
     return world.broker.handle(caller, {**request, "decision_event": event})
 
 
-def deploy(world, caller="parker", revision=NEXT, **more):
+def deploy(world, caller="lambert", revision=NEXT, **more):
     return ask(world, caller, "deploy-request", revision=revision, reason="batch 3 is merged", **more)["result"]
 
 
@@ -143,7 +143,7 @@ def test_nostromo_itself_cant_be_deployed(world):
     with pytest.raises(Refused, match="`next` doesn't hold this commit"):
         deploy(world, revision=NOSTROMO)
     with pytest.raises(Refused, match="unexpected: repository"):
-        ask(world, "parker", "deploy-request", revision=NEXT, reason="r", repository="nostromo")
+        ask(world, "lambert", "deploy-request", revision=NEXT, reason="r", repository="nostromo")
     assert world.service.calls == []
 
 
@@ -185,7 +185,7 @@ def test_a_request_needs_its_own_roles_signature_on_this_very_commit(world, wron
 
 def test_a_finished_request_is_answered_from_its_receipt_and_its_id_binds_it(world):
     first = deploy(world)
-    again = ask(world, "parker", "deploy-request", revision=NEXT, reason="batch 3 is merged")
+    again = ask(world, "lambert", "deploy-request", revision=NEXT, reason="batch 3 is merged")
     assert again == {"replayed": True, "result": first} and len(writes(world)) == 1
     with pytest.raises(Refused, match="already binds different content"):
         deploy(world, revision=OLD)
