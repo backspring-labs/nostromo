@@ -14,6 +14,10 @@ class Refused(Exception):
     """An explicit policy, evidence or state refusal, safe to show the caller."""
 
 
+class NotSent(Refused):
+    """It failed before anything went to SquadOps: our own key, or its sign-in server. So nothing can have begun there."""
+
+
 class RefusedBySquadOps(Refused):
     """SquadOps answered a request with a refusal. The text gives only the status, as before.
 
@@ -90,6 +94,8 @@ class Store:
             CREATE TABLE IF NOT EXISTS analyses(campaign TEXT PRIMARY KEY, body TEXT);
             CREATE TABLE IF NOT EXISTS deploys(record TEXT PRIMARY KEY, action TEXT NOT NULL, revision TEXT NOT NULL,
                 channel TEXT NOT NULL, thread TEXT NOT NULL, asked REAL NOT NULL);
+            CREATE TABLE IF NOT EXISTS deploys_unanswered(id TEXT PRIMARY KEY, caller TEXT NOT NULL, action TEXT NOT NULL,
+                revision TEXT NOT NULL, channel TEXT NOT NULL, thread TEXT NOT NULL, asked REAL NOT NULL, sent REAL NOT NULL);
             CREATE TABLE IF NOT EXISTS launches(definition TEXT PRIMARY KEY, request TEXT UNIQUE, campaign TEXT);
             CREATE TABLE IF NOT EXISTS definition_checks(name TEXT PRIMARY KEY, body TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS refusal_tests(campaign TEXT PRIMARY KEY, body TEXT NOT NULL);

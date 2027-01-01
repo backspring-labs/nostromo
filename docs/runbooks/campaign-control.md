@@ -57,6 +57,10 @@ only the broker account to start/stop `nostromo@mother` and `nostromo@brett`. It
 or Docker access. An interactive sudo prompt must be completed by the owner.
 The owner is added to the `nostromo` group for socket access; use a fresh SSH login afterward.
 
+**SquadOps's deploy service has to be running** (on the Spark, port 8010), because preparation signs in to it with the two
+new logins. Without it, preparation stops, removes the clients it made and leaves nothing to install, the other three
+included. This has to answer `{"status":"ok"}` first: `curl -s http://127.0.0.1:8010/health`.
+
 **A client that already exists is checked, never changed.** Before it makes anything, preparation
 refuses one that has any role more or less than the script lists, or whose signing key isn't staged or
 isn't the one registered. It names everything it finds. Correcting a role is the owner's decision, in
@@ -243,13 +247,19 @@ broker, and no role gets Docker access. **It is off until the owner has made its
 - **If the answer gets lost, send it again with the same `--request-id`.** SquadOps takes that as the same request. After
   a refusal, a new attempt needs a new one. If `next` no longer holds the commit, sending it again is refused, and
   `deploy-current` shows whether the first request arrived.
+- **Nobody has to send it again for its result to be told.** The broker writes each request down before it sends it, and
+  looks for one without an answer in SquadOps's own list. What is there is followed like any other. What isn't there after
+  five minutes never began, and the owner is called.
+- **"Nothing was sent to SquadOps"** is about the crew's own login. Sending it again doesn't help: the owner checks the
+  provisioning.
 - **A deploy takes a while, and nobody waits for it.** The campaign watcher posts in the thread when it has finished or
   failed, and wakes Brett. It signs with Mother's key, and a harness ignores what its own role posts, so Brett is the one
   who tells Mother of a failure.
 - **SquadOps may refuse a deploy after it has answered,** for example because a model is missing. The watcher posts the
   reason once. Nothing in service has changed, so nothing is rolled back.
 - **The owner is called** when a rollback fails, when the deploy service itself was interrupted, when SquadOps says that
-  something is overdue, and when nothing could be read for half an hour.
+  something is overdue (once in each state), when it still holds its box for something it refused, and when nothing could
+  be read for half an hour.
 - **SquadOps starts no Campaign until a verification reads `matched`.**
 
 ## The refusal tests of an exercise
