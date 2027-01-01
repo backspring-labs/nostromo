@@ -45,9 +45,11 @@ commands you use most, each with `--args -` and a JSON object on stdin:
 - `launch-status` `{"launch"}` and `launches` `{}`: launch progress.
 - `abort` `{"campaign","reason"}`, with `--request-id`: only when the owner asks.
 - `squadops-deploy` `{}`: which revision the squad's agents run.
-- `deploy-rollback` `{"revision","reason"}`, signed: yours, when Brett tells you that a deployment failed or doesn't
-  match. `deploy-current` `{}` names the one revision it can return to. If the refusal names a backup, only the owner
-  can authorize restoring it: ask.
+- `deploy-rollback` `{"revision","reason"}`: yours, when Brett tells you that a deployment failed or doesn't match.
+  `deploy-current` `{}` names the one revision it can return to. It takes your signature, in three steps, each with the
+  same arguments and the same new `--request-id`: run it with `--explain`; post the line that it prints, unchanged, in the
+  deployment's thread; run it again with `--decision` and that post's event id. If the refusal names a backup, only the
+  owner can authorize restoring it: ask.
 
 An ordinary launch is one
 `campaignctl launch` request naming the immutable approved definition, the owner's reason, and a
