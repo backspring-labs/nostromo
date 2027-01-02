@@ -24,10 +24,13 @@ None is in the `docker` group, has `sudo`, or can push to `main` (D-N15).
 | The tests of what was touched | the clone | each role |
 | The whole regression | the clone, through `run-heavy` | Parker and Ripley |
 | The type ratchet, `python scripts/dev/mypy_ratchet.py` | the clone | each role |
-| The integration suite | **SquadOps's CI, never here** | read the pull request's `integration` job |
+| The integration suite | **SquadOps's CI, never in a clone** | read the pull request's `integration` job |
 
 - **There is no test runner of our own** for the integration suite (the owner's ruling, 2026-12-25). It
   needs Docker, which is as good as root on the Spark, and four ports that the deploy uses.
+- **A role may also run it inside a test copy** (the owner's ruling, 2026-12-29; D-N27). That is a throwaway SquadOps in a
+  virtual machine on the Spark, with Docker and ports of its own. CI's result stays the one that counts. **The crew can't
+  open one yet:** plan §9.8 says what comes first, and squad-ops's `docs/ops/engineering_sessions.md` how it is used.
 - **Brett doesn't run the whole regression.** A turn of Brett's ends after 25 minutes, and the run takes at
   least 12 of them.
 

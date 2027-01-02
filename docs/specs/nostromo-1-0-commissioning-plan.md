@@ -1,13 +1,14 @@
 # Nostromo 1.0 commissioning plan: the crew takes over SquadOps engineering at 3.0
 
-**Status: ADOPTED, revision 10, 2026-12-31.** Revision 3 incorporated the owner's amendments of
+**Status: ADOPTED, revision 11, 2027-01-02.** Revision 3 incorporated the owner's amendments of
 2026-12-10; revision 4 adds the governance amendment (D-N18, D-N19); revision 5 writes down the owner's
 seven rulings of 2026-12-25 (D-N22, §9.3); revision 6 amends §2.6 where SquadOps's approved change control
 differs (D-N23, §9.4), adopted by the merge of its pull request (#123); revision 7 follows the Claude
 credits to where they were linked, and puts Ripley and Parker on them, with Dallas on GPT-5.6 Sol (D-N24, §9.5); revision 8 makes a batch cheaper: Dallas on GPT-6.2 Sol, and
 Ripley and Parker sharing the credits (D-N25, §9.6), adopted by the merge of its pull request; revision 9 puts Lambert
 on the local model, as SquadOps's release and deployment engineer (D-N26, §9.7), adopted the same way; revision 10
-lets her start in two steps (§2.14), adopted with her settings. The owner
+lets her start in two steps (§2.14), adopted with her settings; revision 11 has the crew try a batch in a test copy
+before its deployment (D-N27, §9.8), adopted by the merge of its pull request. The owner
 reviewed revision 2: "Approve the plan subject to the amendments below, including the proposed
 activation of Lambert and use of the Claude Max API credits ... Proceed with plan adoption following
 these amendments."
@@ -68,6 +69,8 @@ It is not measured by the size or the capability of the crew.
   - 9 (2026-12-31): Lambert on the local model, for SquadOps's releases and deployments (D-N26).
   - 10 (2026-12-31): Lambert starts in two steps: deployments and drafts first, and writing to squad-ops once its
     `main` is protected (§2.14).
+  - 11 (2027-01-02): the crew tries a change, and all of `next`, in a test copy before the real deployment, and where
+    that falls in the order (D-N27). §2.7 says what the crew's deploy commands are since they went live.
 - **What it reads:**
   - the Platform Spec, the Bootstrap Plan and the Operating Model;
   - the manifests in `crew/`, the campaign broker and the runtime;
@@ -203,7 +206,7 @@ row.
 | 4 | Campaign-to-framework feedback loop | Partial: manual | J | 12, 23 | Exercise D |
 | 5 | Role-bounded implementation, verification, review | Partial | J | 17 | Ladder rung 1 |
 | 6 | Structural governance, merge delegation, release governance | Designed, not built; defaults unenforced | J | 17, 19 | Ladder rung 1 (structural); graduation (executor) |
-| 7 | SquadOps deploy and rollback interfaces | Partial: SquadOps's route is in service, and the crew can only read | S then J | 3, 13, 18 | Rung 4 and B |
+| 7 | SquadOps deploy and rollback interfaces | Partial: SquadOps's route and the crew's commands are in service, and the crew has deployed nothing yet | S then J | 3, 13, 18 | Rung 4 and B |
 | 8 | Spark coordination and counted-window isolation | Partial (#1, squad-ops #3541) | J | 4, 22 | Exercise C |
 | 9 | Restart recovery and context continuity | Partial | N | 14, 20, 24 | Exercise B |
 | 10 | Budgets, admission and economic sustainability | Partial | N | 21, 22 | Exercise B; graduation |
@@ -436,6 +439,9 @@ row.
   - **J, the crew's workspace.**
     - SquadOps supplies the regression and integration environment (2.11 §5).
     - The crew supplies the accounts, the clones, and admission under the lease (§2.8).
+    - **A test copy is the other place to work:** a complete SquadOps in a virtual machine on the Spark, which a role
+      opens, breaks and throws away without asking anybody (squad-ops SIP-0120). It can't reach the real one. The crew
+      can't open one yet (D-N27, §9.8).
     - Implementing roles can't read held-out material (squad-ops #3534).
   - **N, DEV-010 reconciled before any agent gets the full integration environment.** DEV-010's
     containment is the Unix account:
@@ -605,7 +611,7 @@ The owner sets the bounds at graduation.
 
 **Nostromo's own deployment remains an owner-authorized operation** (D-N9).
 
-### 2.7 SquadOps deploy and rollback interfaces: Partial, the crew's commands are missing
+### 2.7 SquadOps deploy and rollback interfaces: Partial, the crew's demonstration is missing
 
 - **What exists.**
   - The crew can read which revision is live (`campaignctl squadops-deploy`).
@@ -613,10 +619,13 @@ The owner sets the bounds at graduation.
     (`sips/accepted/SIP-0119-Deploy-Route.md` in squad-ops). A lane made its demonstration that day, with a failed
     deploy, a rollback and a recovery (squad-ops #3532). On 2026-12-30 it put batch 2 in service from the branch
     `next`, authorized by the owner and verified by a second identity (squad-ops #3924).
+  - **The broker's commands on that route are live since 2027-01-02** (#128): Lambert's request, Brett's verification
+    and Mother's rollback, each signed. So far the crew has read which revision is in service, and been refused what it
+    has to be refused. It has deployed, verified and rolled back nothing.
   - Nostromo's own deploy and rollback are built (`nostromo-release.py`).
 - **1.0 work.**
   - **S:** delivered, as above.
-  - **J:** the broker's commands on that route (#128), and the crew's own demonstration. Both are missing.
+  - **J:** the broker's commands on that route (#128), which are live, and the crew's own demonstration, which is missing.
     - **Two new broker clients,** never one of the three Campaign clients:
       - `deployer` (`deploys:read`, `deploys:execute`);
       - `deploy-verifier` (`deploys:read`, `deploys:verify`).
@@ -633,6 +642,8 @@ The owner sets the bounds at graduation.
     - **The crew deploys only from `next`:** a revision that is authorized (§2.6) and on that branch, whoever asks,
       Parker included. SquadOps's service takes `main` as well, so the broker itself refuses a revision that only
       `main` holds. A rollback keeps its own rule, and returns to a verified revision.
+    - **All of `next` is tried in a test copy first** (D-N27), and the owner sees what was tried before authorizing the
+      batch's one deployment. **The broker doesn't check that.** It checks that `next` holds the revision.
     - **A model only asks.** SquadOps's service does the build, the checks and the deploy by its own program, and none
       of it in a crew account.
     - **When a deploy, a verification or a rollback ends, a program tells whoever acts next.** The local roles can't
@@ -670,6 +681,8 @@ The owner sets the bounds at graduation.
   `box:operate` is admin's (the squad-ops matrix draft, squad-ops PR #3550; #3541). Taking the lease
   through the broker therefore needs the owner to grant that scope to a crew client. It would be a
   fourth or fifth client, never one of today's three, and it is a security scope, ruled at the gate.
+- **An open test copy and a Campaign that asked for the engine to itself refuse each other** (D-N27), once SquadOps's
+  runtime has its part of it. So whoever plans a launch looks first whether a session is open.
 - **How the crew supervises a counted Campaign while Mother and Brett are stopped:**
   - **The deterministic services keep running and use no inference:**
     - the broker;
@@ -1387,6 +1400,9 @@ the crew when it passes independent commissioning.
 | N11 | 11. The handover record and graduation | Knowledge transfer, and `GOVERNANCE.md` completed (G10). Open items (G11). Then the owner's decision and `v1.0.0`. | Claude Code (its last act); the owner | — |
 | N12 | 12. The 3.0 plan | §8.1 | The crew | 3.x |
 
+**Where the Spark's test copy falls** (D-N27, §9.8): between N5 and the deployment of SquadOps's batch 4. That batch is N9's
+rung 4, and SquadOps's plan has it before exercise B, so its deployment comes earlier than N9's row suggests.
+
 **Why Claude Code builds the guards:** the crew doesn't write its own guardrails. 2.11 D3 rules that
 a lane works here by pull request, reviewed by Dallas. These are the guards:
 - the interlock;
@@ -1483,7 +1499,7 @@ own"). Each is settled on the most restrictive option, and each stays the owner'
 
 | | Settled | Why | Owner action it needs |
 |---|---|---|---|
-| D-N15, the implementing roles' execution boundary for SquadOps's integration suite (before N3) | **No crew account joins `docker`, or any other route to root.** **The suite's result is read from SquadOps's CI,** which runs it on every push to a pull request that changes more than documents. There is no test runner of our own (D-N22, which replaces the constrained runner first settled here). DEV-010 stays as it is for editing and pushing, recorded as reconciled on that basis. | SquadOps's integration suite starts Postgres, Redis and RabbitMQ as containers (`scripts/dev/ci_integration_services.sh`). On the Spark, the `docker` group is root-equivalent (PR #17), so granting it would make every implementing role root on the box that holds every key. | None |
+| D-N15, the implementing roles' execution boundary for SquadOps's integration suite (before N3) | **No crew account joins `docker`, or any other route to root.** **The suite's result is read from SquadOps's CI,** which runs it on every push to a pull request that changes more than documents. There is no test runner of our own (D-N22, which replaces the constrained runner first settled here). **Amended by D-N27:** a role may also run the suite inside a test copy, and CI's result stays the one that counts. DEV-010 stays as it is for editing and pushing, recorded as reconciled on that basis. | SquadOps's integration suite starts Postgres, Redis and RabbitMQ as containers (`scripts/dev/ci_integration_services.sh`). On the Spark, the `docker` group is root-equivalent (PR #17), so granting it would make every implementing role root on the box that holds every key. | None |
 | D-N16, how the budget ledger reads actual spend (before N2's ledger) | **No admin credential on the Spark.** The live ledger reads each role's own session logs (`token-report.sh`, extended to Claude) at the price table's rates. The owner reconciles it monthly against the Console and the OpenAI dashboard. A log gap, or a month not reconciled, makes the state stale, and stale state refuses discretionary work (§2.10). A read-only usage credential is taken up later only if a provider offers one scoped that narrowly, read before it is chosen. | Both providers' usage APIs need an organization-admin credential, which shouldn't sit on the box the crew runs on. | A monthly reconciliation, about 10 minutes |
 | D-N17, who gives the non-author approval on Nostromo's own pull requests (before N0b's protection) | **No crew App on this repository** (the scope in §0: the crew has no clone of Nostromo and no App on it). The approval is the owner's. The author is a separate identity for Claude Code sessions, so the owner isn't approving their own pull request. Dallas still reviews lane pull requests as 2.11 D3 names, by reading the public pull request; that review is advisory, not GitHub's approval. **Until the identity exists:** `main` requires the suite and forbids force-pushes and deletion, and the owner's approval of each merge stands in for the non-author approval. That control is **interim**, and never reported as equivalent to an enforced one (§2.6). At graduation it is replaced, or accepted as a stated residual risk (§6). | The plan's earlier recommendation, Dallas's App with `pull_requests: write`, would give a crew role a GitHub hold on the repository that holds its own guardrails, which the owner's scope ruling rules out. | Creating the Claude Code sessions' identity: one org-owned App with `contents: write` and `pull_requests: write` on this repository only, excluded from any bypass. **Scoped to Nostromo only.** Any identity for the squad-ops lanes is squad-ops #3538's separate decision, and no credential spans both repositories. |
 
@@ -1497,7 +1513,7 @@ Seven rulings, when this plan was reconciled with the backlog.
 | 2 | No discretionary work until exercise A's figures are in. The cadence and the observation period are set when A closes. Mother's bound: at most one summarizing handoff in a thread, and no message of the owner's unanswered. | §2.2, §2.10 |
 | 3 | SquadOps builds the merge executor, and Nostromo checks it against §2.6's conditions. The delegation draft is kept in SquadOps's handover record, and Nostromo writes no second one. | §2.6, §5, §7 (N9) |
 | 4 | The sessions' own GitHub App (D-N17) comes before release 0.3. | [The roadmap](nostromo-release-roadmap.md) |
-| 5 | No test runner of our own. The integration suite's result is read from SquadOps's CI. | §9.2 (D-N15) |
+| 5 | No test runner of our own. The integration suite's result is read from SquadOps's CI. (A role may also run it in a test copy: D-N27.) | §9.2 (D-N15) |
 | 6 | The crew's contribution command is deferred past 1.0, with squad-ops #3137. | §2.13 (row 11) |
 | 7 | A paid review call that a restart cut off may be made once more: only after a restart, once, and with its cost reserved again in full. Any other paid call is never repeated. | #103 (row 3), not built yet |
 
@@ -1650,6 +1666,37 @@ D-N13's two reviews of Lambert's changes, D-N15 (no route to root), D-N9 (Nostro
 
 **Open:** whether the local model is good enough for this work, and whether a third crew role on it slows the others.
 Her qualification answers both.
+
+### 9.8 Ruled by the owner on 2026-12-29 and 2027-01-02 (D-N27)
+
+**On 2026-12-29** the owner accepted SquadOps's design for a test copy (squad-ops SIP-0120, §3.9), and amended the ruling
+of 2026-12-25 with it: a builder may also run the integration suite inside a test copy. CI's result stays the one that
+counts, and the crew still builds no test runner of its own.
+
+**On 2027-01-02** the owner wanted the Spark's test copy ready before batch 4, so that the crew goes through the whole
+sequence on the first deployment of its own, and had the order settled with the SquadOps session. Both sessions agreed on it
+that day:
+
+| order | what | waits for |
+|---|---|---|
+| 1 | Exercise A, then the 2.11.0 release. Nothing of the Spark's test copy comes into it | The owner's go for the exercise, and squad-ops's change control (squad-ops #3538) |
+| 2 | The rest of squad-ops #3913: `next` is deployed with the runtime's part in it, by SquadOps's own session. Then the login to the live realm, a key for each builder, and one real change that a builder takes through a test copy | The cut, and the owner's yes to each |
+| 3 | Batch 4: the crew tries all of `next` in a test copy, the owner sees that and authorizes, Lambert requests the one deployment, and Brett its verification | 2 |
+
+- **If step 2 is late,** the owner decides whether batch 4 waits. SquadOps's session advises that it doesn't: each push to
+  `next` already starts a test copy on GitHub, with one scripted cycle.
+- **Where it stands:** the host's side is installed on the Spark since 2027-01-01, and its proof held, 312 of 312. Until
+  step 2 is done, the crew can't open a session.
+- **Who gets a key:** the builders who open a session, and SquadOps's session had planned for two. Ripley proposes which,
+  and who tries all of `next`, best a role that didn't write most of the batch. The owner approves each key. Reading the
+  evidence needs none.
+- **What each such account needs from us:** an SSH key pair made in that account, whose private half never leaves it, and
+  the two settings that SquadOps's `docs/ops/engineering_sessions.md` §1 names. How the crew is told to use it is a change to
+  its prompts, made with step 2 by reviewed pull request.
+- **What a test copy can't show:** anything about a model or a prompt, because the answers in it are recorded. The batch's
+  application build stays on the real deploy.
+- **What it doesn't change:** the four authorizations (§2.6), who asks for a deployment (§2.7), and D-N15's rule that no crew
+  account gets a route to root. In a test copy a role administers only the throwaway machine.
 
 ---
 

@@ -273,4 +273,7 @@ Restated:              2026-12-26, for D-N15 and the owner's ruling of 2026-12-2
                        result is read from SquadOps's CI, no crew account joins `docker`, and no test
                        runner of our own is built. docs/runbooks/workspace.md names the accounts and what
                        they can't reach.
+                       2027-01-02, for D-N27: a role may also run that suite inside a test copy, once the
+                       crew can open one. That is a virtual machine apart from the role's account, so this
+                       deviation doesn't cover it, and the role still gets no Docker on the Spark.
 ```
