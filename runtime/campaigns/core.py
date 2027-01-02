@@ -14,6 +14,10 @@ class Refused(Exception):
     """An explicit policy, evidence or state refusal, safe to show the caller."""
 
 
+class NotSent(Refused):
+    """It failed before anything went to SquadOps: our own key, or its sign-in server. So nothing can have begun there."""
+
+
 class RefusedBySquadOps(Refused):
     """SquadOps answered a request with a refusal. The text gives only the status, as before.
 
@@ -88,6 +92,17 @@ class Store:
             CREATE TABLE IF NOT EXISTS observations(id TEXT PRIMARY KEY, fingerprint TEXT,
                 status TEXT, failures INTEGER DEFAULT 0, report TEXT);
             CREATE TABLE IF NOT EXISTS analyses(campaign TEXT PRIMARY KEY, body TEXT);
+            CREATE TABLE IF NOT EXISTS deploys(record TEXT PRIMARY KEY, action TEXT NOT NULL, revision TEXT NOT NULL,
+                channel TEXT NOT NULL, thread TEXT NOT NULL, asked REAL NOT NULL, heard TEXT);
+            -- Above, `heard` is how it ended, once the role whose move that is has read it in its own answer. It isn't told again.
+            -- Each time a request was sent. SquadOps keeps a record of every one it refuses, under no id of ours.
+            -- `heard` is when its own answer came. `ended` is set as well when the answer to a later attempt settled it.
+            CREATE TABLE IF NOT EXISTS deploy_attempts(n INTEGER PRIMARY KEY, id TEXT NOT NULL, caller TEXT NOT NULL,
+                action TEXT NOT NULL, revision TEXT NOT NULL, channel TEXT NOT NULL, thread TEXT NOT NULL,
+                sent REAL NOT NULL, heard REAL, ended REAL, record TEXT, unsure TEXT);
+            -- The refusals of an act that its role hasn't confirmed reading. `about` is a commit, or the record to verify.
+            CREATE TABLE IF NOT EXISTS deploys_unheard(id TEXT PRIMARY KEY, caller TEXT NOT NULL, action TEXT NOT NULL,
+                about TEXT NOT NULL, channel TEXT NOT NULL, thread TEXT NOT NULL, said TEXT NOT NULL, at REAL NOT NULL);
             CREATE TABLE IF NOT EXISTS launches(definition TEXT PRIMARY KEY, request TEXT UNIQUE, campaign TEXT);
             CREATE TABLE IF NOT EXISTS definition_checks(name TEXT PRIMARY KEY, body TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS refusal_tests(campaign TEXT PRIMARY KEY, body TEXT NOT NULL);
@@ -188,6 +203,7 @@ class Broker:
     def __init__(self, store, api, policy, verify_event, window=None):
         self.store, self.api, self.policy, self.verify_event = store, api, policy, verify_event
         self.window = window
+        self.heard = None  # what to do once the caller has confirmed that it read the answer
 
     def handle(self, caller, request):
         if caller not in ROLES:
@@ -205,6 +221,9 @@ class Broker:
         from .launch import COMMANDS as LAUNCH_COMMANDS, Launches
         if command in LAUNCH_COMMANDS:
             return Launches(self).handle(caller, command, args, request)
+        from .deploys import COMMANDS as DEPLOY_COMMANDS, Deploys
+        if command in DEPLOY_COMMANDS:
+            return Deploys(self).handle(caller, command, args, request)
         from .evidence import COMMANDS, Evidence
         if command in COMMANDS:
             return Evidence(self).handle(command, args)

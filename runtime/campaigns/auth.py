@@ -12,7 +12,7 @@ import urllib.request
 import uuid
 from pathlib import Path
 
-from .core import Refused, RefusedBySquadOps, canonical
+from .core import NotSent, Refused, RefusedBySquadOps, canonical
 
 
 def b64(raw):
@@ -26,13 +26,18 @@ def assertion(client, now=None):
               "iat": now, "exp": now + 60, "jti": str(uuid.uuid4())}
     message = (header + "." + b64(canonical(claims).encode())).encode()
     key = Path(client["key_file"])
-    if key.is_symlink() or key.stat().st_mode & 0o077:
-        raise Refused("client signing key must be an owner-only regular file")
+    if key.is_symlink() or not key.is_file() or key.stat().st_mode & 0o077:
+        raise NotSent("client signing key must be an owner-only regular file")
     result = subprocess.run(["openssl", "dgst", "-sha256", "-sign", str(key)],
                             input=message, capture_output=True, timeout=10)
     if result.returncode:
-        raise Refused("client assertion signing failed")
+        raise NotSent("client assertion signing failed")
     return message.decode() + "." + b64(result.stdout)
+
+
+# What a refusal of SquadOps's deploy service names beside its words, and the shape each may have.
+DEPLOY_REFUSED = {"refusal": r"[a-z_]{1,64}", "record_id": r"dpl_[0-9a-f]{12}", "would_return_to": r"[0-9a-f]{40}",
+                  "backup": r"[A-Za-z0-9_.-]{1,120}"}
 
 
 class NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -55,9 +60,14 @@ def said(error):
         code, message = told["code"], told["message"]
         if not (isinstance(code, str) and re.fullmatch(r"[A-Z][A-Z0-9_]{0,63}", code) and isinstance(message, str)):
             return None
-        fields = ((told.get("details") or {}).get("fields") or []) if isinstance(told.get("details"), dict) else []
-        return {"code": code, "message": line(message, 400),
-                "fields": [line(f["field"], 120) for f in fields[:20] if isinstance(f, dict) and isinstance(f.get("field"), str)]}
+        details = told["details"] if isinstance(told.get("details"), dict) else {}
+        kept = {"code": code, "message": line(message, 400),
+                "fields": [line(f["field"], 120) for f in (details.get("fields") or [])[:20]
+                           if isinstance(f, dict) and isinstance(f.get("field"), str)]}
+        if code == "DEPLOY_REFUSED":
+            kept["deploy"] = {name: details[name] for name, shape in DEPLOY_REFUSED.items()
+                              if isinstance(details.get(name), str) and re.fullmatch(shape, details[name])}
+        return kept
     except Exception:
         return None
 
@@ -92,6 +102,27 @@ class API:
         except (OSError, ValueError):
             raise Refused("runtime box state unreadable; shared inference stays closed") from None
 
+    def on_next(self, revision):
+        """Whether SquadOps's branch `next` holds this commit: GitHub's public comparison, without a login.
+
+        The second page leaves the files out, so the answer stays small. Unread is a refusal, never a yes.
+        """
+        request = urllib.request.Request(
+            f"https://api.github.com/repos/backspring-labs/squad-ops/compare/{revision}...next?per_page=1&page=2",
+            headers={"Accept": "application/vnd.github+json", "User-Agent": "campaign-broker"})
+        try:
+            with self.opener.open(request, timeout=10) as response:
+                raw = response.read(1048577)
+            if len(raw) > 1048576:
+                raise ValueError()
+            return json.loads(raw)["status"] in {"ahead", "identical"}
+        except urllib.error.HTTPError as error:
+            if error.code == 404:
+                return False
+            raise Refused("GitHub didn't say whether `next` holds this commit; this wasn't sent to SquadOps") from None
+        except (OSError, ValueError, KeyError, TypeError, http.client.HTTPException):
+            raise Refused("GitHub didn't say whether `next` holds this commit; this wasn't sent to SquadOps") from None
+
     def token(self, principal):
         held = self.tokens.get(principal)
         if held and held[1] > time.time() + 20:
@@ -117,8 +148,8 @@ class API:
             if (error.code in {502, 503, 504} if isinstance(error, urllib.error.HTTPError)
                     else isinstance(error, (OSError, http.client.HTTPException))):
                 from .core import SIGN_IN_AWAY
-                raise Refused(SIGN_IN_AWAY) from None
-            raise Refused("service authentication failed; ask the owner to check provisioning") from None
+                raise NotSent(SIGN_IN_AWAY) from None
+            raise NotSent("service authentication failed; ask the owner to check provisioning") from None
 
     def __call__(self, principal, method, path, body, *, query=None):
         raw = self.request(principal, method, path, body, query=query)
@@ -143,12 +174,15 @@ class API:
                 raise Refused("invalid evidence page")
             path += "?" + urllib.parse.urlencode({"offset": offset, "limit": count})
         token = self.token(principal)
-        request = urllib.request.Request(self.config["api_url"].rstrip("/") + path,
+        # The deploy service is SquadOps's second address. It looks at the whole box before it answers, and the broker's
+        # own caller waits for 90 s.
+        own = self.config.get("clients", {}).get(principal, {}).get("api_url")
+        request = urllib.request.Request((own or self.config["api_url"]).rstrip("/") + path,
                                          data=None if body is None else canonical(body).encode(),
                                          method=method, headers={"Authorization": "Bearer " + token,
                                                                  "Content-Type": "application/json"})
         try:
-            with self.opener.open(request, timeout=30) as response:
+            with self.opener.open(request, timeout=70 if own else 30) as response:
                 raw = response.read(limit + 1)
                 # A bounded read of an answer cut off on its way gives what came, without an error.
                 if len(raw) <= limit and getattr(response, "length", None):

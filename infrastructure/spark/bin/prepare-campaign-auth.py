@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Owner-side preparation: create three scoped JWT-authenticated clients; never print credentials.
+"""Owner-side preparation: create five scoped JWT-authenticated clients; never print credentials.
 
   prepare-campaign-auth.py --channels UUID...   create the clients that don't exist; check the ones that do
-  prepare-campaign-auth.py --check              check all three; change nothing
+  prepare-campaign-auth.py --check              check all five; change nothing
   prepare-campaign-auth.py --remove-operator    take `operator` off campaign-review, after asking, while an operator
                                                 holds SquadOps's box
 
@@ -45,6 +45,10 @@ from runtime.campaigns.core import Refused
 CLIENTS = {"control": ("campaign-operations", ["campaign-supervisor"]),
            "review": ("campaign-review", ["campaign-supervisor"]),
            "read": ("campaign-evidence", ["campaign-triage"])}
+# --remove-operator is about those three, and has to work before the two below exist: preparation refuses until it is done.
+CAMPAIGN = tuple(CLIENTS)
+# SquadOps's deploy service keeps whoever asks for a deployment apart from whoever verifies it by the client (SIP-0119 §3.3).
+CLIENTS |= {"deploy": ("deploy-operations", ["deployer"]), "verify": ("deploy-verification", ["deploy-verifier"])}
 # With either of these, SquadOps doesn't ask whether a Campaign delegated its escalated plan gate.
 BYPASS = {"cycles:write", "campaigns:control"}
 
@@ -182,7 +186,7 @@ def not_ready(kc, realm, staging, principal):
 
 
 def credentials(args, folder, principal, client_id):
-    return {"client_id": client_id, "key_file": str(folder/(principal + ".pem")), "kid": "campaign-" + principal + "-v1",
+    return {**({} if principal in CAMPAIGN else {"api_url": args.deployer}), "client_id": client_id, "key_file": str(folder/(principal + ".pem")), "kid": "campaign-" + principal + "-v1",
             "token_url": args.keycloak + "/realms/" + args.realm + "/protocol/openid-connect/token",
             "token_connect_url": args.keycloak_connect + "/realms/" + args.realm + "/protocol/openid-connect/token"}
 
@@ -206,7 +210,8 @@ def report(kc, args, config, say=log):
     """Print each client's roles, and what SquadOps lets a fresh token do. Returns what is wrong, each with the names in it."""
     api = API(config)  # new each time, because it keeps tokens, and an older token keeps its older roles
     wrong = []
-    for principal, (client_id, roles) in CLIENTS.items():
+    for principal in config["clients"]:
+        client_id, roles = CLIENTS[principal]
         client = registered(kc, client_id)
         if client is None:
             wrong.append((client_id + ": not in the realm", ()))
@@ -369,6 +374,7 @@ def main():
     p.add_argument("--keycloak", default="http://spark:8180")
     p.add_argument("--keycloak-connect", default="http://127.0.0.1:8180", help="host-local transport; issuer stays --keycloak")
     p.add_argument("--api", default="http://127.0.0.1:8001")
+    p.add_argument("--deployer", default="http://127.0.0.1:8010", help="SquadOps's deploy service, which listens on the Spark only")
     p.add_argument("--staging", default=str(Path.home()/".config/nostromo/campaign-provision"))
     mode = p.add_mutually_exclusive_group(required=True)
     mode.add_argument("--channels", nargs="+", help="decision channel UUIDs, not names")
@@ -384,11 +390,14 @@ def main():
         raise SystemExit("staging directory must exist, be owner-only and not be a symlink")
     if args.channels:
         return prepare(args, staging)
-    config = {"api_url": args.api, "clients": {principal: credentials(args, staging, principal, client_id)
-                                               for principal, (client_id, _roles) in CLIENTS.items()}}
-    missing = [c["key_file"] for c in config["clients"].values() if not Path(c["key_file"]).exists()]
+    config = {"api_url": args.api, "clients": {principal: credentials(args, staging, principal, CLIENTS[principal][0])
+                                               for principal in (CAMPAIGN if args.remove_operator else CLIENTS)}}
+    missing = {principal: c["key_file"] for principal, c in config["clients"].items() if not Path(c["key_file"]).exists()}
     if missing:
-        raise SystemExit("no staged signing key: " + ", ".join(missing) + ". To copy the broker's back: docs/runbooks/campaign-control.md")
+        new = ("" if set(missing) <= set(CAMPAIGN) else
+               " The two for deployments are made by the first preparation with --channels: until then there is nothing to copy for them.")
+        raise SystemExit("no staged signing key: " + ", ".join(missing.values()) +
+                         ". To copy the broker's back: docs/runbooks/campaign-control.md." + new)
     wrong, say = [], evidence if args.remove_operator else log
     try:
         if args.remove_operator:
@@ -472,7 +481,7 @@ def prepare(args, staging):
             print(principal + ": separate signed-JWT client, roles " + ", ".join(roles), flush=True)
         api = API(config)
         for principal in CLIENTS:
-            api(principal, "GET", "/api/v1/projects", None)
+            api(principal, "GET", "/api/v1/projects" if principal in CAMPAIGN else "/api/v1/deploys/current", None)
             print(principal + ": authenticated read through deployed API succeeded", flush=True)
         kc = connect(args)  # again: Keycloak's admin sign-in lasts a minute, and SquadOps may have been slow to answer
         wrong = report(kc, args, config)  # and after: every client, new or not, as SquadOps will see it

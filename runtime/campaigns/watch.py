@@ -338,6 +338,77 @@ def canvas(packets, names):
     return "\n".join(lines) + "\n"
 
 
+def mention(whom, keys):
+    """The CLI's words to mention somebody: the owner (True) when it is their move, which starts no turn and makes Desktop
+    notify them. Of the crew only Brett, about a deployment: that model is local, and a paid role's turn would cost."""
+    return ["--mention", keys[{True: "owner", "brett": "brett"}[whom]]] if whom else []
+
+
+UNREAD_DEPLOY = 30  # polls. A deploy restarts SquadOps's sign-in server, so a few minutes unread are usual.
+UNANSWERED = 5  # polls in which SquadOps's list was read and doesn't have the request.
+STILL_HELD = 3  # polls. SquadOps writes a refusal down first, and gives its box back a moment later.
+
+
+def told_reason(said):
+    """SquadOps's own words, as a sentence to follow another."""
+    from .drafting import shown
+    said = shown(str(said or ""))[:400].rstrip(". ")
+    return f" {said}." if said else ""
+
+
+def deploy_notice(item, record, current):
+    """What to tell about a deployment the crew asked for, as (what it is, text, whom to wake), or None.
+
+    The local roles can't wait for one: their turns end, and nothing else wakes them. Posts here are signed with Mother's
+    key, and a harness ignores what its own role posts. So Brett is the one who is woken, and passes a failure on to her.
+    """
+    from .drafting import shown
+    what, state, short = item["action"], record["state"], f"`{item['revision'][:9]}`"
+    if state == "verified":
+        # Brett had that in his own answer, unless it got lost or somebody else verified it.
+        return state, f"**SquadOps {what} verified:** {short}, and everything read of it matched. Next: nobody, it is done.", False
+    why = told_reason(record.get("said"))
+    if state == "refused":
+        # By a check that SquadOps makes after it has answered, such as the one for the models a revision needs.
+        told = f"**SquadOps {what} refused:** {short}.{why} Nothing in service changed"
+        if what == "rollback":  # Today SquadOps refuses one only in its answer, which Mother reads herself.
+            return state, (f"{told}, so what it was to replace still stands. Brett, tell Mother: another one is hers to ask for. "
+                           "Next: Brett."), "brett"
+        return state, (f"{told}, so there is nothing to roll back. `campaignctl deploy-record`, record `{item['record']}`, has the "
+                       "details. Next: Parker, who asked for it."), False
+    if state == "interrupted" or state == "failed" and what == "rollback":
+        return state, f"@jladd **SquadOps {what} {state}:** {short}.{why} Recovering from that is yours. Next: you.", True
+    if current.get("recovery_overdue") and current.get("act_on") == item["record"]:
+        # Once for each state: a slow step that the owner heard of says nothing of a failure that nobody acts on later.
+        return "overdue:" + state, (f"@jladd **SquadOps {what} overdue:** {short} is {shown(state.replace('_', ' '))}, past the time "
+                           "SquadOps gives it. Next: you."), True
+    if state == "waiting_for_verification":
+        done = "is running" if what == "deploy" else "is back"
+        return state, (f"**SquadOps {what} finished:** {short} {done}, not verified yet. Brett, ask for that with `campaignctl "
+                       f"deploy-verify`, record `{item['record']}`, and say here what it reads. If it doesn't match, tell Mother. "
+                       "Next: Brett."), "brett"
+    if state == "not_matched":  # Brett had that in his own answer too, unless it got lost.
+        return state, (f"**SquadOps {what} not matched:** {short} was verified, and something doesn't match. Brett, read `campaignctl "
+                       f"deploy-record`, record `{item['record']}`, and tell Mother what: a rollback is hers to ask for. Next: Brett."), "brett"
+    if state == "failed":
+        return state, (f"**SquadOps deploy failed:** {short}.{why} Brett, read `campaignctl deploy-record`, record "
+                       f"`{item['record']}`, and tell Mother what failed: a rollback is hers to ask for. Next: Brett."), "brett"
+    return None
+
+
+def unheard_notice(item):
+    """A refusal that its role never confirmed reading, as (text, whom to wake)."""
+    by, verifies = item["caller"].capitalize(), item["action"] == "verification"
+    about = f"`{item['about'] if verifies else item['about'][:9]}`"
+    text = (f"**SquadOps {item['action']}, answer not read:** {by} asked for it, for {about}, and the call ended before this could be "
+            f"read:{told_reason(item['said'])} " + ("" if verifies else "Nothing began. "))
+    if item["caller"] == "mother":
+        return text + "Brett, tell Mother: what comes next is hers to ask for. Next: Brett.", "brett"
+    if item["caller"] == "brett":
+        return text + "Brett, go on from there. Next: Brett.", "brett"
+    return text + f"Next: {by}.", False
+
+
 class Watcher:
     def __init__(self, db, rpc, publish, publish_report, publish_canvas=None):
         self.db, self.rpc, self.publish, self.publish_report = db, rpc, publish, publish_report
@@ -417,6 +488,114 @@ class Watcher:
             self.db.commit()
             self.adopting = False
         self.refresh_canvas(tracked, packets, names)
+
+    def tell_deploy(self):
+        """Each thing about a deployment the crew asked for is told once, in the thread of its request.
+
+        Two are followed: the newest that isn't over, and the one that SquadOps says waits for somebody, should that be
+        another. What can't be posted is tried again at the next poll, and keeps nothing else from being told.
+        """
+        failed = []
+        for tell in (self.tell_unanswered, self.tell_followed):
+            try:
+                tell(failed)
+            except Exception as error:
+                failed.append(error)
+        if failed:
+            raise failed[0]
+
+    def remembered(self, key, fresh):
+        row = self.db.execute("SELECT value FROM watcher_meta WHERE key=?", (key,)).fetchone()
+        return json.loads(row[0]) if row else fresh
+
+    def remember(self, key, was):
+        self.db.execute("INSERT OR REPLACE INTO watcher_meta VALUES(?,?)", (key, json.dumps(was)))
+        self.db.commit()
+
+    def tell_unanswered(self, failed):
+        """A request that SquadOps has is followed from here on. About any other, the owner is asked: its role's turn has ended."""
+        answer = self.rpc({"command": "deploy-unanswered", "args": {}})
+        for item in answer["requests"]:
+            key = f"deploy-request:{item['id']}:{item['sent']}"  # sent again, it is waited for again
+            was = self.remembered(key, {"told": [], "missing": 0, "unsure": 0, "unread": 0})
+            kind = "unread" if not answer["read"] else "unsure" if item["unsure"] else "missing"
+            was[kind] += 1
+            what, by = f"**SquadOps {item['action']} without an answer:** `{item['revision'][:9]}`", item["by"].capitalize()
+            again = f"Sending it again is {by}'s, with the same request id. Next: you."
+            try:
+                if was[kind] >= (UNREAD_DEPLOY if kind == "unread" else UNANSWERED) and kind not in was["told"]:
+                    self.publish(item, f"@jladd {what}. " + (
+                        f"For {UNREAD_DEPLOY} minutes I couldn't read whether {by}'s request arrived, so nothing is assumed. Next: you."
+                        if kind == "unread" else
+                        f"SquadOps has `{item['unsure']}`, and I can't tell whether {by}'s request made it or another one did. I follow "
+                        f"it if it began, and assume nothing about this request. {again}" if kind == "unsure" else
+                        f"{by} sent it {item['attempts']} times. SquadOps refused {item['refused']}:{told_reason(item['said'])} The rest isn't in "
+                        f"its list after {UNANSWERED} minutes, so nothing began. {again}" if item["refused"] else
+                        f"{by}'s request isn't in SquadOps's list after {UNANSWERED} minutes, so nothing began. {again}"), True)
+                    was["told"].append(kind)
+                self.remember(key, was)
+            except Exception as error:
+                failed.append(error)
+        for item in answer["unheard"]:
+            key = f"deploy-unheard:{item['id']}:{item['at']}"
+            try:
+                if not self.remembered(key, False):
+                    self.publish(item, *unheard_notice(item))
+                    self.remember(key, True)
+            except Exception as error:
+                failed.append(error)
+
+    def tell_followed(self, failed):
+        followed = []
+        for item in self.rpc({"command": "deploy-tracked", "args": {}}):
+            was = self.remembered("deploy:" + item["record"], {"told": [], "unread": 0})
+            if was.get("over") == "verified":
+                break  # Whatever came before it is settled.
+            if not was.get("over"):
+                followed.append((item, was))
+        if not followed:
+            return
+        try:
+            current = self.rpc({"command": "deploy-current", "args": {}})
+        except Exception:
+            current = None
+        for item, was in followed:
+            if item is not followed[0][0] and (current is None or item["record"] != current.get("act_on")):
+                continue
+            try:
+                record = current and self.rpc({"command": "deploy-record", "args": {"record": item["record"]}})
+            except Exception:
+                record = None
+            try:
+                if record is None:
+                    was["unread"] += 1
+                    if was["unread"] == UNREAD_DEPLOY:
+                        self.publish(item, f"@jladd **SquadOps {item['action']} unread:** I couldn't read how `{item['revision'][:9]}` is "
+                                           f"doing for {UNREAD_DEPLOY} minutes, so nothing is assumed. Next: you.", True)
+                else:
+                    self.tell_record(item, was, record, current)
+                # Only now, so that what couldn't be posted is told at the next poll.
+                self.remember("deploy:" + item["record"], was)
+            except Exception as error:
+                failed.append(error)
+
+    def tell_record(self, item, was, record, current):
+        state = record["state"]
+        # Over, and not let go: the runtime was away when SquadOps gave its box back. It never calls that overdue.
+        over = state in {"verified", "refused"}
+        held = over and item["record"] in (current.get("act_on"), current.get("box_held_by"))
+        was["held"] = was.get("held", 0) + 1 if held else 0
+        was["unread"], was["over"] = 0, state if over and not held else None
+        told = deploy_notice(item, record, current)
+        if told and told[0] not in (*was["told"], item["heard"]):
+            self.publish(item, told[1], told[2])
+            was["told"].append(told[0])
+        elif was["held"] >= STILL_HELD and "held" not in was["told"]:
+            self.publish(item, f"@jladd **SquadOps still holds its box** for the {item['action']} of `{item['revision'][:9]}` that " + (
+                "it refused, so no Campaign can start. Next: you." if state == "refused" else
+                "is verified, so no Campaign can start. When Brett asks for that verification once more, under a new request id, SquadOps "
+                "tries again to give it back. Next: you."), True)
+            was["told"].append("held")
 
     def known(self, tracked, packets):
         """Every tracked campaign's name, and which of them have closed, read now or remembered.
@@ -506,15 +685,9 @@ def main():
             raise RuntimeError("Buzz publication failed")
         return publication_result(command, result.stdout)
 
-    owner = config["public_keys"]["owner"]
-
-    def publish(item, text, mention_owner=False):
-        # Never a crew mention: every named agent would start a paid turn. The owner is mentioned only
-        # when it is the owner's move, which starts no turn and makes Desktop notify them.
-        command = ["messages", "send", "--channel", item["channel"], "--reply-to", item["thread"]]
-        if mention_owner:
-            command += ["--mention", owner]
-        return run(command, text)
+    def publish(item, text, whom=False):
+        return run(["messages", "send", "--channel", item["channel"], "--reply-to", item["thread"],
+                    *mention(whom, config["public_keys"])], text)
 
     def publish_report(cid, text, label):
         name = "closing-" + cid
@@ -538,6 +711,10 @@ def main():
             watcher.poll()
         except Exception:
             print("campaign watcher: source unavailable; retrying at the next scheduled observation", flush=True)
+        try:
+            watcher.tell_deploy()
+        except Exception:
+            print("campaign watcher: a deployment wasn't told; retrying at the next scheduled observation", flush=True)
         if args.once:
             break
         time.sleep(args.interval)

@@ -455,7 +455,7 @@ harnesses or TensorFold.
 ## Provision, install, and update
 
 1. The owner runs `prepare-campaign-auth.py` on Spark. It reads the existing Keycloak bootstrap
-   credential from the Keycloak container in memory, creates whichever of the three scoped service
+   credential from the Keycloak container in memory, creates whichever of the five scoped service
    clients are missing, and checks every client's staged key and effective roles, in the realm and in
    a fresh token as SquadOps reads it. New private keys and the configuration reach the `0700` owner
    staging directory only once every check has passed. Provisioning does not grant service-account
