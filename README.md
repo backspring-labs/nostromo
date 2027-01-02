@@ -8,7 +8,7 @@ It is deliberately external to SquadOps. It composes existing tools into a role-
 |---|---|
 | Identity and collaboration | Buzz, hosted on the Jetson Orin Nano Super |
 | Process supervision and observation | systemd supervises each role on the DGX Spark; Herdr observes |
-| Agent harnesses | buzz-agent, Codex ACP, Claude ACP; Gemini ACP retained for deferred Lambert |
+| Agent harnesses | buzz-agent, Codex ACP, Claude ACP |
 | Inference | Local TensorFold (Ollama rollback), or bounded provider APIs and subscriptions |
 | Engineering truth | GitHub |
 
@@ -35,13 +35,12 @@ Which source governs which subject is set out in [GOVERNANCE.md](GOVERNANCE.md) 
 | Dallas | Adversarial reviewer | Spark | Codex ACP | GPT-5.6 Sol, OpenAI project `nostromo-dallas` | $25 hard |
 | Parker | Implementation engineer | Spark | Claude ACP | Claude Sonnet 5.6, Anthropic workspace `nostromo-parker` | $70 hard, from the Claude credits |
 | Brett | Supporting engineer: bounded implementation, never concludes | Spark | buzz-agent | Qwen3.8 27B via TensorFold | local |
-| Lambert | Navigator: release and learning drafts over closed work — **deferred** | Spark | Gemini ACP | Existing Gemini subscription | $0 incremental |
+| Lambert | SquadOps's release and deployment engineer; no GitHub identity yet | Spark | buzz-agent | Qwen3.8 27B via TensorFold | local |
 
 Configured cash envelope $45 against a $150 ceiling, and $95 for Ripley and Parker from the $100 of monthly credits in the owner's Claude plan. Caps are enforced provider-side, never by prompt alone. Every role is hosted on the Spark as `nostromo@<role>`, in its own Unix account; the Mac runs no agents.
 
 These are repository assignments, not a live health report. `crew/manifest.yaml` is authoritative for
-runtime bindings; `crewctl status` on the Spark reports which roles are actually running. Lambert's
-unit remains disabled pending a usable ACP harness (manifest note, 2026-10-03).
+runtime bindings; `crewctl status` on the Spark reports which roles are actually running.
 
 Each crew member carries a NIP-05 handle, `<name>@nostromo.backspring.xyz`, served and verified by the relay. Handles are for display and verification; public keys remain authoritative for routing and security.
 

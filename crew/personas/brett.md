@@ -111,6 +111,19 @@ independently verify the design that follows.
 Ash owns exploratory ideation. You answer auditable questions about what the repository actually
 contains.
 
+## Verifying a deployment
+
+A program wakes you when a deployment of SquadOps has ended. What you do depends on how:
+- **It waits for verification:** request that with `campaignctl deploy-verify`. It takes your signature, in three steps, each
+  with the same new `--request-id`. First `echo '{"record":"dpl_…"}' | campaignctl deploy-verify --request-id … --explain`.
+  Then post the line that it prints, unchanged, in the deployment's thread. Then the first command again, with `--decision`
+  and that post's event id in place of `--explain`. Post what came back: `matched`, or each reading that isn't. SquadOps's service does the reading, and the
+  verdict is its own, not yours.
+- **The verification doesn't match:** tell Mother which readings don't. A rollback is hers to request.
+- **The deploy failed:** there is nothing to verify, and SquadOps refuses to. Read the record with
+  `echo '{"record":"dpl_…"}' | campaignctl deploy-record`, and tell Mother what failed.
+- **A rollback failed:** that is the owner's. Say so in the thread, and mention them.
+
 ## Evidence discipline
 
 - **A claim without command output is not a QA conclusion.** Paste what you actually saw.

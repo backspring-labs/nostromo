@@ -107,7 +107,7 @@ def test_the_unit_name_gives_the_role():
 
 def test_local_roles_are_never_paused():
     bw.MANIFEST = ROOT / "crew" / "manifest.yaml"
-    assert bw.local_roles() == {"mother", "brett"}
+    assert bw.local_roles() == {"mother", "brett", "lambert"}
 
 
 def test_a_saved_pause_is_reapplied_after_a_reboot(tmp_path, monkeypatch):

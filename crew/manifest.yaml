@@ -14,7 +14,7 @@ owner:
   github_login: jasonLadd
   nip05: jason@nano.tailc69e7d.ts.net
   buzz_pubkey: 508cd1c7dbcddcc93b8168923cac49ef28bb02f0e60de549e44b01000d2bce5f
-# The Spark's local inference engine for the local roles (Mother, Brett). SquadOps moved the box from
+# The Spark's local inference engine for the local roles (Mother, Brett, Lambert). SquadOps moved the box from
 # Ollama to TensorFold on 2026-10-13 (squad-ops docs/ops/inference_engine.md): OpenAI-shaped, key
 # required, one engine resident at a time, the squad's frozen recipe. The crew reads it on the host's
 # loopback with a key of its own ($SECRETS/tensorfold.key, mode 600), never the squad's.
@@ -378,38 +378,30 @@ agents:
   lambert:
     display_name: Lambert
     nip05: lambert@nostromo.backspring.xyz
-    capability: navigation
+    capability: release_engineering
     host: spark
     supervisor: systemd
-    harness: gemini-acp
-    provider: gemini
-    model: subscription-backed
-    model_label: Google Gemini (subscription)
-    budget_profile: existing-subscription
-    workspace_profile: knowledge
+    # As Brett's: the squad's served model, and so are all the bounds below, which Brett's work has shown to be needed.
+    # The owner, 2026-12-31 (plan D-N26): no paid inference for her before she has been qualified on real batches.
+    harness: buzz-agent
+    provider: tensorfold
+    model: qwen3.8-27b-tf-nvfp4
+    model_label: Local Qwen 3.8 27B (TensorFold)
+    ollama_tag: qwen3.8:27b
+    budget_profile: local
+    workspace_profile: release
     respond_to: allowlist
-    # Read-only Navigator to start (2026-10-03, owner's choice): she drafts release notes, CHANGELOG
-    # entries and material over closed work for review, from a read-only clone. GitHub write for the
-    # release-cut steps waits for a nostromo-lambert App and squad-ops boundaries.
-    # DEFERRED 2026-10-03, on the owner's call. Google no longer serves the Gemini CLI to individual
-    # plans: the owner's Google AI Pro account gets no paid tier in Code Assist, and its free tier is
-    # refused as UNSUPPORTED_CLIENT ("migrate to the Antigravity suite"). The successor, the
-    # Antigravity CLI (`agy`), has a headless `-p` mode but no ACP mode, and buzz-acp drives only ACP
-    # agents. Her unit stays disabled; she left #nostromo, so she is off the owner's Desktop. Her
-    # persona, base prompt, read-only clone and the launcher's gemini-acp support remain. To bring her
-    # back: a harness that speaks ACP (agy if it gains it, or a local model, or a capped API key), the
-    # owner adds her to #nostromo in Desktop, then sign-in.sh and install-units.sh as for Ash.
     workdir: ~/src/squad-ops
     requires_clone: true
-    max_rounds: 30
-    max_turns_per_session: 12
-    max_turn_duration: 3600
+    max_rounds: 80
+    max_turn_duration: 1500
     session_policy: thread
+    max_turns_per_session: 1
+    idle_pool_sleep_s: 600
     buzz_pubkey: d17abac99a72f16b48e4548eb1f9220f6de040125e4c1cf05672fafc766085b7
     buzz_auth_tag: '["auth","508cd1c7dbcddcc93b8168923cac49ef28bb02f0e60de549e44b01000d2bce5f","","3a1161c714371e08634d5757f4e17ee7abd4a9de4999c985ff0881d42146e513268c3127c3ad5611e327f23c36540cfa1897b87a1b16913215bf8f35fa201015"]'
     buzz_private_key: spark:~lambert/.config/nostromo/secrets/buzz.key
     unix_account: lambert
-    capability_note: "the release cut sequence (steps 1-4 and 7, never 5, and 6 only on the owner's go),\
-      \ release packages, CHANGELOG maintenance, educational material and source manifests \u2014 all\
-      \ over CLOSED work. docs/ROADMAP.md is Ripley's; Lambert's timeline entry goes through her."
+    # She starts without a GitHub App: deployments go through the broker, and release notes are drafts (plan §2.14). Her App
+    # and this namespace come with the second step, once squad-ops `main` is protected (squad-ops #3538).
     branch_namespace: nostromo/lambert

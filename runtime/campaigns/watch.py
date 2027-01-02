@@ -340,8 +340,9 @@ def canvas(packets, names):
 
 def mention(whom, keys):
     """The CLI's words to mention somebody: the owner (True) when it is their move, which starts no turn and makes Desktop
-    notify them. Of the crew only Brett, about a deployment: that model is local, and a paid role's turn would cost."""
-    return ["--mention", keys[{True: "owner", "brett": "brett"}[whom]]] if whom else []
+    notify them. Of the crew only Brett and Lambert, about a deployment: their model is local, and a paid role's turn would
+    cost."""
+    return ["--mention", keys[{True: "owner", "brett": "brett", "lambert": "lambert"}[whom]]] if whom else []
 
 
 UNREAD_DEPLOY = 30  # polls. A deploy restarts SquadOps's sign-in server, so a few minutes unread are usual.
@@ -374,8 +375,8 @@ def deploy_notice(item, record, current):
         if what == "rollback":  # Today SquadOps refuses one only in its answer, which Mother reads herself.
             return state, (f"{told}, so what it was to replace still stands. Brett, tell Mother: another one is hers to ask for. "
                            "Next: Brett."), "brett"
-        return state, (f"{told}, so there is nothing to roll back. `campaignctl deploy-record`, record `{item['record']}`, has the "
-                       "details. Next: Parker, who asked for it."), False
+        return state, (f"{told}, so there is nothing to roll back. Lambert, read `campaignctl deploy-record`, record "
+                       f"`{item['record']}`, and say here what it needs, and from whom. Next: Lambert."), "lambert"
     if state == "interrupted" or state == "failed" and what == "rollback":
         return state, f"@jladd **SquadOps {what} {state}:** {short}.{why} Recovering from that is yours. Next: you.", True
     if current.get("recovery_overdue") and current.get("act_on") == item["record"]:
@@ -404,9 +405,7 @@ def unheard_notice(item):
             f"read:{told_reason(item['said'])} " + ("" if verifies else "Nothing began. "))
     if item["caller"] == "mother":
         return text + "Brett, tell Mother: what comes next is hers to ask for. Next: Brett.", "brett"
-    if item["caller"] == "brett":
-        return text + "Brett, go on from there. Next: Brett.", "brett"
-    return text + f"Next: {by}.", False
+    return text + f"{by}, go on from there. Next: {by}.", item["caller"]  # Brett or Lambert, whose model is local
 
 
 class Watcher:

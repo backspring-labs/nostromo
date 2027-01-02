@@ -7,6 +7,7 @@ client that asked, nor of what isn't waiting for one; the old record for what is
 import io
 import json
 import os
+import re
 import socket
 import sqlite3
 import sys
@@ -133,7 +134,7 @@ def ask(world, caller, command, rid="ask-1", signer=None, signed=None, tags=None
             world.broker.heard()
 
 
-def deploy(world, caller="parker", revision=NEXT, **more):
+def deploy(world, caller="lambert", revision=NEXT, **more):
     return ask(world, caller, "deploy-request", revision=revision, reason="batch 3 is merged", **more)["result"]
 
 
@@ -182,7 +183,7 @@ def test_nostromo_itself_cant_be_deployed(world):
     with pytest.raises(Refused, match="`next` doesn't hold this commit"):
         deploy(world, revision=NOSTROMO)
     with pytest.raises(Refused, match="unexpected: repository"):
-        ask(world, "parker", "deploy-request", revision=NEXT, reason="r", repository="nostromo")
+        ask(world, "lambert", "deploy-request", revision=NEXT, reason="r", repository="nostromo")
     assert world.service.calls == []
 
 
@@ -224,7 +225,7 @@ def test_a_request_needs_its_own_roles_signature_on_this_very_commit(world, wron
 
 def test_a_finished_request_is_answered_from_its_receipt_and_its_id_binds_it(world):
     first = deploy(world)
-    again = ask(world, "parker", "deploy-request", revision=NEXT, reason="batch 3 is merged")
+    again = ask(world, "lambert", "deploy-request", revision=NEXT, reason="batch 3 is merged")
     assert again == {"replayed": True, "result": first} and len(writes(world)) == 1
     with pytest.raises(Refused, match="already binds different content"):
         deploy(world, revision=OLD)
@@ -265,6 +266,21 @@ def test_what_next_doesnt_hold_is_refused_before_anybody_signs_for_it(world):
         world.broker.handle(ASKS["deploy-request"], {"command": "deploy-request", "request_id": "check-1",
                                                      "args": {"revision": MAIN_ONLY, "reason": "a check"}})
     assert world.service.calls == [] and world.broker.store.db.execute("SELECT count(*) FROM receipts").fetchone()[0] == 0
+
+
+def test_the_runbooks_three_checks_of_lambert_answer_what_it_says(world):
+    """What the owner compares by eye before Lambert is started: each command as it is written there, from her account."""
+    runbook = (Path(__file__).resolve().parents[1] / "docs/runbooks/campaign-control.md").read_text()
+    steps = runbook[runbook.index("### Starting Lambert"):runbook.index("## The refusal tests of an exercise")]
+    commands = re.findall(r"""ssh lambert@spark 'echo "(.+)" \| campaignctl (\S+) --request-id (\S+)'""", steps)
+    answers = re.findall(r"^   - (`+)(.+)\1$", steps, re.M)
+    assert [c[1] for c in commands] == ["deploy-verify", "deploy-rollback", "deploy-request"] and len(answers) == 3
+    for (args, command, rid), (_, answer) in zip(commands, answers):
+        args = json.loads(args.replace('\\"', '"').replace("COMMIT", MAIN_ONLY))
+        with pytest.raises(Refused) as refused:
+            world.broker.handle("lambert", {"command": command, "args": args, "request_id": rid})
+        assert str(refused.value) == answer
+    assert world.service.calls == []
 
 
 def test_only_a_deploy_is_asked_about_next(world):
@@ -433,9 +449,9 @@ def test_a_finished_deploy_wakes_brett_once_in_the_thread_of_the_request(watched
 
 
 def test_a_program_wakes_no_paid_role():
-    keys = {role: role + "'s key" for role in ("owner", "brett", "parker", "ripley", "dallas", "mother")}
-    assert (mention(False, keys), mention(True, keys), mention("brett", keys)) == (
-        [], ["--mention", "owner's key"], ["--mention", "brett's key"])
+    keys = {role: role + "'s key" for role in ("owner", "brett", "parker", "ripley", "dallas", "mother", "lambert")}
+    assert (mention(False, keys), mention(True, keys), mention("brett", keys), mention("lambert", keys)) == (
+        [], ["--mention", "owner's key"], ["--mention", "brett's key"], ["--mention", "lambert's key"])
     for paid in ("parker", "ripley", "dallas"):
         with pytest.raises(KeyError):
             mention(paid, keys)
@@ -511,8 +527,8 @@ def test_a_deploy_refused_after_its_answer_is_told_once_with_its_reason(watched)
     assert watched.poll(2) == []
     watched.service.records[record].update(state="refused", said="the model qwen3.8-27b isn't loaded")
     [(thread, whom, text)] = watched.poll(31)
-    assert thread == THREAD and whom is False and "refused:" in text and "the model qwen3.8-27b isn't loaded. Nothing in service changed" in text
-    assert "there is nothing to roll back" in text and f"record `{record}`, has the details" in text and text.endswith("Next: Parker, who asked for it.")
+    assert thread == THREAD and whom == "lambert" and "refused:" in text and "the model qwen3.8-27b isn't loaded. Nothing in service changed" in text
+    assert "there is nothing to roll back" in text and f"record `{record}`" in text and text.endswith("Next: Lambert.")
     watched.service.calls.clear()
     assert watched.poll(2) == [] and watched.service.calls == []
 
@@ -575,8 +591,8 @@ def test_the_thread_is_the_requests_own(world, tags, thread):
 
 # A request whose answer never came (the review of 2027-01-01: nobody followed it until its role sent it again).
 
-ACTS = {"deploy": ("parker", "deploy-request", NEXT), "rollback": ("mother", "deploy-rollback", OLD)}
-DEPLOYER_WOKEN = False  # by what its own request was refused for: a paid role isn't
+ACTS = {"deploy": ("lambert", "deploy-request", NEXT), "rollback": ("mother", "deploy-rollback", OLD)}
+DEPLOYER_WOKEN = "lambert"  # by what its own request was refused for: that model is local
 
 
 def lost(world, how="after", action="deploy", rid="ask-1"):
@@ -627,7 +643,7 @@ def test_one_that_never_arrived_reaches_the_owner_once_and_can_still_be_sent_aga
     lost(watched, "on its way")
     assert watched.poll(UNANSWERED - 1) == []
     [(thread, whom, text)] = watched.poll(30)
-    assert (thread, whom) == (THREAD, True) and "nothing began" in text and "Parker's, with the same request id" in text
+    assert (thread, whom) == (THREAD, True) and "nothing began" in text and "Lambert's, with the same request id" in text
     assert deploy(watched)["state"] == "running" and len(watched.service.records) == 1
     assert read(watched, "deploy-unanswered") == {"read": True, "requests": [], "unheard": []}
 
@@ -647,7 +663,7 @@ def test_a_refusal_that_nobody_heard_is_told_with_its_reason(watched):
     record = lost(watched)
     watched.service.records[record].update(state="refused", said="no live authorization covers this")
     [(_, whom, text)] = watched.poll(3)
-    assert whom is False and "no live authorization covers this" in text
+    assert whom == "lambert" and "no live authorization covers this" in text
     with pytest.raises(Refused, match="no live authorization covers this.*new attempt needs a new request id"):
         deploy(watched)
 
@@ -783,7 +799,7 @@ def test_refused_each_time_it_is_told_once(watched):
     lost(watched)
     lost(watched)
     [(_, whom, text)] = watched.poll(UNANSWERED + 3)
-    assert whom is False and "refused:" in text and "docker doesn't answer" in text and states(watched)["ask-1"] == "refused"
+    assert whom == "lambert" and "refused:" in text and "docker doesn't answer" in text and states(watched)["ask-1"] == "refused"
 
 
 def test_a_refusal_that_names_the_record_in_the_way_says_nothing_of_it(watched):
@@ -869,7 +885,7 @@ def test_an_attempt_that_arrives_after_the_next_one_was_refused_is_followed(watc
     if begun:  # and refused a moment after its answer
         first = deploy(watched)["record"]
         watched.service.records[first].update(state="refused", said="a model is missing")
-        assert [whom for _, whom, _ in watched.poll()] == [False]
+        assert [whom for _, whom, _ in watched.poll()] == ["lambert"]
     assert watched.poll(3) == []
     record = watched.service.record("deploy", NEXT, "deploy", "waiting_for_verification")["record_id"]
     [(_, whom, text)] = watched.poll(UNANSWERED + 3)
@@ -881,7 +897,7 @@ def test_each_of_two_refused_requests_gets_its_own_refusal(watched):
     lost(watched)
     lost(watched, rid="ask-2")
     assert read(watched, "deploy-unanswered")["requests"] == [] and states(watched) == {"ask-1": "refused", "ask-2": "refused"}
-    assert [whom for _, whom, _ in watched.poll(UNANSWERED + 3)] == [False, False]
+    assert [whom for _, whom, _ in watched.poll(UNANSWERED + 3)] == ["lambert", "lambert"]
 
 
 def test_an_attempt_that_was_plainly_refused_isnt_waited_for(watched):
@@ -890,7 +906,7 @@ def test_an_attempt_that_was_plainly_refused_isnt_waited_for(watched):
     answer, watched.service.answer = watched.service.answer, lambda *_: (_ for _ in ()).throw(RefusedBySquadOps(401))
     refused(watched, "HTTP 401")
     watched.service.answer = answer
-    assert [whom for _, whom, _ in watched.poll(UNANSWERED + 3)] == [False] and states(watched)["ask-1"] == "refused"
+    assert [whom for _, whom, _ in watched.poll(UNANSWERED + 3)] == ["lambert"] and states(watched)["ask-1"] == "refused"
 
 
 def test_what_brett_has_heard_isnt_told_again_when_the_request_is_cleared_up(watched):
@@ -950,7 +966,7 @@ def test_a_refusal_after_the_other_request_was_settled_is_clear(watched):
     watched.service.sick = True
     refused(watched, "docker doesn't answer")
     lost(watched, rid="ask-2")
-    assert [whom for _, whom, _ in watched.poll(UNANSWERED + 3)] == [False] and states(watched)["ask-2"] == "refused"
+    assert [whom for _, whom, _ in watched.poll(UNANSWERED + 3)] == ["lambert"] and states(watched)["ask-2"] == "refused"
 
 
 def test_one_that_begins_while_another_is_refused_is_the_lost_one(watched):
@@ -1031,7 +1047,7 @@ def test_each_ending_reaches_whose_move_it_is_once(watched, state, action, answe
     told = [whom for _, whom, _ in watched.poll(STILL_HELD + 30)]
     # The answer itself told the role whose move it is. Lost, it is told here: Brett, who passes it on to Mother, or nobody woken.
     expected = [] if answer == "received" else [
-        {"refused": False if action == "deploy" else "brett", "verified": False, "not_matched": "brett"}[state]]
+        {"refused": "lambert" if action == "deploy" else "brett", "verified": False, "not_matched": "brett"}[state]]
     if state == "not_matched":  # It holds the box until it is rolled back. SquadOps says when that takes too long.
         assert told == expected
         service.overdue = True
@@ -1243,7 +1259,7 @@ def test_a_refused_deploy_is_followed_until_squadops_gives_its_box_back(watched)
     record = ended(watched, "refused", "the model isn't loaded")
     watched.service.holds = record
     told = watched.poll(STILL_HELD + 3)
-    assert [whom for _, whom, _ in told] == [False, True] and "still holds its box" in told[1][2]
+    assert [whom for _, whom, _ in told] == ["lambert", True] and "still holds its box" in told[1][2]
     watched.service.holds = None
     assert watched.poll() == []
     watched.service.calls.clear()

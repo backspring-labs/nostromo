@@ -4,7 +4,7 @@ channels:
   - name: nostromo
     id: 9f4ab953-d3ce-4335-be39-3a5f6db007c3
     purpose: Govern the crew. Presence, status, budget, escalations.
-    members: [owner, mother, ripley, dallas, parker, brett, ash]
+    members: [owner, mother, ripley, dallas, parker, brett, ash, lambert]
   - name: squadops
     id: 61ebdf50-d0fa-46c1-a3f9-27eb7449f615  # created 2026-10-27 as Mother
     purpose: Reference. What SquadOps is, its current state, where everything lives. Read the canvas; don't post here.
@@ -20,4 +20,4 @@ channels:
   - name: squadops-dev
     id: d31a788c-23dd-46db-989e-f8eebb478ca0
     purpose: Develop. One thread per work item. Parker's PRs, Brett's cards, Dallas's reviews.
-    members: [owner, mother, ripley, parker, brett, dallas]
+    members: [owner, mother, ripley, parker, brett, dallas, lambert]

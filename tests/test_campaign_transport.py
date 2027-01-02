@@ -90,7 +90,7 @@ def window(tmp_path):
     return Window(tmp_path/"squad-window", run=run, meminfo=meminfo), calls
 
 
-def test_closing_window_records_guard_before_stopping_both_roles(window):
+def test_closing_window_records_guard_before_stopping_every_local_role(window):
     box, calls = window
     original = box.run
 
@@ -102,8 +102,63 @@ def test_closing_window_records_guard_before_stopping_both_roles(window):
     box.close()
     assert json.loads(box.flag.read_text())["memory"]["MemAvailable"] == "123456 kB"
     assert [c for c in calls if c[1] == "stop"] == [
-        ["systemctl", "stop", "nostromo@mother"], ["systemctl", "stop", "nostromo@brett"]]
+        ["systemctl", "stop", "nostromo@" + role] for role in ("mother", "brett", "lambert")]
     assert all("tensorfold" not in " ".join(c).lower() for c in calls)
+
+
+@pytest.mark.parametrize("state, closes", [("inactive", True), ("active", False)])
+def test_a_role_that_is_switched_off_needs_no_stop_but_one_that_runs_does(window, state, closes):
+    """Lambert's name is in the code before the owner's installer lets the broker stop her unit. Until then the host refuses
+    that stop, and no counted Campaign could start."""
+    box, calls = window
+    original = box.run
+
+    def before_the_installer(args, **kwargs):
+        if args[2] != "nostromo@lambert":
+            return original(args, **kwargs)
+        calls.append(args)
+        return {"is-enabled": SimpleNamespace(returncode=1, stdout="disabled\n"), "stop": SimpleNamespace(returncode=1, stdout=""),
+                "show": SimpleNamespace(returncode=0, stdout=f"ActiveState={state}\nMainPID={0 if closes else 7}\n")}[args[1]]
+    box.run = before_the_installer
+    if closes:
+        box.close()
+    else:
+        with pytest.raises(Refused, match="could not stop local role lambert"):
+            box.close()
+    assert (["systemctl", "stop", "nostromo@lambert"] in calls) is not closes
+
+
+@pytest.mark.parametrize("state, pid, closes", [("failed", 0, True), ("activating", 0, False), ("failed", 7, False), ("deactivating", 0, False)])
+@pytest.mark.parametrize("enabled", ["enabled", "disabled"])
+def test_a_role_whose_start_failed_for_good_holds_up_no_campaign(window, enabled, state, pid, closes):
+    """The review of 2027-01-01, on systemd 255: after ten failed starts a unit is `failed`, and stopping or disabling it
+    leaves it so. Every counted Campaign was refused until somebody ran `reset-failed`."""
+    box, calls = window
+    original = box.run
+
+    def broken(args, **kwargs):
+        if args[2] != "nostromo@lambert":
+            return original(args, **kwargs)
+        calls.append(args)
+        return {"is-enabled": SimpleNamespace(returncode=int(enabled == "disabled"), stdout=enabled + "\n"),
+                "stop": SimpleNamespace(returncode=0, stdout=""),
+                "show": SimpleNamespace(returncode=0, stdout=f"ActiveState={state}\nMainPID={pid}\n")}[args[1]]
+    box.run = broken
+    if closes:
+        box.close()
+    else:
+        with pytest.raises(Refused, match="did not become quiescent: lambert"):
+            box.close()
+
+
+@pytest.mark.parametrize("enabled, show, said", [("masked", 0, "could not stop"), ("", 0, "could not stop"), ("disabled", 1, "could not stop")])
+def test_an_answer_that_says_nothing_certain_skips_no_stop(window, enabled, show, said):
+    box, _ = window
+    box.run = lambda args, **kwargs: {"is-enabled": SimpleNamespace(returncode=1, stdout=enabled + "\n"),
+                                      "stop": SimpleNamespace(returncode=1, stdout=""),
+                                      "show": SimpleNamespace(returncode=show, stdout="ActiveState=inactive\nMainPID=0\n")}[args[1]]
+    with pytest.raises(Refused, match=said):
+        box.close()
 
 
 def test_failed_local_stop_does_not_clear_the_reboot_guard(window):
@@ -124,7 +179,7 @@ def test_local_window_requires_enough_lease_and_closes_before_expiry(window, mon
     future = datetime.now(UTC)+timedelta(seconds=300)
     box.open(future.isoformat())
     assert not box.flag.exists()
-    assert len([c for c in calls if c[1] == "start"]) == 2
+    assert [c[-1] for c in calls if c[1] == "start"] == ["nostromo@mother", "nostromo@brett", "nostromo@lambert"]
     monkeypatch.setattr("runtime.campaigns.host.time.time", lambda: future.timestamp()-59)
     box.expire()
     assert box.flag.exists()
@@ -162,7 +217,7 @@ def test_return_to_shared_refuses_counted_mode_and_only_starts_enabled_local_rol
     box.run = disabled_brett
     box.restore_shared(mode)
     assert not box.flag.exists()
-    assert [c[-1] for c in calls[before:] if c[1] == "start"] == ["nostromo@mother"]
+    assert [c[-1] for c in calls[before:] if c[1] == "start"] == ["nostromo@mother", "nostromo@lambert"]
 
 
 def test_a_broker_built_query_is_encoded_and_a_smuggled_one_refused():

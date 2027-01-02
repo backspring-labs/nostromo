@@ -53,7 +53,7 @@ Preparation uses the existing Keycloak owner's bootstrap login in memory to prov
 the five service clients, and proves each can read the deployed API. It creates no admin
 grant. Keep its staging directory owner-only; it contains recovery copies of signing keys.
 The root installer installs keys, units, the broker configuration, and a polkit rule allowing
-only the broker account to start/stop `nostromo@mother` and `nostromo@brett`. It grants no sudo
+only the broker account to start/stop `nostromo@mother`, `nostromo@brett` and `nostromo@lambert`. It grants no sudo
 or Docker access. An interactive sudo prompt must be completed by the owner.
 The owner is added to the `nostromo` group for socket access; use a fresh SSH login afterward.
 
@@ -232,7 +232,7 @@ broker, and no role gets Docker access. **It is off until the owner has made its
 
 | who | command | arguments |
 |---|---|---|
-| Parker, until Lambert is active (#140) | `deploy-request` | `{"revision","reason"}` |
+| Lambert | `deploy-request` | `{"revision","reason"}` |
 | Brett | `deploy-verify` | `{"record"}` |
 | Mother | `deploy-rollback` | `{"revision","reason"}`, the revision that `deploy-current` names as `rollback_returns_to` |
 | Any role | `deploy-current`, `deploy-record` | `{}`, `{"record"}` |
@@ -242,8 +242,14 @@ broker, and no role gets Docker access. **It is off until the owner has made its
   refusal names the backup, and the owner authorizes that.
 - **The crew deploys only what SquadOps's `next` holds.** The broker asks GitHub before every request it sends, also one
   that is sent again, and without an answer deploys nothing.
-- **Each of the three acts is signed.** `--explain` prints the line to post, in the thread of the work. Then the same
-  command goes with `--decision EVENT_ID`. Every act has its own `--request-id`.
+- **Each of the three acts is signed.** `--explain` prints the line to post, unchanged, in the thread of the work in
+  `#squadops-dev`. Then the same command goes with `--decision` and that post's event id. Every act has its own
+  `--request-id`, and arguments always come as JSON on stdin:
+  ```bash
+  echo '{"revision":"COMMIT","reason":"why"}' | campaignctl deploy-request --request-id ID --explain
+  echo '{"revision":"COMMIT","reason":"why"}' | campaignctl deploy-request --request-id ID --decision EVENT_ID
+  ```
+- **A signature counts only in the channels that the setup names,** and `#nostromo` isn't one of them.
 - **If the answer gets lost, send it again with the same `--request-id`.** SquadOps takes that as the same request. After
   a refusal, a new attempt needs a new one. If `next` no longer holds the commit, sending it again is refused, and
   `deploy-current` shows whether the first request arrived.
@@ -252,7 +258,7 @@ broker, and no role gets Docker access. **It is off until the owner has made its
   five minutes never began, and the owner is called.
 - **An answer counts as read only when `campaignctl` has told the broker so.** If a role's call ends before that, the watcher
   tells the answer in the thread: that a verification didn't match, or that an act was refused, and why. Brett is woken for his
-  own and for Mother's. What a role has read isn't told again.
+  own and for Mother's, and Lambert for hers. What a role has read isn't told again.
 - **A request counts as refused only when every attempt of it was.** SquadOps writes a record for each attempt it refuses,
   and shows no request's id. So the broker goes by the act, the commit and the time. What could be more than one request's
   is followed all the same, and the owner is told that it's unclear whose it is.
@@ -262,13 +268,70 @@ broker, and no role gets Docker access. **It is off until the owner has made its
   failed, and wakes Brett. It signs with Mother's key, and a harness ignores what its own role posts, so Brett is the one
   who tells Mother of a failure, and of a verification that didn't match.
 - **SquadOps may refuse a deploy after it has answered,** for example because a model is missing. The watcher posts the
-  reason once. Nothing in service has changed, so nothing is rolled back.
+  reason once and wakes Lambert. Nothing in service has changed, so nothing is rolled back.
 - **The owner is called** when a rollback fails, when the deploy service itself was interrupted, when SquadOps says that
   something is overdue (once in each state), when it still holds its box for something it refused or that is verified, and
   when nothing could be read for half an hour.
 - **When the box stays held after a verification,** Brett asks for that verification again, with a new `--request-id`.
   SquadOps takes no new readings then, and tries again to give the box back.
 - **SquadOps starts no Campaign until a verification reads `matched`.**
+
+### Starting Lambert
+
+Once, after the two steps of [Install on Spark](#install-on-spark), in this order. **If a check doesn't give what is
+written here, stop: she isn't started.**
+
+1. **A key of her own for the local model,** by the owner on the Spark, while no counted Campaign and no deploy runs: a
+   deploy can write the same file. Never a copy of another role's: the engine would count her requests as theirs, and neither
+   could be taken away alone. SquadOps's `docs/ops/credential_rotation.md`, "Operator keys on TensorFold", has the program that
+   makes it. Run that from the deploy's checkout with the label `nostromo-lambert` and the word `new`. It prints nothing. The
+   checkout is the folder above the `secrets/` in what this prints:
+   ```bash
+   docker inspect squadops-runtime-api --format '{{range .Mounts}}{{if eq .Destination "/run/engine_clients"}}{{.Source}}{{end}}{{end}}'
+   ```
+   Then, from the same folder:
+   ```bash
+   sudo sh -c 'umask 077; sed -n "s/^[[:space:]]*nostromo-lambert[[:space:]]*:[[:space:]]*//p" secrets/tensorfold_api_key.txt \
+     > ~lambert/.config/nostromo/secrets/tensorfold.key && chown lambert:lambert ~lambert/.config/nostromo/secrets/tensorfold.key'
+   sudo sha256sum ~{mother,brett,lambert}/.config/nostromo/secrets/tensorfold.key
+   ```
+   The last command has to show three different sums, and hers mustn't begin with `e3b0c442`: that is an empty file.
+2. **The isolation of every account,** from the Mac. It tries each role against every other, both ways, on the home, the secrets
+   folder and every credential file. It ends with "every role is isolated from every other, and from the owner":
+   ```bash
+   infrastructure/spark/bin/verify-role-isolation.sh
+   ```
+3. **Three refusals, shown from her own account,** from the Mac. They are unsigned on purpose, because the broker refuses each
+   before it looks at a signature: nobody asks for a deployment in this way. Each has to give exactly this error. `COMMIT` is the newest commit
+   of SquadOps's `main`, if `next` doesn't hold it, or else any commit of another branch:
+   ```bash
+   ssh lambert@spark 'echo "{\"record\":\"dpl_000000000000\"}" | campaignctl deploy-verify --request-id lambert-check-verify'
+   ssh lambert@spark 'echo "{\"revision\":\"COMMIT\",\"reason\":\"a check\"}" | campaignctl deploy-rollback --request-id lambert-check-rollback'
+   ssh lambert@spark 'echo "{\"revision\":\"COMMIT\",\"reason\":\"a check\"}" | campaignctl deploy-request --request-id lambert-check-next'
+   ```
+   - `deploy-verify belongs to Brett`
+   - `deploy-rollback belongs to Mother`
+   - ``SquadOps's branch `next` doesn't hold this commit, and the crew deploys nothing else``
+
+   None of them reaches SquadOps. "The owner has to create its two logins first" means that the installation isn't done, and
+   shows nothing about her.
+4. **Mother and Brett restart,** from the Mac, when neither has a turn running. A deploy doesn't do it, and until then neither
+   knows her role or their own part in a deployment:
+   ```bash
+   infrastructure/spark/bin/rollout.sh mother brett
+   ```
+5. **Her start,** by the owner on the Spark. It uses her key, and she doesn't start if the model's server refuses it. She stays
+   on after a reboot, and `crewctl stop lambert` stops her:
+   ```bash
+   sudo bash "$C/infrastructure/spark/bin/install-units.sh" lambert
+   sleep 60; systemctl show nostromo@lambert -p ActiveState -p NRestarts
+   ```
+   It has to say `ActiveState=active` and `NRestarts=0`. If it doesn't, switch her off, so that nothing starts her again, and
+   read why:
+   ```bash
+   sudo systemctl disable --now nostromo@lambert; journalctl -u nostromo@lambert -n 40 --no-pager
+   ```
+6. **Her channels,** in Buzz Desktop: `#nostromo`, and `#squadops-dev`, where deployments are asked for.
 
 ## The refusal tests of an exercise
 
@@ -746,8 +809,8 @@ owner-only; there is no `answer` or action-bearing `resume` shortcut.
 
 ## Spark windows and recovery
 
-New approvals default to **shared** inference: Mother stays online and Brett shares bounded
-work through one worker, at most 80 model rounds and 1,500 seconds per turn. Declare
+New approvals default to **shared** inference: Mother stays online, and Brett and Lambert share bounded
+work through one worker each, at most 80 model rounds and 1,500 seconds per turn. Declare
 `crew.inference_mode: exclusive` for counted verification. Existing approvals migrate as
 exclusive and are never reinterpreted in place. The independent `crewctl mode counted`
 launcher guard still prevents local inference during measured runs. Shared inference does
@@ -757,7 +820,7 @@ The following lease/quiescence rules apply to exclusive approvals. Shared gate s
 still releases a broker-owned lease if one was explicitly taken, but does not stop the crew.
 
 Before start, gate submission, or lease release, the broker persists a reboot guard, stops
-Mother and Brett, and verifies both unit state and zero MainPID. It never stops TensorFold,
+Mother, Brett and Lambert, and verifies both unit state and zero MainPID. It never stops TensorFold,
 which the squad also needs. The watcher can reopen local roles at an increment gate only
 after taking the broker's own lease. A ten-second guard closes the window sixty seconds
 before expiry, including across restart. Failed stops prevent the squad action.

@@ -107,16 +107,16 @@ def mode_host(ctl, monkeypatch, tmp_path):
     return mode_file, states, calls
 
 
-def test_counted_mode_stops_both_local_roles_and_persists_the_guard(ctl, mode_host, capsys):
+def test_counted_mode_stops_every_local_role_and_persists_the_guard(ctl, mode_host, capsys):
     mode_file, _, calls = mode_host
     assert ctl["cmd_mode"](SimpleNamespace(mode="counted", json=True), ctl["agents"]()) == 0
     assert mode_file.read_text() == "counted\n"
     assert ctl["spark_mode"]() == "counted"
-    assert set(calls) == {("stop", "nostromo@mother"), ("stop", "nostromo@brett")}
-    assert json.loads(capsys.readouterr().out)["roles"] == {"mother": "stopped", "brett": "stopped"}
+    assert set(calls) == {("stop", "nostromo@mother"), ("stop", "nostromo@brett"), ("stop", "nostromo@lambert")}
+    assert json.loads(capsys.readouterr().out)["roles"] == {"mother": "stopped", "brett": "stopped", "lambert": "stopped"}
 
 
-@pytest.mark.parametrize("role", ["mother", "brett"])
+@pytest.mark.parametrize("role", ["mother", "brett", "lambert"])
 def test_counted_mode_refuses_a_local_start_before_systemctl(ctl, mode_host, capsys, role):
     mode_file, _, calls = mode_host
     mode_file.write_text("counted\n")
@@ -149,7 +149,7 @@ def test_failed_stop_keeps_counted_guard_and_returns_failure(ctl, mode_host, mon
     monkeypatch.setitem(ctl, "systemctl", fail_stop)
     assert ctl["cmd_mode"](SimpleNamespace(mode="counted", json=True), ctl["agents"]()) == 1
     assert mode_file.read_text() == "counted\n"
-    assert len(calls) == 2
+    assert len(calls) == 3
     assert all("stop FAILED" in value for value in json.loads(capsys.readouterr().out)["roles"].values())
 
 

@@ -8,6 +8,9 @@ from pathlib import Path
 
 from .core import Refused
 
+# The crew's roles on the local model. The installer's drop-ins and the polkit rule name the same.
+LOCAL_ROLES = ("mother", "brett", "lambert")
+
 
 class Window:
     def __init__(self, flag, run=subprocess.run, meminfo="/proc/meminfo"):
@@ -29,15 +32,23 @@ class Window:
         tmp.chmod(0o644)
         tmp.replace(self.flag)
         self.flag.with_name("crew-window-lease").unlink(missing_ok=True)
-        for role in ("mother", "brett"):
+        for role in LOCAL_ROLES:
+            # One that is switched off and not running needs no stop. Before the owner's installer has run for a new role,
+            # the host would refuse the stop, and with it every counted Campaign.
+            if self.unit("is-enabled", role)[1] == "disabled" and self.quiescent(role):
+                continue
             code, _ = self.unit("stop", role)
             if code:
                 raise Refused("could not stop local role " + role + "; squad action was not submitted")
-            result = self.run(["systemctl", "show", "nostromo@" + role, "-p", "ActiveState", "-p", "MainPID"],
-                              capture_output=True, text=True, timeout=10)
-            props = dict(line.split("=", 1) for line in result.stdout.splitlines() if "=" in line)
-            if result.returncode or props.get("ActiveState") != "inactive" or props.get("MainPID") != "0":
+            if not self.quiescent(role):
                 raise Refused("local role did not become quiescent: " + role)
+
+    def quiescent(self, role):
+        result = self.run(["systemctl", "show", "nostromo@" + role, "-p", "ActiveState", "-p", "MainPID"],
+                          capture_output=True, text=True, timeout=10)
+        props = dict(line.split("=", 1) for line in result.stdout.splitlines() if "=" in line)
+        # `failed` has ended as well: systemd gave up on it, and stopping it leaves it so. One between two tries is `activating`.
+        return not result.returncode and props.get("ActiveState") in {"inactive", "failed"} and props.get("MainPID") == "0"
 
     def open(self, expires_at):
         deadline = datetime.fromisoformat(expires_at.replace("Z", "+00:00")).timestamp()
@@ -47,7 +58,7 @@ class Window:
         lease_file.write_text(str(deadline) + "\n")
         lease_file.chmod(0o644)
         self.flag.unlink(missing_ok=True)
-        for role in ("mother", "brett"):
+        for role in LOCAL_ROLES:
             enabled, state = self.unit("is-enabled", role)
             if enabled == 0 and state == "enabled":
                 code, _ = self.unit("start", role)
@@ -72,7 +83,7 @@ class Window:
             raise Refused("exclusive verification mode still holds the Spark")
         self.flag.with_name("crew-window-lease").unlink(missing_ok=True)
         self.flag.unlink(missing_ok=True)
-        for role in ("mother", "brett"):
+        for role in LOCAL_ROLES:
             enabled, state = self.unit("is-enabled", role)
             if enabled == 0 and state == "enabled":
                 code, _ = self.unit("start", role)
