@@ -48,8 +48,11 @@ def requested(record):
     return datetime.fromisoformat(record["requested_at"]).timestamp()
 
 
-def shown(row):
-    return {"by": row["caller"], **{k: row[k] for k in ("id", "action", "revision", "channel", "thread", "sent")}}
+def shown(attempts, **more):
+    """A request without an answer, by its attempts, oldest first."""
+    last = attempts[-1]
+    return {"by": last["caller"], **{k: last[k] for k in ("id", "action", "revision", "channel", "thread", "sent")},
+            "attempts": len(attempts), "refused": 0, "said": None, "unsure": None, **more}
 
 
 def refusal(error):
@@ -119,93 +122,169 @@ class Deploys:
             self.db.execute("INSERT INTO receipts VALUES(?,?,?,?,?,?)",
                             (rid, caller, fingerprint, "pending", canonical(place), time.time()))
         # Written before it is sent: whatever stops the answer, `unanswered` finds out what became of it.
-        waited = self.db.execute("SELECT 1 FROM deploys_unanswered WHERE id=?", (rid,)).fetchone()
+        attempt, sent = None, time.time()
         if command != "deploy-verify":
-            asked = self.db.execute("SELECT created FROM receipts WHERE id=?", (rid,)).fetchone()[0]
-            self.db.execute("INSERT OR REPLACE INTO deploys_unanswered VALUES(?,?,?,?,?,?,?,?)",
-                            (rid, caller, ACTIONS[command], args["revision"], *place, asked, time.time()))
+            attempt = self.db.execute(
+                "INSERT INTO deploy_attempts(id,caller,action,revision,channel,thread,sent) VALUES(?,?,?,?,?,?,?)",
+                (rid, caller, ACTIONS[command], args["revision"], *place, sent)).lastrowid
         self.b.store.save()
         try:
             record = seen(self.b.api(CLIENTS[command], "POST", path, body))
         except NotSent as error:
-            if not waited:  # Nothing of it ever left here, and the role is told so now.
-                self.answered(rid)
+            self.forget(attempt)  # nothing of it ever left here, and the role is told so now
             raise Refused(f"{error}. Send it again with the same request id" if str(error) == SIGN_IN_AWAY else
                           f"{error}. Nothing was sent to SquadOps") from None
         except RefusedBySquadOps as error:
+            its_own = (error.said or {}).get("deploy")  # of its deploy service, which had looked for an earlier attempt first
             if error.status >= 500:
-                if (error.said or {}).get("deploy"):  # its own refusal, so the role has its answer
+                if its_own:  # so the role has its answer
                     self.answered(rid)
                 raise Refused(f"{refusal(error)}. {SAFE_TO_REPEAT}") from None
+            if not its_own and self.db.execute("SELECT 1 FROM deploy_attempts WHERE id=? AND ended IS NULL AND n!=?",
+                                               (rid, attempt)).fetchone():
+                self.forget(attempt)
+                raise Refused(f"{refusal(error)}. An earlier attempt got no answer and may have arrived: its result is told in "
+                              "the thread") from None
             self.refuse(rid, refusal(error))
         except Refused:
             raise Refused(f"SquadOps's answer didn't arrive. {SAFE_TO_REPEAT}") from None
-        if record["state"] == "refused":  # by a check that had ended before the answer was written
-            self.refuse(rid, "SquadOps refused: " + str(record["said"]))
-        if command != "deploy-verify" and record["state"] != "verified":
+        if command == "deploy-verify":
+            self.db.execute("UPDATE deploys SET heard=? WHERE record=?", (record["state"], record["record"]))
+        elif record["state"] == "refused":  # by a check that had ended before the answer was written
+            self.follow(ACTIONS[command], record, place, heard="refused")  # until SquadOps has given its box back
+            self.refuse(rid, "SquadOps refused: " + str(record["said"]), record["record"])
+        elif record["state"] != "verified":
             self.follow(ACTIONS[command], record, place)
         self.db.execute("UPDATE receipts SET state='done', result=? WHERE id=?", (canonical(record), rid))
-        self.answered(rid)
+        # SquadOps answers a request for what is verified and in service already with the record of that, whoever asked for it.
+        # So the record isn't this request's for certain, and another one whose answer got lost may have made it.
+        its_own = record["state"] != "verified" or requested(record) >= sent
+        self.answered(rid, record["record"] if its_own else None)
         return {"replayed": False, "result": record}
 
-    def refuse(self, rid, text):
+    def refuse(self, rid, text, record=None):
         self.db.execute("UPDATE receipts SET state='refused', result=? WHERE id=?", (canonical(text), rid))
-        self.answered(rid)
+        self.answered(rid, record)
         raise Refused(text) from None
 
-    def follow(self, action, record, place):
-        self.db.execute("INSERT OR REPLACE INTO deploys VALUES(?,?,?,?,?,?)",
-                        (record["record"], action, record["revision"], *place, requested(record)))
+    def follow(self, action, record, place, heard=None):
+        """`heard`: how it ended, when the role whose move that is had it in its own answer. It isn't told that again."""
+        self.db.execute("INSERT OR IGNORE INTO deploys VALUES(?,?,?,?,?,?,?)",
+                        (record["record"], action, record["revision"], *place, requested(record), heard))
 
-    def answered(self, rid):
-        self.db.execute("DELETE FROM deploys_unanswered WHERE id=?", (rid,))
+    def forget(self, attempt):
+        self.db.execute("DELETE FROM deploy_attempts WHERE n=?", (attempt,))
+        self.b.store.save()
+
+    def answered(self, rid, record=None):
+        """An answer to the last attempt settles every earlier one: SquadOps looks for a request's own record first."""
+        now = time.time()
+        self.db.execute("UPDATE deploy_attempts SET heard=?, record=? WHERE n=(SELECT max(n) FROM deploy_attempts WHERE id=? AND ended IS NULL)",
+                        (now, record, rid))
+        self.db.execute("UPDATE deploy_attempts SET ended=? WHERE id=? AND ended IS NULL", (now, rid))
         self.b.store.save()
 
     def unanswered(self):
         """The requests of the last day whose answer never came, once each has been looked for in SquadOps's own list.
 
-        One that is there is followed from here on like any other, and its receipt says what became of it. Nothing is
-        sent again: that stays with the role. SquadOps doesn't show a request's key, so ours is the first of our own
-        client's, for the same act and commit, since it was asked for, that no other request of ours was answered with.
+        SquadOps shows no request's key, so a record is told apart by its act, its commit and when it was asked for:
+        - One that began is followed from here on like any other. It is a request's own if no other could have made it.
+        - Every attempt that SquadOps refuses leaves a record. So a request was refused once all of its attempts are.
+        - What could be more than one request's is nobody's: it is followed, and the owner is told that it is unclear.
+        Nothing is sent again: that stays with the role.
         """
-        rows = [dict(row) for row in self.db.execute("SELECT * FROM deploys_unanswered WHERE sent>? ORDER BY asked",
-                                                     (time.time() - 86400,))]
-        if not rows:
+        now = time.time()
+        rows = [dict(row) for row in self.db.execute("SELECT * FROM deploy_attempts WHERE sent>? ORDER BY n", (now - 86400,))]
+        waiting = [a for a in rows if a["ended"] is None]
+        settled = [a for a in rows if a["ended"] and a["heard"] is None]  # by the answer to a later attempt
+        if not waiting and not any(a["sent"] > now - 3600 for a in settled):  # by then none is still on its way
             return {"read": True, "requests": []}
+        requests = {}
+        for attempt in waiting:
+            requests.setdefault(attempt["id"], []).append(attempt)
         try:
             records = self.b.api("verify", "GET", "/api/v1/deploys", None)["deploys"]
             ours = self.b.policy["clients"]["deploy"]["client_id"]
             records = sorted((r for r in records if r["requested_by"]["client"] == ours), key=requested)
         except (Refused, KeyError, TypeError, ValueError):
-            return {"read": False, "requests": [shown(row) for row in rows]}
-        taken, left = self.taken(), []
-        for row in rows:
-            found = next((r for r in records if (r["kind"], r["revision"]) == (row["action"], row["revision"])
-                          and requested(r) >= row["asked"] and r["record_id"] not in taken), None)
-            if found is None:
-                left.append(row)
-                continue
-            record = seen(found)
-            taken.add(record["record"])
-            if record["state"] != "verified":
-                self.follow(row["action"], record, (row["channel"], row["thread"]))
-            state, result = (("refused", "SquadOps refused: " + str(record["said"])) if record["state"] == "refused"
-                             else ("done", record))
-            self.db.execute("UPDATE receipts SET state=?, result=? WHERE id=?", (state, canonical(result), row["id"]))
-            self.answered(row["id"])
-        return {"read": True, "requests": [shown(row) for row in left]}
+            return {"read": False, "requests": [shown(attempts) for attempts in requests.values()]}
+        # An attempt can reach SquadOps after the next one was refused, and begin. But no request has two records that stand.
+        standing = {r["record_id"] for r in records if r["state"] != "refused"}
+        begun = {a["id"] for a in rows if a["record"] in standing}
+        late = {a["n"] for a in settled if a["sent"] > now - 3600 and a["id"] not in begun}
+        records = self.unclaimed(records, rows)
 
-    def taken(self):
-        """The records that a request of ours was answered with. A refusal names its own one last."""
-        records = {row["record"] for row in self.db.execute("SELECT record FROM deploys")}
-        for row in self.db.execute("SELECT state,result FROM receipts WHERE caller!=? AND state!='pending' AND result LIKE '%dpl_%'",
-                                   (ASKS["deploy-verify"],)):
-            result = json.loads(row["result"])
-            if row["state"] == "done":
-                records.add(result.get("record") if isinstance(result, dict) else None)
+        def whose(record):
+            """An attempt of each request that could have made this record."""
+            return {a["id"]: a for a in settled + waiting if not a["record"] and self.made(a, record)
+                    and (record["state"] == "refused" or not a["ended"] or a["n"] in late)}
+        for record in records:
+            could, began = whose(record), record["state"] != "refused"
+            if not could:
+                continue
+            # A request makes one record that begins, never two. So with a second one it's unclear which is its own.
+            if len(could) > 1 or began and any(other is not record and other["state"] != "refused" and whose(other).keys() == could.keys()
+                                               for other in records):
+                if began:
+                    first = min(could.values(), key=lambda a: a["n"])
+                    self.follow(first["action"], seen(record), (first["channel"], first["thread"]))
+                for attempt in waiting:
+                    if attempt["id"] in could:
+                        attempt["unsure"] = " ".join(dict.fromkeys([*(attempt["unsure"] or "").split(), record["record_id"]]))
+                        self.db.execute("UPDATE deploy_attempts SET unsure=? WHERE n=?", (attempt["unsure"], attempt["n"]))
+                continue
+            [(rid, attempt)] = could.items()
+            if not began:
+                attempt.update(record=record["record_id"], said=record["said"])
+            elif rid in requests:
+                self.settle(requests.pop(rid), seen(record))
+                waiting = [a for a in waiting if a["id"] != rid]
+            else:  # a late one, and its role was told of a refusal
+                self.follow(attempt["action"], seen(record), (attempt["channel"], attempt["thread"]))
+        left = []
+        answers = {row["record"] for row in self.db.execute("SELECT record FROM deploy_attempts WHERE record IS NOT NULL")}
+        for attempts in requests.values():
+            refused = [a for a in attempts if a["record"]]
+            # Unclear no longer, once the other request was answered with that record.
+            unsure = next((r for a in attempts for r in (a["unsure"] or "").split() if r not in answers), None)
+            if len(refused) == len(attempts):
+                self.settle(attempts, seen(next(r for r in records if r["record_id"] == refused[-1]["record"])))
             else:
-                records.update(re.findall(r"record: (dpl_[0-9a-f]{12})", str(result))[-1:])
-        return records
+                left.append(shown(attempts, refused=len(refused), said=refused[-1]["said"] if refused else None, unsure=unsure))
+        self.b.store.save()
+        return {"read": True, "requests": left}
+
+    def settle(self, attempts, record):
+        """The answer that never came, written down as if it had."""
+        rid = attempts[0]["id"]
+        self.follow(attempts[0]["action"], record, (attempts[0]["channel"], attempts[0]["thread"]))
+        for attempt in attempts:
+            self.db.execute("UPDATE deploy_attempts SET record=? WHERE n=?", (attempt["record"], attempt["n"]))
+        state, result = (("refused", "SquadOps refused: " + str(record["said"])) if record["state"] == "refused" else ("done", record))
+        self.db.execute("UPDATE receipts SET state=?, result=? WHERE id=?", (state, canonical(result), rid))
+        self.answered(rid, record["record"])
+
+    def unclaimed(self, records, rows):
+        """The records that no answer of ours accounts for.
+
+        SquadOps's refusal often names another record than its own: the one that is in the way. So a refused attempt claims
+        the record that SquadOps wrote between its sending and its answer. The broker sends one request at a time.
+        """
+        known = {row["record"] for table in ("deploys", "deploy_attempts")
+                 for row in self.db.execute(f"SELECT record FROM {table} WHERE record IS NOT NULL")}
+        left = [r for r in records if r["record_id"] not in known]
+        for attempt in rows:
+            if attempt["heard"] and not attempt["record"]:
+                own = next((r for r in left if r["state"] == "refused" and self.made(attempt, r)), None)
+                if own:
+                    left.remove(own)
+        return left
+
+    @staticmethod
+    def made(attempt, record):
+        """Whether it could have. One that is settled can't have been refused later, but it can still have begun."""
+        return ((record["kind"], record["revision"]) == (attempt["action"], attempt["revision"]) and attempt["sent"] <= requested(record)
+                and (record["state"] != "refused" or not attempt["ended"] or requested(record) <= attempt["ended"]))
 
     @staticmethod
     def place(event):

@@ -1,7 +1,8 @@
 """The crew's deployments of SquadOps: who may ask for what, what a lost answer does, and who is told how it ended (#128).
 
 `Service` answers as SquadOps's deploy service does (SIP-0119, read at its e24055f9): one record for one key, unless that
-was refused; a refusal in its one shape; no verification by the client that asked, nor of what isn't waiting for one.
+was refused; a refusal in its one shape, that often names the record in the way and not its own; no verification by the
+client that asked, nor of what isn't waiting for one; the old record for what is verified and in service already.
 """
 import io
 import json
@@ -29,6 +30,7 @@ class Service:
     def __init__(self):
         self.calls, self.records, self.keys, self.held = [], {}, {}, {NEXT}
         self.authorized, self.lose, self.overdue, self.holds = {NEXT, MAIN_ONLY}, None, False, None
+        self.sick, self.at_once, self.matches, self.frees = False, "running", True, True
 
     def on_next(self, revision):
         return revision in self.held
@@ -52,15 +54,17 @@ class Service:
             raise NotSent(SIGN_IN_AWAY)
         if self.lose == "on its way":
             raise Refused("SquadOps response unreadable; do not infer success or retry a write")
-        answer = self.answer(client, method, path, body)
-        if self.lose == "after" and method == "POST":
-            raise Refused("SquadOps response unreadable; do not infer success or retry a write")
-        return json.loads(json.dumps(answer))
+        try:
+            return json.loads(json.dumps(self.answer(client, method, path, body)))
+        finally:
+            if self.lose == "after" and method == "POST":  # a refusal is an answer too
+                raise Refused("SquadOps response unreadable; do not infer success or retry a write")
 
     def answer(self, client, method, path, body):
         if path == "/api/v1/deploys/current":
-            # The newest that isn't settled. A refused one never stood for anything.
-            return {"act_on": max((k for k, r in self.records.items() if r["state"] not in {"refused", "verified"}), default=self.holds),
+            # The newest that isn't settled. A refused one never stood for anything, unless it still holds the box.
+            held = self.holds if self.holds and self.records[self.holds]["state"] == "refused" else None
+            return {"act_on": max((k for k, r in self.records.items() if r["state"] not in {"refused", "verified"}), default=held),
                     "recovery_overdue": self.overdue, "box_held_by": self.holds}
         if (method, path) == ("GET", "/api/v1/deploys"):
             return {"deploys": [self.records[k] for k in sorted(self.records, reverse=True)]}  # newest first
@@ -70,21 +74,32 @@ class Service:
             record = self.records[path.split("/")[4]]
             if record["requested_by"]["client"] == client:
                 self.refuse(403, "verifier_is_deployer", "whoever asked for a record doesn't verify it", record_id=record["record_id"])
-            if record["state"] != "waiting_for_verification":
-                self.refuse(409, "not_waiting", f"the record is {record['state']}", record_id=record["record_id"])
-            record["state"] = "verified"
-            record["verification"] = {"result": "matched", "by": {"name": "a person"}, "at": "x",
-                                      "readings": [{"reading": "images", "ok": True, "said": "as built"}]}
+            if record["verification"] is None:
+                if record["state"] != "waiting_for_verification":
+                    self.refuse(409, "not_waiting", f"the record is {record['state']}", record_id=record["record_id"])
+                record["state"] = "verified" if self.matches else "not_matched"
+                record["verification"] = {"result": "matched" if self.matches else "not_matched", "by": {"name": "a person"}, "at": "x",
+                                          "readings": [{"reading": "images", "ok": self.matches, "said": "as built"}]}
+            if self.frees and self.holds == record["record_id"]:  # and asked for again, it tries only this again
+                self.holds = None
             return record
         earlier = self.records.get(self.keys.get(body["idempotency_key"]))
         if earlier and earlier["state"] != "refused":  # its History.by_key: a refused one made nothing, so its key is free
             return earlier
-        refused = body["action"] == "deploy" and body["revision"] not in self.authorized
-        record = self.record(body["action"], body["revision"], client, "refused" if refused else "running")
+        deploys = body["action"] == "deploy"
+        good = next((r for r in reversed(self.records.values()) if r["state"] == "verified"), None)
+        running = next((r for r in self.records.values() if r["state"] == "running"), None)
+        refusal = ((503, "host_unreadable", "docker doesn't answer") if self.sick else
+                   (409, "deploy_in_progress", f"{running['record_id']} is under way") if deploys and running else
+                   (409, "not_authorized", "no live authorization covers this for this revision")
+                   if deploys and body["revision"] not in self.authorized else None)
+        if deploys and not refusal and good and good["revision"] == body["revision"]:
+            return good
+        record = self.record(body["action"], body["revision"], client, "refused" if refusal else self.at_once)
         self.keys[body["idempotency_key"]] = record["record_id"]
-        if refused:
-            record["said"] = "no live authorization covers this for this revision"
-            self.refuse(409, "not_authorized", record["said"], record_id=record["record_id"])
+        if refusal:
+            record["said"] = refusal[2]
+            self.refuse(*refusal, record_id=(running if "progress" in refusal[1] else record)["record_id"])
         return record
 
 
@@ -471,6 +486,7 @@ def test_an_old_request_sent_again_hides_no_rollback(watched):
     assert whom == "brett" and text.startswith("**SquadOps rollback finished:**") and back in text
     ask(watched, "brett", "deploy-verify", rid="v-1", record=back)
     watched.poll()
+    watched.broker.store.db.execute("UPDATE deploy_attempts SET sent=sent-3600")
     watched.service.calls.clear()
     assert watched.poll(3) == [] and watched.service.calls == []  # A failed, and B settled it
 
@@ -694,18 +710,342 @@ def test_squadops_own_refusal_with_a_5xx_is_an_answer_and_any_other_isnt(world):
         assert len(read(world, "deploy-unanswered")["requests"]) == waits
 
 
-def test_a_refusal_inside_the_answer_has_begun_nothing(world):
-    answer = world.service.answer
-    world.service.answer = lambda *call: {**answer(*call), "state": "refused", "said": "a check had ended already"}
-    with pytest.raises(Refused, match="SquadOps refused: a check had ended already"):
-        deploy(world)
-    assert read(world, "deploy-tracked") == [] and read(world, "deploy-unanswered")["requests"] == []
-
-
 def test_a_revision_that_is_verified_already_is_not_followed(world):
     answer = world.service.answer
     world.service.answer = lambda *call: {**answer(*call), "state": "verified"}
     assert deploy(world)["state"] == "verified" and read(world, "deploy-tracked") == []
+
+
+# Which attempt a record belongs to (the outside review of 2027-01-01, and what random runs on SquadOps's own service found).
+
+def states(world):
+    return {row["id"]: row["state"] for row in world.broker.store.db.execute("SELECT id,state FROM receipts")}
+
+
+def refused(world, match, rid="ask-1"):
+    with pytest.raises(Refused, match=match):
+        deploy(world, rid=rid)
+
+
+def test_a_refusal_the_role_has_heard_isnt_taken_for_the_answer_to_its_next_attempt(watched):
+    """The outside review: refused with 503, sent again, begun, its answer lost. The crew was told "refused", and nobody
+    followed the live deploy."""
+    watched.service.sick = True
+    refused(watched, "docker doesn't answer.*same request id")
+    watched.service.sick = False
+    record = lost(watched)
+    watched.service.records[record]["state"] = "waiting_for_verification"
+    [(_, whom, text)] = watched.poll(UNANSWERED + 3)
+    assert whom == "brett" and record in text and states(watched)["ask-1"] == "done"
+
+
+def test_an_attempt_that_began_counts_and_not_the_refused_one_before_it(watched):
+    watched.service.sick = True
+    lost(watched)
+    watched.service.sick = False
+    record = lost(watched)
+    assert [r["state"] for r in watched.service.records.values()] == ["refused", "running"]
+    watched.service.records[record]["state"] = "waiting_for_verification"
+    [(_, whom, text)] = watched.poll(UNANSWERED + 3)
+    assert whom == "brett" and record in text and states(watched)["ask-1"] == "done"
+
+
+def test_a_request_is_refused_only_when_every_attempt_is(watched):
+    watched.service.sick = True
+    lost(watched)
+    lost(watched, "on its way")
+    assert watched.poll(UNANSWERED - 1) == [] and states(watched)["ask-1"] == "pending"
+    [(_, whom, text)] = watched.poll(5)
+    assert whom is True and "sent it 2 times. SquadOps refused 1: docker doesn't answer." in text and "nothing began" in text
+    lost(watched)
+    watched.poll(UNANSWERED + 3)
+    assert states(watched)["ask-1"] == "pending"  # two refusals for three attempts
+
+
+def test_refused_each_time_it_is_told_once(watched):
+    watched.service.sick = True
+    lost(watched)
+    lost(watched)
+    [(_, whom, text)] = watched.poll(UNANSWERED + 3)
+    assert whom is False and "refused:" in text and "docker doesn't answer" in text and states(watched)["ask-1"] == "refused"
+
+
+def test_a_refusal_that_names_the_record_in_the_way_says_nothing_of_it(watched):
+    """SquadOps's refusal names the deploy that is under way. That is the lost one, live, and was taken for a refused one."""
+    record = lost(watched)
+    refused(watched, f"{record} is under way", rid="ask-2")
+    watched.service.records[record]["state"] = "waiting_for_verification"
+    [(_, whom, text)] = watched.poll(UNANSWERED + 3)
+    assert whom == "brett" and record in text and states(watched) == {"ask-1": "done", "ask-2": "refused"}
+
+
+def test_another_requests_refusal_isnt_taken_for_the_lost_one_though_it_names_another_record(watched):
+    lost(watched, "on its way")
+    watched.service.record("deploy", OLD, "squadops-cli")
+    refused(watched, "is under way", rid="ask-2")
+    [(_, whom, text)] = watched.poll(UNANSWERED + 3)
+    assert whom is True and "isn't in SquadOps's list" in text and states(watched)["ask-1"] == "pending"
+
+
+def test_what_could_be_either_requests_is_followed_and_called_unclear(watched):
+    lost(watched, "on its way")
+    record = lost(watched, rid="ask-2")
+    assert watched.poll(UNANSWERED - 1) == [] and [row["record"] for row in read(watched, "deploy-tracked")] == [record]
+    told = watched.poll(10)
+    assert [whom for _, whom, _ in told] == [True, True] and all(record in text and "can't tell" in text for _, _, text in told)
+    assert set(states(watched).values()) == {"pending"}
+    watched.service.records[record]["state"] = "waiting_for_verification"
+    assert [whom for _, whom, _ in watched.poll(10)] == ["brett"]
+    lost(watched, "on its way")  # sent again in vain, it is no clearer, and never "nothing began"
+    assert all("can't tell" in text for _, _, text in watched.poll(10))
+    assert deploy(watched, rid="ask-2")["record"] == record  # now it is clear whose it is, and that the other one never arrived
+    lost(watched, "on its way")
+    [(_, whom, text)] = watched.poll(10)
+    assert whom is True and "nothing began" in text
+
+
+def test_of_two_records_that_began_neither_is_called_its_own(watched):
+    """One request makes one record that begins. So somebody else used our login, or our own memory of a request is gone."""
+    lost(watched, "on its way")
+    both = {watched.service.record("deploy", NEXT, "deploy", state)["record_id"] for state in ("failed", "waiting_for_verification")}
+    told = watched.poll(UNANSWERED + 3)
+    assert {row["record"] for row in read(watched, "deploy-tracked")} == both and states(watched)["ask-1"] == "pending"
+    assert [whom for _, whom, _ in told] == ["brett", True] and "can't tell" in told[1][2]
+
+
+def test_a_plain_refusal_of_the_next_attempt_says_nothing_of_the_one_before(watched):
+    """Not of SquadOps's deploy service but of its sign-in, before anybody looked for the earlier attempt."""
+    record, answer = lost(watched), watched.service.answer
+    watched.service.answer = lambda *_: (_ for _ in ()).throw(RefusedBySquadOps(401))
+    refused(watched, "HTTP 401.*earlier attempt got no answer and may have arrived")
+    watched.service.answer = answer
+    watched.service.records[record]["state"] = "waiting_for_verification"
+    assert [whom for _, whom, _ in watched.poll(3)] == ["brett"] and states(watched)["ask-1"] == "done"
+    watched.service.answer = lambda *_: (_ for _ in ()).throw(RefusedBySquadOps(401))
+    refused(watched, "HTTP 401", rid="ask-2")  # and alone it is an answer
+    watched.service.answer = answer
+    assert states(watched)["ask-2"] == "refused" and read(watched, "deploy-unanswered")["requests"] == []
+
+
+def test_the_old_record_that_answers_a_new_request_is_still_the_lost_ones(watched):
+    record = lost(watched)
+    watched.service.records[record]["state"] = "verified"
+    assert deploy(watched, rid="ask-2")["record"] == record
+    told = watched.poll(UNANSWERED + 3)
+    assert [whom for _, whom, _ in told] == [False] and "verified" in told[0][2] and states(watched)["ask-1"] == "done"
+
+
+def test_an_old_record_that_either_could_have_made_is_unclear(watched):
+    lost(watched, "on its way", rid="ask-2")
+    record = lost(watched)
+    watched.service.records[record]["state"] = "verified"
+    assert deploy(watched, rid="ask-2")["record"] == record
+    told = [text for _, whom, text in watched.poll(UNANSWERED + 3) if whom is True]
+    assert len(told) == 1 and "can't tell" in told[0] and states(watched)["ask-1"] == "pending"
+
+
+@pytest.mark.parametrize("begun", [False, True])
+def test_an_attempt_that_arrives_after_the_next_one_was_refused_is_followed(watched, begun):
+    lost(watched, "on its way")
+    watched.service.sick = True
+    refused(watched, "docker doesn't answer")
+    watched.service.sick = False
+    if begun:  # and refused a moment after its answer
+        first = deploy(watched)["record"]
+        watched.service.records[first].update(state="refused", said="a model is missing")
+        assert [whom for _, whom, _ in watched.poll()] == [False]
+    assert watched.poll(3) == []
+    record = watched.service.record("deploy", NEXT, "deploy", "waiting_for_verification")["record_id"]
+    [(_, whom, text)] = watched.poll(UNANSWERED + 3)
+    assert whom == "brett" and record in text
+
+
+def test_each_of_two_refused_requests_gets_its_own_refusal(watched):
+    watched.service.sick = True
+    lost(watched)
+    lost(watched, rid="ask-2")
+    assert read(watched, "deploy-unanswered")["requests"] == [] and states(watched) == {"ask-1": "refused", "ask-2": "refused"}
+    assert [whom for _, whom, _ in watched.poll(UNANSWERED + 3)] == [False, False]
+
+
+def test_an_attempt_that_was_plainly_refused_isnt_waited_for(watched):
+    watched.service.sick = True
+    lost(watched)
+    answer, watched.service.answer = watched.service.answer, lambda *_: (_ for _ in ()).throw(RefusedBySquadOps(401))
+    refused(watched, "HTTP 401")
+    watched.service.answer = answer
+    assert [whom for _, whom, _ in watched.poll(UNANSWERED + 3)] == [False] and states(watched)["ask-1"] == "refused"
+
+
+def test_what_brett_has_heard_isnt_told_again_when_the_request_is_cleared_up(watched):
+    lost(watched, "on its way")
+    record = lost(watched, rid="ask-2")
+    watched.service.records[record]["state"] = "waiting_for_verification"
+    assert [whom for _, whom, _ in watched.poll(2)] == ["brett"]
+    watched.service.matches = False
+    assert ask(watched, "brett", "deploy-verify", rid="v-1", record=record)["result"]["state"] == "not_matched"
+    assert deploy(watched, rid="ask-2")["record"] == record
+    assert [whom for _, whom, _ in watched.poll(UNANSWERED + 3)] == [True]  # the owner, about the other request
+
+
+def test_a_late_attempt_is_looked_for_during_one_hour(watched):
+    lost(watched, "on its way")
+    watched.service.sick = True
+    refused(watched, "docker doesn't answer")
+    for age, looks in ((3500, 1), (200, 0)):
+        watched.broker.store.db.execute("UPDATE deploy_attempts SET sent=sent-?", (age,))
+        watched.service.calls.clear()
+        assert watched.poll() == [] and len(watched.service.calls) == looks
+
+
+def test_each_record_that_could_be_a_requests_own_is_remembered(watched):
+    """Random runs found it: a third request was answered with the one record, and the owner then read that "nothing began"."""
+    lost(watched, "on its way")
+    first = lost(watched, rid="ask-2")
+    watched.service.records[first]["state"] = "failed"
+    second = lost(watched, rid="ask-3")
+    watched.poll()
+    assert deploy(watched, rid="ask-3")["record"] == second
+    unclear = [text for _, whom, text in watched.poll(UNANSWERED + 3) if whom is True]
+    assert len(unclear) == 2 and all(first in text and "can't tell" in text for text in unclear)
+
+
+def test_a_settled_request_isnt_settled_again(watched):
+    """Random runs found it: the watcher's every look failed from then on."""
+    lost(watched, "on its way")
+    watched.service.record("deploy", NEXT, "deploy", "verified")
+    assert deploy(watched)["state"] == "verified"
+    lost(watched, "on its way", action="rollback", rid="back")
+    told = watched.poll(UNANSWERED + 3)
+    assert [whom for _, whom, _ in told] == [False, True] and "verified" in told[0][2] and "rollback without an answer" in told[1][2]
+
+
+def test_a_refusal_between_two_attempts_of_another_request_is_unclear(watched):
+    lost(watched, "on its way")
+    watched.service.sick = True
+    lost(watched, rid="ask-2")
+    refused(watched, "docker doesn't answer")
+    [(_, whom, text)] = watched.poll(UNANSWERED + 3)
+    assert whom is True and "can't tell" in text and states(watched)["ask-2"] == "pending"
+
+
+def test_a_refusal_after_the_other_request_was_settled_is_clear(watched):
+    lost(watched, "on its way")
+    watched.service.sick = True
+    refused(watched, "docker doesn't answer")
+    lost(watched, rid="ask-2")
+    assert [whom for _, whom, _ in watched.poll(UNANSWERED + 3)] == [False] and states(watched)["ask-2"] == "refused"
+
+
+def test_one_that_begins_while_another_is_refused_is_the_lost_one(watched):
+    lost(watched, "on its way")
+    answer = watched.service.answer
+
+    def late(*call):  # the lost one gets there just before
+        watched.service.answer = answer
+        watched.service.record("deploy", NEXT, "deploy")
+        return answer(*call)
+    watched.service.answer = late
+    refused(watched, "is under way", rid="ask-2")
+    assert watched.poll(UNANSWERED + 3) == [] and states(watched) == {"ask-1": "done", "ask-2": "refused"}
+    assert len(read(watched, "deploy-tracked")) == 1
+
+
+def test_a_record_that_a_delayed_attempt_could_have_made_too_is_unclear(watched):
+    """Random runs found it: the open request was called done with the record that the delayed one had made."""
+    lost(watched, "on its way")
+    lost(watched, "on its way", rid="ask-2")
+    watched.service.sick = True
+    refused(watched, "docker doesn't answer", rid="ask-2")
+    watched.service.sick = False
+    record = watched.service.record("deploy", NEXT, "deploy", "waiting_for_verification")["record_id"]
+    told = watched.poll(UNANSWERED + 3)
+    assert [whom for _, whom, _ in told] == ["brett", True] and record in told[0][2] and "can't tell" in told[1][2]
+
+
+def test_an_attempt_older_than_an_hour_makes_nothing_unclear(watched):
+    lost(watched, "on its way")
+    watched.service.sick = True
+    refused(watched, "docker doesn't answer")
+    watched.service.sick = False
+    watched.broker.store.db.execute("UPDATE deploy_attempts SET sent=sent-3600")
+    lost(watched, rid="ask-2")
+    watched.poll()
+    assert states(watched)["ask-2"] == "done"
+
+
+def test_a_request_whose_record_stands_makes_no_other_one(watched):
+    lost(watched, "on its way")
+    first = deploy(watched)["record"]
+    watched.service.records[first]["state"] = "failed"
+    watched.poll()
+    lost(watched, rid="ask-2")
+    watched.poll()
+    assert states(watched) == {"ask-1": "done", "ask-2": "done"}
+
+
+# Every ending, with the box given back or not, and with the answer that tells of it received or lost.
+
+@pytest.mark.parametrize("held", [False, True], ids=["free", "held"])
+@pytest.mark.parametrize("answer", ["received", "lost"])
+@pytest.mark.parametrize("action", ACTS)
+@pytest.mark.parametrize("state", ["refused", "verified", "not_matched"])
+def test_each_ending_reaches_whose_move_it_is_once(watched, state, action, answer, held):
+    service = watched.service
+    service.matches, service.frees = state != "not_matched", not held
+    if state == "refused":  # by a check that had ended before SquadOps wrote its answer
+        caller, command, commit = ACTS[action]
+        service.at_once, service.lose = "refused", "after" if answer == "lost" else None
+        with pytest.raises(Refused, match="didn't arrive" if answer == "lost" else "SquadOps refused"):
+            ask(watched, caller, command, revision=commit, reason="r")
+        [record] = service.records
+        service.holds = record if held else None
+    else:
+        record = ended(watched, "waiting_for_verification", action=action)
+        service.holds = record
+        assert [whom for _, whom, _ in watched.poll(2)] == ["brett"]
+        service.lose = "after" if answer == "lost" else None
+        if answer == "lost":
+            with pytest.raises(Refused, match="didn't arrive"):
+                ask(watched, "brett", "deploy-verify", rid="v-1", record=record)
+        else:
+            assert ask(watched, "brett", "deploy-verify", rid="v-1", record=record)["result"]["state"] == state
+    service.lose = None
+    told = [whom for _, whom, _ in watched.poll(STILL_HELD + 30)]
+    # The answer itself told the role whose move it is. Lost, it is told here: Brett, who passes it on to Mother, or nobody woken.
+    expected = [] if answer == "received" else [
+        {"refused": False if action == "deploy" else "brett", "verified": False, "not_matched": "brett"}[state]]
+    if state == "not_matched":  # It holds the box until it is rolled back. SquadOps says when that takes too long.
+        assert told == expected
+        service.overdue = True
+        assert [whom for _, whom, _ in watched.poll(30)] == [True]
+        return
+    assert told == expected + [True] * held
+    if held and state == "verified":  # what the owner is told to have done
+        service.frees = True
+        ask(watched, "brett", "deploy-verify", rid="v-2", record=record)
+    service.holds = None
+    assert watched.poll(3) == []
+    service.calls.clear()
+    assert watched.poll(3) == [] and service.calls == []  # over
+
+
+def test_a_verification_that_doesnt_match_tells_mother_through_brett(watched):
+    record = ended(watched, "waiting_for_verification")
+    watched.poll()
+    watched.service.records[record]["state"] = "not_matched"
+    [(thread, whom, text)] = watched.poll(3)
+    assert (thread, whom) == (THREAD, "brett") and "not matched:" in text and f"`{record}`, and tell Mother what" in text
+
+
+def test_a_verified_revision_that_keeps_the_box_reaches_the_owner_with_what_helps(watched):
+    record = ended(watched, "waiting_for_verification")
+    watched.poll()
+    watched.service.holds, watched.service.frees = record, False
+    ask(watched, "brett", "deploy-verify", rid="v-1", record=record)
+    assert watched.poll(STILL_HELD - 1) == []
+    [(_, whom, text)] = watched.poll(30)
+    assert whom is True and "still holds its box" in text and "is verified" in text and "a new request id" in text and text.endswith("Next: you.")
 
 
 # What one thing told must not silence.
