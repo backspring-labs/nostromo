@@ -116,7 +116,8 @@ None of section 3 has been run, because the App doesn't exist yet. The owner's c
 - **The owner's login stays on the Mac.** A session runs under the owner's Mac account, so it can still reach
   that login. The App shows who wrote a change and lets GitHub ask for a second person. It isn't a wall
   against a session that uses the owner's login anyway. Taking that login out of reach is a step of its own.
-  It has to wait until SquadOps's lanes, which use the same login, have their own identity (squad-ops #3538).
+  It has to wait for SquadOps's handover: its lanes use the same login until then, and get no identity of their own
+  (the owner's ruling of 2027-01-02, D-N28 in the plan's §9.9).
 
 ## 5. To stop it
 
