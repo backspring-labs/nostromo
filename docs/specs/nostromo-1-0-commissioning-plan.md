@@ -1681,10 +1681,26 @@ that day:
 |---|---|---|
 | 1 | Exercise A, then the 2.11.0 release. Nothing of the Spark's test copy comes into it | The owner's go for the exercise, and squad-ops's change control (squad-ops #3538) |
 | 2 | The rest of squad-ops #3913: `next` is deployed with the runtime's part in it, by SquadOps's own session. Then the login to the live realm, a key for each builder, and one real change that a builder takes through a test copy | The cut, and the owner's yes to each |
-| 3 | Batch 4: the crew tries all of `next` in a test copy, the owner sees that and authorizes, Lambert requests the one deployment, and Brett its verification | 2 |
+| 3 | Batch 4: the crew tries all of `next` in a test copy, the owner sees that and authorizes, Lambert requests the one deployment, and Brett its verification | 2, and the look at the way back (below) |
+| 4 | The crew's demonstration of a failed deployment, a rollback and a recovery (§2.7), then exercise B | 3 |
 
 - **If step 2 is late,** the owner decides whether batch 4 waits. SquadOps's session advises that it doesn't: each push to
   `next` already starts a test copy on GitHub, with one scripted cycle.
+- **Why the demonstration comes after batch 4:** it starts from an ordinary deployment that was verified, and needs two
+  verified revisions to go back to, which batch 4 leaves. A planned failure is also the riskier of the two: in SquadOps's
+  own demonstration the rollback failed, and SquadOps was down for almost four hours (squad-ops #3892).
+- **The look at the way back, before batch 4's deployment is requested.** If that deployment goes wrong, Mother's rollback
+  is a first use too. So she reads, and changes nothing:
+  - `deploy-current`: the revision in service is verified. It is the one that a rollback of batch 4 returns to, so
+    `known_good` counts here. `rollback_returns_to` names the one before it until batch 4 is deployed;
+  - SquadOps's written procedure (its `docs/ops/deploy_recovery.md`). **The broker has no command that shows it.** That
+    small, read-only one is built before batch 4;
+  - whether a migration in batch 4 says `-- rollback: restore`. A rollback then needs the owner's authorization, so the
+    owner hears it before they authorize the deployment.
+- **How the demonstration is done is open.** SquadOps's script for it needs rights that no role gets: `sudo`, Docker, and the
+  account that owns the deploy's folder. So either the owner does those acts, or the crew shows a smaller form: an
+  equivalent controlled failure, a rollback and a recovery. SquadOps's session looks for a failure that takes none of these
+  rights (squad-ops #3532). The owner chooses when it comes up.
 - **Where it stands:** the host's side is installed on the Spark since 2027-01-01, and its proof held, 312 of 312. Until
   step 2 is done, the crew can't open a session.
 - **Who gets a key:** the builders who open a session, and SquadOps's session had planned for two. Ripley proposes which,
