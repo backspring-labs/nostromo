@@ -57,7 +57,7 @@ def test_she_is_started_only_after_the_plans_checks():
     steps = runbook[runbook.index("### Starting Lambert"):runbook.index("## The refusal tests of an exercise")]
     order = ["label `nostromo-lambert`", "tensorfold.key", "verify-role-isolation.sh", "campaignctl deploy-verify",
              "campaignctl deploy-rollback", "campaignctl deploy-request", "rollout.sh mother brett", 'install-units.sh" lambert',
-             "`#squadops-dev`, where deployments are asked for"]
+             "`#squadops-dev`, where deployments are asked for", "sync-profiles.sh lambert"]
     found = [steps.index(part) for part in order]
     assert found == sorted(found) and "stop: she isn't started" in " ".join(steps.split())
 

@@ -336,6 +336,11 @@ written here, stop: she isn't started.**
    sudo systemctl disable --now nostromo@lambert; journalctl -u nostromo@lambert -n 40 --no-pager
    ```
 6. **Her channels,** in Buzz Desktop: `#nostromo`, and `#squadops-dev`, where deployments are asked for.
+7. **Her profile in Buzz,** by the owner from the Mac. Starting her doesn't change it, so until then it names the model she had
+   before. It is signed with her key, in her own account:
+   ```bash
+   infrastructure/buzz/bin/sync-profiles.sh lambert
+   ```
 
 ## The refusal tests of an exercise
 
