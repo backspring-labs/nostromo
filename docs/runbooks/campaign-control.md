@@ -250,6 +250,9 @@ broker, and no role gets Docker access. **It is off until the owner has made its
 - **Nobody has to send it again for its result to be told.** The broker writes each attempt down before it sends it, and
   looks for one without an answer in SquadOps's own list. What is there is followed like any other. What isn't there after
   five minutes never began, and the owner is called.
+- **An answer counts as read only when `campaignctl` has told the broker so.** If a role's call ends before that, the watcher
+  tells the answer in the thread: that a verification didn't match, or that an act was refused, and why. Brett is woken for his
+  own and for Mother's. What a role has read isn't told again.
 - **A request counts as refused only when every attempt of it was.** SquadOps writes a record for each attempt it refuses,
   and shows no request's id. So the broker goes by the act, the commit and the time. What could be more than one request's
   is followed all the same, and the owner is told that it's unclear whose it is.
