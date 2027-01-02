@@ -397,6 +397,17 @@ def deploy_notice(item, record, current):
     return None
 
 
+def unheard_notice(item):
+    """A refusal that its role never confirmed reading, as (text, whom to wake)."""
+    by, verifies = item["caller"].capitalize(), item["action"] == "verification"
+    about = f"`{item['about'] if verifies else item['about'][:9]}`"
+    text = (f"**SquadOps {item['action']}, answer not read:** {by} asked for it, for {about}, and the call ended before this could be "
+            f"read:{told_reason(item['said'])} " + ("" if verifies else "Nothing began. "))
+    if item["caller"] == "mother":
+        return text + "Brett, tell Mother: what comes next is hers to ask for. Next: Brett.", "brett"
+    return text + f"{by}, go on from there. Next: {by}.", item["caller"]  # Brett or Lambert, whose model is local
+
+
 class Watcher:
     def __init__(self, db, rpc, publish, publish_report, publish_canvas=None):
         self.db, self.rpc, self.publish, self.publish_report = db, rpc, publish, publish_report
@@ -522,6 +533,14 @@ class Watcher:
                         f"{by}'s request isn't in SquadOps's list after {UNANSWERED} minutes, so nothing began. {again}"), True)
                     was["told"].append(kind)
                 self.remember(key, was)
+            except Exception as error:
+                failed.append(error)
+        for item in answer["unheard"]:
+            key = f"deploy-unheard:{item['id']}:{item['at']}"
+            try:
+                if not self.remembered(key, False):
+                    self.publish(item, *unheard_notice(item))
+                    self.remember(key, True)
             except Exception as error:
                 failed.append(error)
 

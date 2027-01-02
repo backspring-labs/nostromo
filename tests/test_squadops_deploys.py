@@ -6,8 +6,13 @@ client that asked, nor of what isn't waiting for one; the old record for what is
 """
 import io
 import json
+import os
 import re
+import socket
 import sqlite3
+import sys
+import tempfile
+import threading
 import time
 import urllib.error
 from datetime import datetime, timezone
@@ -16,7 +21,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from runtime.campaigns import auth, cli, watch
+from runtime.campaigns import auth, cli, service, watch
 from runtime.campaigns.auth import API, said
 from runtime.campaigns.core import SIGN_IN_AWAY, Broker, NotSent, Refused, RefusedBySquadOps, Store
 from runtime.campaigns.deploys import ASKS, CLIENTS
@@ -31,7 +36,7 @@ class Service:
     def __init__(self):
         self.calls, self.records, self.keys, self.held = [], {}, {}, {NEXT}
         self.authorized, self.lose, self.overdue, self.holds = {NEXT, MAIN_ONLY}, None, False, None
-        self.sick, self.at_once, self.matches, self.frees = False, "running", True, True
+        self.sick, self.at_once, self.matches, self.frees, self.down = False, "running", True, True, False
 
     def on_next(self, revision):
         return revision in self.held
@@ -71,6 +76,8 @@ class Service:
             return {"deploys": [self.records[k] for k in sorted(self.records, reverse=True)]}  # newest first
         if method == "GET":
             return self.records[path.rsplit("/", 1)[1]]
+        if self.down:  # whatever is asked of it
+            self.refuse(503, "host_unreadable", "docker doesn't answer")
         if path.endswith("/verifications"):
             record = self.records[path.split("/")[4]]
             if record["requested_by"]["client"] == client:
@@ -111,14 +118,20 @@ def world(tmp_path):
     def verify(event, signer, prefix, expected):
         if not event or (event["signer"], event["prefix"], event["payload"]) != (signer, prefix, expected):
             raise Refused("decision is not an exact signed message")
-    return SimpleNamespace(service=service, policy=policy, broker=Broker(Store(tmp_path / "b.sqlite3"), service, policy, verify))
+    path = tmp_path / "b.sqlite3"
+    return SimpleNamespace(service=service, policy=policy, path=path, broker=Broker(Store(path), service, policy, verify))
 
 
-def ask(world, caller, command, rid="ask-1", signer=None, signed=None, tags=None, **args):
+def ask(world, caller, command, rid="ask-1", signer=None, signed=None, tags=None, reads=True, **args):
     request = {"command": command, "args": args, "request_id": rid}
     event = {"signer": signer or caller, "prefix": "squadops-deploy", "payload": signed or dict(request), "id": "9" * 64,
              "tags": tags or [["h", CHANNEL], ["e", THREAD, "", "root"], ["e", "8" * 64, "", "reply"]]}
-    return world.broker.handle(caller, {**request, "decision_event": event})
+    world.broker.heard = None  # the service has a new broker for each caller
+    try:
+        return world.broker.handle(caller, {**request, "decision_event": event})
+    finally:
+        if reads and world.broker.heard:  # as the service does, once `campaignctl` has confirmed the answer
+            world.broker.heard()
 
 
 def deploy(world, caller="lambert", revision=NEXT, **more):
@@ -403,9 +416,11 @@ def watched(world):
             raise Refused("SquadOps's sign-in server unreadable")
         return world.broker.handle("mother", request)
 
+    world.rpc = rpc
+
     def poll(times=1):
         for _ in range(times):  # a new watcher each time, as after a restart
-            Watcher(world.db, rpc, lambda item, text, whom: world.posts.append((item["thread"], whom, text)), None).tell_deploy()
+            Watcher(world.db, lambda request: world.rpc(request), lambda item, text, whom: world.posts.append((item["thread"], whom, text)), None).tell_deploy()
         new, world.posts = world.posts, []
         return new
     world.poll = poll
@@ -577,6 +592,7 @@ def test_the_thread_is_the_requests_own(world, tags, thread):
 # A request whose answer never came (the review of 2027-01-01: nobody followed it until its role sent it again).
 
 ACTS = {"deploy": ("lambert", "deploy-request", NEXT), "rollback": ("mother", "deploy-rollback", OLD)}
+DEPLOYER_WOKEN = "lambert"  # by what its own request was refused for: that model is local
 
 
 def lost(world, how="after", action="deploy", rid="ask-1"):
@@ -629,7 +645,7 @@ def test_one_that_never_arrived_reaches_the_owner_once_and_can_still_be_sent_aga
     [(thread, whom, text)] = watched.poll(30)
     assert (thread, whom) == (THREAD, True) and "nothing began" in text and "Lambert's, with the same request id" in text
     assert deploy(watched)["state"] == "running" and len(watched.service.records) == 1
-    assert read(watched, "deploy-unanswered") == {"read": True, "requests": []}
+    assert read(watched, "deploy-unanswered") == {"read": True, "requests": [], "unheard": []}
 
 
 def test_while_squadops_list_cant_be_read_nothing_is_said_to_have_failed(watched):
@@ -680,7 +696,7 @@ def test_a_record_from_before_the_request_isnt_taken_for_it(world):
 def test_without_an_open_request_squadops_isnt_asked_for_its_list(world):
     deploy(world)
     world.service.calls.clear()
-    assert read(world, "deploy-unanswered") == {"read": True, "requests": []} and world.service.calls == []
+    assert read(world, "deploy-unanswered") == {"read": True, "requests": [], "unheard": []} and world.service.calls == []
 
 
 def test_what_was_not_sent_is_no_lost_answer_unless_an_earlier_one_is(watched):
@@ -1000,10 +1016,11 @@ def test_a_request_whose_record_stands_makes_no_other_one(watched):
     assert states(watched) == {"ask-1": "done", "ask-2": "done"}
 
 
-# Every ending, with the box given back or not, and with the answer that tells of it received or lost.
+# Every ending, with the box given back or not, and with the answer that tells of it received, lost on its way to the broker,
+# or never read by the role.
 
 @pytest.mark.parametrize("held", [False, True], ids=["free", "held"])
-@pytest.mark.parametrize("answer", ["received", "lost"])
+@pytest.mark.parametrize("answer", ["received", "lost", "unread"])
 @pytest.mark.parametrize("action", ACTS)
 @pytest.mark.parametrize("state", ["refused", "verified", "not_matched"])
 def test_each_ending_reaches_whose_move_it_is_once(watched, state, action, answer, held):
@@ -1013,7 +1030,7 @@ def test_each_ending_reaches_whose_move_it_is_once(watched, state, action, answe
         caller, command, commit = ACTS[action]
         service.at_once, service.lose = "refused", "after" if answer == "lost" else None
         with pytest.raises(Refused, match="didn't arrive" if answer == "lost" else "SquadOps refused"):
-            ask(watched, caller, command, revision=commit, reason="r")
+            ask(watched, caller, command, reads=answer != "unread", revision=commit, reason="r")
         [record] = service.records
         service.holds = record if held else None
     else:
@@ -1025,7 +1042,7 @@ def test_each_ending_reaches_whose_move_it_is_once(watched, state, action, answe
             with pytest.raises(Refused, match="didn't arrive"):
                 ask(watched, "brett", "deploy-verify", rid="v-1", record=record)
         else:
-            assert ask(watched, "brett", "deploy-verify", rid="v-1", record=record)["result"]["state"] == state
+            assert ask(watched, "brett", "deploy-verify", rid="v-1", reads=answer != "unread", record=record)["result"]["state"] == state
     service.lose = None
     told = [whom for _, whom, _ in watched.poll(STILL_HELD + 30)]
     # The answer itself told the role whose move it is. Lost, it is told here: Brett, who passes it on to Mother, or nobody woken.
@@ -1062,6 +1079,155 @@ def test_a_verified_revision_that_keeps_the_box_reaches_the_owner_with_what_help
     assert watched.poll(STILL_HELD - 1) == []
     [(_, whom, text)] = watched.poll(30)
     assert whom is True and "still holds its box" in text and "is verified" in text and "a new request id" in text and text.endswith("Next: you.")
+
+
+# The answer on its last way, from the broker to the role, over the broker's own socket.
+
+@pytest.fixture
+def served(watched, monkeypatch):
+    """The real service and `campaignctl`'s own call. `served.ask(how)`: the caller reads the answer, is gone before it
+    comes, or is gone once it has arrived and before it is read."""
+    with tempfile.TemporaryDirectory(prefix="campaign-answer-") as directory:
+        path, asked, gone = directory + "/s", threading.Event(), threading.Event()
+        config = {"callers": {}, "clients": {}, "database": str(watched.path), "window_flag": directory + "/flag"}
+        server = service.Server(path, config)
+        config["clients"] = watched.policy["clients"]
+
+        def api(*call):
+            asked.set()
+            assert gone.wait(5)
+            return watched.service(*call)
+        api.on_next = watched.service.on_next
+        server.api, server.faults = api, []
+        server.handle_error = lambda *_: server.faults.append(sys.exc_info()[1])  # it would go into the journal
+        monkeypatch.setattr(service, "verifier", lambda _: lambda *_: None)
+        if sys.platform != "linux":  # who calls is Linux's to say, and has its own tests
+            monkeypatch.setattr(service.Handler, "peer", lambda _: os.getuid())
+
+        def send(caller, command, how="reads", rid=None, **args):
+            request = {"command": command, "args": args}
+            if rid:
+                request.update(request_id=rid, decision_event={"id": "9" * 64, "tags": [["h", CHANNEL], ["e", THREAD, "", "root"]]})
+            config["callers"] = {str(os.getuid()): caller}
+            asked.clear()
+            gone.clear() if how == "gone" else gone.set()
+            if how == "reads":
+                return cli.call(request, path)
+            with socket.socket(socket.AF_UNIX) as sock:
+                sock.settimeout(5)
+                sock.connect(path)
+                sock.sendall(json.dumps(request).encode() + b"\n")
+                if how == "gone":
+                    assert asked.wait(5)  # so the broker knows by now who called
+                elif how == "unread":
+                    assert sock.recv(1, socket.MSG_PEEK) == b"{"
+                elif how == "stays":  # an older `campaignctl`, or one that hangs
+                    return json.loads(sock.makefile("rb").readline()), sock.recv(1)
+            gone.set()
+        thread = threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True)
+        thread.start()
+        watched.send = send
+        watched.rpc = lambda request: send("mother", request["command"], **request["args"])
+        try:
+            yield watched
+        finally:
+            gone.set()
+            server.shutdown()
+            thread.join(5)
+            server.server_close()
+        assert server.faults == []
+
+
+@pytest.mark.parametrize("how", ["reads", "gone", "unread"])
+@pytest.mark.parametrize("answer", ["not_matched", "verified", "refused_in_its_record", "deploy_refused", "rollback_refused",
+                                    "verification_refused", "nothing_sent"])
+def test_an_answer_that_its_role_didnt_read_is_told_in_the_thread(served, answer, how):
+    """The review of 2027-01-02: a mismatch counted as heard before it was sent, so a caller that was gone kept it from everybody."""
+    stand_in, wakes, says = served.service, "brett", "test says no"
+    caller, command, args = "mother", "deploy-rollback", {"revision": OLD, "reason": "r"}
+    if answer in {"not_matched", "verified", "verification_refused"}:
+        record = ended(served, "waiting_for_verification")
+        assert len(served.poll(2)) == 1
+        caller, command, args = "brett", "deploy-verify", {"record": record}
+        stand_in.matches = answer == "not_matched" and False or answer == "verified"
+        wakes, says = ("brett", "tell Mother what") if answer == "not_matched" else (False, "everything read of it matched")
+    elif answer in {"refused_in_its_record", "deploy_refused"}:
+        caller, command, args = ASKS["deploy-request"], "deploy-request", {"revision": NEXT, "reason": "r"}
+        wakes, says = DEPLOYER_WOKEN, "Nothing in service changed" if answer == "refused_in_its_record" else "no live authorization"
+        stand_in.at_once = "refused"
+        if answer == "deploy_refused":
+            stand_in.authorized = set()
+    if answer in {"rollback_refused", "verification_refused"}:
+        wakes, says = "brett", "docker doesn't answer"
+        stand_in.down = True
+    elif answer == "nothing_sent":
+        says, stand_in.lose = "sign-in", "before"
+    if how == "reads" and answer not in {"not_matched", "verified"}:
+        with pytest.raises(Refused):
+            served.send(caller, command, how, rid="r-1", **args)
+    else:
+        served.send(caller, command, how, rid="r-1", **args)
+    served.send("brett", "deploy-tracked")  # the broker is done with the one before
+    stand_in.down, stand_in.lose = False, None
+    told = served.poll(20)
+    if how == "reads":
+        assert told == []
+        return
+    [(thread, whom, text)] = told
+    assert thread == THREAD and whom == wakes and says in text
+
+
+def test_a_caller_that_reads_and_doesnt_say_so_is_told_again_and_holds_the_broker_only_shortly(served, monkeypatch):
+    monkeypatch.setattr(service, "CONFIRM_S", 0.05)
+    record = ended(served, "waiting_for_verification")
+    served.poll()
+    served.service.matches = False
+    answer, hung_up = served.send("brett", "deploy-verify", "stays", rid="v-1", record=record)
+    assert answer["ok"] and answer["confirm"] and hung_up == b""
+    assert [whom for _, whom, _ in served.poll(5)] == ["brett"]
+
+
+def test_only_the_three_acts_are_confirmed(served):
+    answer, hung_up = served.send("brett", "deploy-tracked", "stays")
+    assert answer == {"ok": True, "result": []} and hung_up == b""
+
+
+def test_an_answer_read_on_the_second_try_isnt_told(served):
+    record = ended(served, "waiting_for_verification")
+    served.poll()
+    served.service.matches = False
+    served.send("brett", "deploy-verify", "unread", rid="v-1", record=record)
+    assert served.send("brett", "deploy-verify", rid="v-1", record=record)["replayed"] is True
+    served.service.authorized = set()
+    asks = {"caller": ASKS["deploy-request"], "command": "deploy-request", "rid": "r-1", "revision": NEXT, "reason": "r"}
+    served.send(how="unread", **asks)
+    with pytest.raises(Refused, match="A new attempt needs a new request id"):
+        served.send(**asks)
+    assert served.poll(5) == []
+
+
+@pytest.mark.parametrize("arrives", [True, False])
+def test_an_answer_lost_on_both_ways_is_told_once(watched, arrives):
+    watched.service.lose = "after" if arrives else "on its way"
+    with pytest.raises(Refused, match="didn't arrive"):
+        ask(watched, ASKS["deploy-request"], "deploy-request", reads=False, revision=NEXT, reason="r")
+    watched.service.lose = None
+    for record in watched.service.records.values():
+        record["state"] = "waiting_for_verification"
+    [(_, whom, text)] = watched.poll(UNANSWERED + 5)
+    assert (whom, "finished:" in text, "nothing began" in text) == (("brett", True, False) if arrives else (True, False, True))
+
+
+def test_a_refusal_that_couldnt_be_posted_is_told_at_the_next_poll_and_once(watched):
+    watched.service.authorized = set()
+    with pytest.raises(Refused, match="no live authorization"):
+        ask(watched, ASKS["deploy-request"], "deploy-request", reads=False, revision=NEXT, reason="r")
+
+    def away(*_):
+        raise RuntimeError("Buzz publication failed")
+    with pytest.raises(RuntimeError):
+        Watcher(watched.db, watched.rpc, away, None).tell_deploy()
+    assert len(watched.poll(3)) == 1
 
 
 # What one thing told must not silence.

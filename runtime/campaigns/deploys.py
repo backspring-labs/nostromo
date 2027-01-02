@@ -75,7 +75,8 @@ class Deploys:
             return [dict(row) for row in self.db.execute("SELECT * FROM deploys ORDER BY asked DESC")]
         if command == "deploy-unanswered":
             exact(args, set())
-            return self.unanswered()
+            return {**self.unanswered(), "unheard": [dict(row) for row in self.db.execute(
+                "SELECT * FROM deploys_unheard WHERE at>? ORDER BY at", (time.time() - 86400,))]}
         if not {"deploy", "verify"} <= set(self.b.policy.get("clients", {})):
             raise Refused("the crew can't deploy SquadOps yet: the owner has to create its two logins first")
         if command == "deploy-current":
@@ -105,8 +106,11 @@ class Deploys:
             if old["caller"] != caller or old["hash"] != fingerprint:
                 raise Refused("request id already binds different content")
             if old["state"] == "done":
-                return {"replayed": True, "result": json.loads(old["result"])}
+                record = json.loads(old["result"])
+                self.b.heard = lambda: self.heard(rid, record if command == "deploy-verify" else None)
+                return {"replayed": True, "result": record}
             if old["state"] == "refused":
+                self.b.heard = lambda: self.heard(rid)
                 raise Refused(json.loads(old["result"]) + ". A new attempt needs a new request id")
         # SquadOps takes main as well. What the crew deploys is `next` only, whoever authorized it. A request sent again
         # is asked too: the first one may never have arrived, and the commit may have left `next` since.
@@ -128,8 +132,35 @@ class Deploys:
                 "INSERT INTO deploy_attempts(id,caller,action,revision,channel,thread,sent) VALUES(?,?,?,?,?,?,?)",
                 (rid, caller, ACTIONS[command], args["revision"], *place, sent)).lastrowid
         self.b.store.save()
+        self.b.heard = lambda: self.heard(rid)
         try:
-            record = seen(self.b.api(CLIENTS[command], "POST", path, body))
+            record = self.send(command, rid, attempt, path, body)
+        except Refused as error:
+            # An attempt that stays open is looked for. Of any other refusal nobody else knows, until the role has read it.
+            if not self.db.execute("SELECT 1 FROM deploy_attempts WHERE id=? AND ended IS NULL", (rid,)).fetchone():
+                self.db.execute("INSERT OR REPLACE INTO deploys_unheard VALUES(?,?,?,?,?,?,?,?)",
+                                (rid, caller, ACTIONS.get(command, "verification"), args.get("revision") or args["record"], *place,
+                                 str(error), time.time()))
+                self.b.store.save()
+            raise
+        if command == "deploy-verify":
+            self.b.heard = lambda: self.heard(rid, record)
+        elif record["state"] == "refused":  # by a check that had ended before the answer was written
+            self.b.heard = lambda: self.heard(rid, record)
+            self.follow(ACTIONS[command], record, place)  # until SquadOps has given its box back
+            self.refuse(rid, "SquadOps refused: " + str(record["said"]), record["record"])
+        elif record["state"] != "verified":
+            self.follow(ACTIONS[command], record, place)
+        self.db.execute("UPDATE receipts SET state='done', result=? WHERE id=?", (canonical(record), rid))
+        # SquadOps answers a request for what is verified and in service already with the record of that, whoever asked for it.
+        # So the record isn't this request's for certain, and another one whose answer got lost may have made it.
+        its_own = record["state"] != "verified" or requested(record) >= sent
+        self.answered(rid, record["record"] if its_own else None)
+        return {"replayed": False, "result": record}
+
+    def send(self, command, rid, attempt, path, body):
+        try:
+            return seen(self.b.api(CLIENTS[command], "POST", path, body))
         except NotSent as error:
             self.forget(attempt)  # nothing of it ever left here, and the role is told so now
             raise Refused(f"{error}. Send it again with the same request id" if str(error) == SIGN_IN_AWAY else
@@ -148,29 +179,23 @@ class Deploys:
             self.refuse(rid, refusal(error))
         except Refused:
             raise Refused(f"SquadOps's answer didn't arrive. {SAFE_TO_REPEAT}") from None
-        if command == "deploy-verify":
+
+    def heard(self, rid, record=None):
+        """The role says that it has read the answer, so the watcher doesn't tell it again. Until then it counts as lost.
+        `record`: how it ended, when the answer said that."""
+        self.db.execute("DELETE FROM deploys_unheard WHERE id=?", (rid,))
+        if record:
             self.db.execute("UPDATE deploys SET heard=? WHERE record=?", (record["state"], record["record"]))
-        elif record["state"] == "refused":  # by a check that had ended before the answer was written
-            self.follow(ACTIONS[command], record, place, heard="refused")  # until SquadOps has given its box back
-            self.refuse(rid, "SquadOps refused: " + str(record["said"]), record["record"])
-        elif record["state"] != "verified":
-            self.follow(ACTIONS[command], record, place)
-        self.db.execute("UPDATE receipts SET state='done', result=? WHERE id=?", (canonical(record), rid))
-        # SquadOps answers a request for what is verified and in service already with the record of that, whoever asked for it.
-        # So the record isn't this request's for certain, and another one whose answer got lost may have made it.
-        its_own = record["state"] != "verified" or requested(record) >= sent
-        self.answered(rid, record["record"] if its_own else None)
-        return {"replayed": False, "result": record}
+        self.b.store.save()
 
     def refuse(self, rid, text, record=None):
         self.db.execute("UPDATE receipts SET state='refused', result=? WHERE id=?", (canonical(text), rid))
         self.answered(rid, record)
         raise Refused(text) from None
 
-    def follow(self, action, record, place, heard=None):
-        """`heard`: how it ended, when the role whose move that is had it in its own answer. It isn't told that again."""
-        self.db.execute("INSERT OR IGNORE INTO deploys VALUES(?,?,?,?,?,?,?)",
-                        (record["record"], action, record["revision"], *place, requested(record), heard))
+    def follow(self, action, record, place):
+        self.db.execute("INSERT OR IGNORE INTO deploys VALUES(?,?,?,?,?,?,NULL)",
+                        (record["record"], action, record["revision"], *place, requested(record)))
 
     def forget(self, attempt):
         self.db.execute("DELETE FROM deploy_attempts WHERE n=?", (attempt,))
