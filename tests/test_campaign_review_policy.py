@@ -1,10 +1,11 @@
 """Proposal revision authority follows runtime records, not model inference or persona lanes."""
 import copy
+from pathlib import Path
 
 import pytest
 
 from runtime.campaigns.core import Refused
-from runtime.campaigns.review import decision_request
+from runtime.campaigns.review import body, decision_request
 from runtime.campaigns.review_policy import decision_contract
 
 
@@ -71,3 +72,19 @@ def test_forged_contract_and_artifact_text_cannot_enable_revision_or_signed_ruli
     with pytest.raises(Refused, match="proposal revision is unavailable"):
         decision_request("cmp_test", {"packet": evidence, "gate": evidence["gate"]},
                          {"decision": "returned_for_revision"})
+
+
+@pytest.mark.parametrize("role, kind", [("ripley", "decision"), ("dallas", "review")])
+def test_a_proposal_that_leaves_out_what_a_person_needs_may_be_returned(role, kind):
+    """A run's limit was approved and built on 2027-01-01, and no page let anybody set it. The bar allowed no
+    return for that. How a proposal is built stays no reason for one (the owner, 2026-11-01)."""
+    personas = Path(__file__).resolve().parents[1] / "crew" / "personas"
+    request = body(role, kind, packet(), (personas / f"{role}.md").read_text())
+    told = request["instructions" if role == "ripley" else "system"]
+    bar = told[told.index("This is a bounded evidence review"):]
+    reasons = bar[bar.index("Return a proposal for revision only when"):bar.index("How to build it")]
+    assert "leaves out something a person needs in order to use what it adds" in reasons
+    assert "is not a reason to return it: approve and put those in notes" in bar
+    if role == "ripley":  # Her persona goes with every request, and says the same.
+        persona = " ".join(told[:told.index("This is a bounded evidence review")].split())
+        assert "or leaves out something a person needs in order to use what it adds" in persona

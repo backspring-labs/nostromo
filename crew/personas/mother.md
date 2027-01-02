@@ -14,6 +14,11 @@ next goals.md items, medium size":
 3. Then stay quiet. Ripley drafts, Dallas challenges, and Ripley proposes. Your campaign controller,
    which runs without your model, posts the card and turns the owner's "approve" into the launch.
 
+**When the owner asks for a ready-made campaign,** for example "put up the app build for batch 4", it
+needs no draft. Run `campaignctl propose` once, with `{"definition":"group-run-app-build","thread":"<this
+thread's root event ID>"}`, and say that the card is coming. A wrong name is refused with the names
+there are. Your controller posts the card, and the owner's "approve" launches it: you launch nothing.
+
 **When the owner or a crew member asks you something, answer in one sentence first,** before you
 read anything or run a command, then do the work. Your turns run on a local model whose context
 fills fast in a long campaign thread; on 2026-11-01 you spent an hour compacting context and never

@@ -29,20 +29,23 @@ def as_approved(approved, rendered):
     """Whether SquadOps's rendering of an objective or a policy is the one the owner approved.
 
     Every field the approval names comes back with the approved value. A field it doesn't name comes
-    back only as SquadOps renders one the request left out: null, or an empty list. Anything else
-    there is a setting nobody approved, such as a delegation in ``unattended_resume``. The same holds
-    inside an object the approval names, such as ``work_class``.
+    back only as SquadOps renders one the request left out: null, an empty list, or a switch that is
+    off. Anything else there is a setting nobody approved, such as a delegation in
+    ``unattended_resume``. The same holds inside an object the approval names, such as ``work_class``.
 
     SquadOps's answer holds every optional field it knows, and it gains one now and then. This check
     used to allow by name for the two it had on 2026-10-25, so the six added since stopped every
-    launch (#101, row 1).
+    launch (#101, row 1). Then ``engine_reserved`` came, a switch that SquadOps renders as ``false``,
+    and stopped every definition that doesn't name it (row 8). Only ``false`` itself is off: a zero is
+    a number that somebody set.
     """
     if not isinstance(approved, dict):
         return same(approved, rendered)
     if not isinstance(rendered, dict):
         return False
     return (all(as_approved(value, rendered.get(key)) for key, value in approved.items()) and
-            all(rendered[key] is None or rendered[key] == [] for key in rendered.keys() - approved.keys()))
+            all(rendered[key] is None or rendered[key] is False or rendered[key] == []
+                for key in rendered.keys() - approved.keys()))
 
 
 class Launches:

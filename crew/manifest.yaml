@@ -54,9 +54,10 @@ agents:
     respond_to: allowlist
     workdir: ~/workspace
     requires_clone: false
-    # 24 since 2026-11-01. At 12, a ShelfNote launch spent every round retrying a refused import,
-    # and the turn ended before she could say so. Local inference, so rounds cost nothing.
-    max_rounds: 24
+    # 40 since 2027-01-01 (the owner). At 24, two of her three turns in batch 3's app build were cut
+    # off, and the launch itself was call 23. It was 12 until 2026-11-01, when a ShelfNote launch spent
+    # every round retrying a refused import. Local inference: rounds cost time and no money.
+    max_rounds: 40
     # One session per thread, fresh after six turns (#56). Mother had neither: one session for the
     # whole channel that never rotated, so every thread's history piled into a ~52k-token local
     # window. On 2026-11-02 one session ran 47 calls and 10 handoffs, 36 minutes of summarizing.

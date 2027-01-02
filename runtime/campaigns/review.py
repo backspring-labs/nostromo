@@ -135,13 +135,15 @@ def body(role, kind, packet, persona, spare=0):
                     "Missing or incomplete evidence, reserved owner decisions, ambiguous scope, and unmet acceptance require a hold. "
                     # The increment gate's bar (owner, 2026-11-01: "her changes requested seem like things
                     # that should go in a framing plan"). Two revisions spent on a seam table escalated
-                    # cmp_7c4c28bb4118's first proposal.
+                    # cmp_7c4c28bb4118's first proposal. What a person needs to use it was added on 2027-01-01:
+                    # a run's limit was approved and built, and no page let anybody set it (squad-ops #3955).
                     "At the increment gate, judge whether the increment is the right next work, not how it will be built. "
                     "Return a proposal for revision only when it reaches outside the goal item or the allowed scope, cannot be tested, "
-                    "or contradicts the goal or an accepted increment. "
+                    "contradicts the goal or an accepted increment, or leaves out something a person needs in order to use what it adds, "
+                    "such as the form field for a value that then only the API would take. "
                     "How to build it (edge cases, exact rules, test design, seam tables, sequencing) is not a reason to return it: "
                     "approve and put those in notes, which go to the increment's framing run. "
-                    "\"Unmet acceptance\" at this gate means the proposal's acceptance contradicts the goal, not that it is incomplete. "
+                    "\"Unmet acceptance\" at this gate means the proposal's acceptance contradicts the goal, not that its criteria are incomplete. "
                     "A decision needs_owner stops for the owner. Dallas independently challenges the exact proposed decision; "
                     "blocking=true prevents submission. "
                     "The packet.decision_contract lists available decisions and the remaining proposal revisions. "

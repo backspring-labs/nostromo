@@ -482,6 +482,8 @@ THE_APPROVED_ONE = {
     "as SquadOps renders it today": None,
     "with a field SquadOps adds later, left out": change("policy", "added_later", None),
     "with a list SquadOps adds later, empty": change("objective", "added_later", []),
+    # SquadOps has answered so since it can reserve the engine (#101, row 8): `false` where the request left it out.
+    "with a switch SquadOps added, off": change("policy", "engine_reserved", False),
     "with none of the optional fields, as an older SquadOps renders it":
         lambda campaign: [campaign[part].pop(field) for part, fields in LEFT_OUT.items() for field in fields],
 }
@@ -511,8 +513,9 @@ NOT_THE_APPROVED_ONE = {
     "a stack nobody approved": change("policy", "stack", "python-fastapi"),
     "scripts nobody approved": change("policy", "llm_scripts", ["answers@1"]),
     "a development profile nobody approved": change("policy", "development_profile", "web"),
-    # What a field of a new kind means when it isn't null or an empty list is for a person to read first.
-    "a new field that is false": change("policy", "added_later", False),
+    "the engine reserved, and nobody approved it": change("policy", "engine_reserved", True),
+    # What a field of a new kind means when it isn't null, an empty list or a switch that is off is for a
+    # person to read first. Nought equals false in Python, and it is a number.
     "a new field that is nought": change("policy", "added_later", 0),
     "a new field that is empty text": change("objective", "added_later", ""),
     "a new field that is an empty object": change("objective", "added_later", {}),
@@ -587,6 +590,7 @@ NAMED_AND_AS_APPROVED = {
     "a field SquadOps adds later inside the work class, left out": within(
         "objective", "work_class", lambda held: {**held, "added_later": None}),
     "a list SquadOps adds later inside the goals, empty": within("objective", "goals", lambda held: {**held, "added_later": []}),
+    "a switch SquadOps adds later inside the goals, off": within("objective", "goals", lambda held: {**held, "added_later": False}),
     # The approval says null, and a SquadOps that doesn't know the field says nothing: neither sets it.
     "an approved null that isn't rendered at all": drop("policy", "stack"),
     # SquadOps reads 1800.0 as the whole number and renders 1800. It is the bound the owner approved.
@@ -616,6 +620,7 @@ NAMED_AND_NOT_AS_APPROVED = {
     "a work class short of a field": within("objective", "work_class", lambda held: {"attendance": held["attendance"]}),
     "a setting nobody approved inside the work class": within(
         "objective", "work_class", lambda held: {**held, "added_later": "unattended"}),
+    "a switch nobody approved inside the work class": within("objective", "work_class", lambda held: {**held, "added_later": True}),
     "the goals at another revision": within("objective", "goals", lambda held: {**held, "revision": 4}),
     "no goals": change("objective", "goals", None),
     "the goals as a list": change("objective", "goals", [{"goal_set": "group_run", "revision": 3}]),
