@@ -1,0 +1,59 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 483" font-family="Arial, sans-serif" role="img">
+<title>Example lead card · overview and details</title>
+<defs><radialGradient id="sky" cx="91%" cy="120%" r="80%" gradientTransform="scale(.35 1) translate(1.69 0)"><stop offset=".55" stop-color="#030711"/><stop offset=".73" stop-color="#203b5c"/><stop offset=".75" stop-color="#9dc8e1"/><stop offset=".76" stop-color="#142a49"/><stop offset="1" stop-color="#000"/></radialGradient></defs>
+<rect x="0" y="0" width="960" height="483" rx="0" fill="#060a10" stroke="none"/>
+<rect x="0" y="0" width="960" height="192" rx="0" fill="url(#sky)" stroke="none"/>
+<path d="M71 53h1 M142 27h1 M213 107h1 M284 108h1 M355 30h1 M426 58h1 M497 7h1 M568 62h1 M639 38h1 M710 120h1 M781 123h1 M852 47h1 M923 77h1 M34 28h1 M105 85h1 M176 63h1 M247 147h1 M318 152h1 M389 78h1 M460 110h1 M531 63h1 M602 122h1 M673 102h1 M744 3h1 M815 10h1 M886 123h1 M957 157h1 M68 112h1 M139 173h1 M210 155h1 M281 58h1 M352 67h1 M423 182h1 M494 33h1 M565 175h1 M636 53h1 M707 37h1 M778 127h1 M849 138h1 M920 70h1 M31 108h1 M102 67h1 M173 132h1 M244 118h1 M315 25h1 M386 38h1 M457 157h1 M528 12h1 M599 158h1 M670 40h1 M741 28h1 M812 122h1 M883 137h1 M954 73h1 M65 115h1 M136 78h1 M207 147h1 M278 137h1 M349 48h1 M420 65h1 M491 3h1 M562 47h1 M633 12h1 M704 83h1 M775 75h1 M846 173h1 M917 7h1 M28 132h1 M99 178h1 M170 145h1 M241 33h1 M312 27h1 M383 127h1 M454 148h1 M525 90h1 M596 138h1 M667 107h1 M738 182h1 M809 178h1 M880 95h1 M951 118h1 M62 62h1 M133 112h1 M204 83h1 M275 160h1 M346 158h1 M417 77h1 M488 102h1 M559 48h1 M630 100h1 M701 73h1 M772 152h1 M843 152h1 M914 73h1 M25 100h1 M96 48h1 M167 102h1 M238 77h1 M309 158h1 M380 160h1 M451 83h1 M522 112h1 M593 62h1 M664 118h1 M735 95h1 M806 178h1 M877 182h1 M948 107h1 M59 138h1 M130 90h1 M201 148h1 M272 127h1 M343 27h1 M414 33h1 M485 145h1 M556 178h1 M627 132h1 M698 7h1 M769 173h1 " stroke="#687b9c"/>
+<text x="28" y="46" font-size="28" fill="#f4f8fe" font-weight="600" text-anchor="start">Example agent card</text>
+<text x="930" y="44" font-size="13" fill="#acbbd0" font-weight="500" text-anchor="end" font-family="monospace">SAMPLE DATA</text>
+<text x="28" y="85" font-size="12" fill="#b6cbe6" font-weight="600" text-anchor="start" font-family="monospace">FRONT · ACTIVITY</text>
+<text x="492" y="85" font-size="12" fill="#b6cbe6" font-weight="600" text-anchor="start" font-family="monospace">BACK · BUDGET DETAILS</text>
+<rect x="28" y="102" width="440" height="354" rx="16" fill="#101823" stroke="#303d51"/>
+<rect x="48" y="121" width="60" height="60" rx="11" fill="#1b2b43" stroke="#37506a"/>
+<text x="78" y="159" font-size="20" fill="#bfdaff" font-weight="500" text-anchor="middle" font-family="monospace">LE</text>
+<text x="121" y="138" font-size="21" fill="#f4f8fe" font-weight="600" text-anchor="start">Lead</text>
+<text x="121" y="158" font-size="14" fill="#acbbd0" font-weight="400" text-anchor="start">Engineering lead</text>
+<text x="121" y="180" font-size="14" fill="#acbbd0" font-weight="400" text-anchor="start">Claude Opus 5.6</text>
+<text x="448" y="137" font-size="13" fill="#80e0b3" font-weight="600" text-anchor="end">● Working</text>
+<rect x="48" y="199" width="400" height="1" rx="0" fill="#303d51" stroke="none"/>
+<text x="48" y="232" font-size="18" fill="#f4f8fe" font-weight="600" text-anchor="start">$25.50 / $75</text>
+<text x="448" y="232" font-size="15" fill="#80e0b3" font-weight="600" text-anchor="end">34% · On track</text>
+<rect x="48" y="250" width="400" height="7" rx="3" fill="#303d51" stroke="none"/>
+<rect x="48" y="250" width="136" height="7" rx="3" fill="#80e0b3" stroke="none"/>
+<rect x="247" y="246" width="2" height="15" rx="1" fill="white" stroke="none"/>
+<text x="48" y="299" font-size="12" fill="#b6cbe6" font-weight="600" text-anchor="start" font-family="monospace">CURRENT ACTIVITY</text>
+<text x="448" y="299" font-size="13" fill="#acbbd0" font-weight="400" text-anchor="end">12 min</text>
+<text x="48" y="324" font-size="15" fill="#f4f8fe" font-weight="400" text-anchor="start">Reviewing the version 3.0 release plan</text>
+<text x="48" y="362" font-size="12" fill="#b6cbe6" font-weight="600" text-anchor="start" font-family="monospace">LAST ACTIVITY</text>
+<text x="448" y="362" font-size="13" fill="#acbbd0" font-weight="400" text-anchor="end">24 min ago</text>
+<text x="48" y="387" font-size="15" fill="#c1ccdc" font-weight="400" text-anchor="start">Assigned the staging build to Builder</text>
+<rect x="28" y="412" width="440" height="1" rx="0" fill="#303d51" stroke="none"/>
+<text x="48" y="439" font-size="14" fill="#acbbd0" font-weight="400" text-anchor="start">18 turns today</text>
+<text x="448" y="439" font-size="14" fill="#f4f8fe" font-weight="600" text-anchor="end">Details ↻</text>
+<rect x="492" y="102" width="440" height="354" rx="16" fill="#101823" stroke="#303d51"/>
+<rect x="512" y="121" width="60" height="60" rx="11" fill="#1b2b43" stroke="#37506a"/>
+<text x="542" y="159" font-size="20" fill="#bfdaff" font-weight="500" text-anchor="middle" font-family="monospace">LE</text>
+<text x="585" y="138" font-size="21" fill="#f4f8fe" font-weight="600" text-anchor="start">Lead</text>
+<text x="585" y="158" font-size="14" fill="#acbbd0" font-weight="400" text-anchor="start">Engineering lead</text>
+<text x="585" y="180" font-size="14" fill="#acbbd0" font-weight="400" text-anchor="start">Claude Opus 5.6</text>
+<text x="912" y="137" font-size="13" fill="#80e0b3" font-weight="600" text-anchor="end">● Working</text>
+<rect x="512" y="199" width="400" height="1" rx="0" fill="#303d51" stroke="none"/>
+<text x="512" y="224" font-size="14" fill="#acbbd0" font-weight="400" text-anchor="start">Runtime</text>
+<text x="912" y="224" font-size="15" fill="#f4f8fe" font-weight="600" text-anchor="end">Compute · Claude ACP</text>
+<text x="512" y="248" font-size="14" fill="#acbbd0" font-weight="400" text-anchor="start">Paid from</text>
+<text x="912" y="248" font-size="15" fill="#f4f8fe" font-weight="600" text-anchor="end">Claude credits</text>
+<text x="512" y="272" font-size="14" fill="#acbbd0" font-weight="400" text-anchor="start">Pace target</text>
+<text x="912" y="272" font-size="15" fill="#f4f8fe" font-weight="600" text-anchor="end">$37.50</text>
+<text x="512" y="296" font-size="14" fill="#acbbd0" font-weight="400" text-anchor="start">Reserved for work</text>
+<text x="912" y="296" font-size="15" fill="#f4f8fe" font-weight="600" text-anchor="end">$8.00</text>
+<text x="512" y="320" font-size="14" fill="#acbbd0" font-weight="400" text-anchor="start">Protected + turn buffer</text>
+<text x="912" y="320" font-size="15" fill="#f4f8fe" font-weight="600" text-anchor="end">$14.00</text>
+<text x="512" y="344" font-size="14" fill="#acbbd0" font-weight="400" text-anchor="start">Role balance</text>
+<text x="912" y="344" font-size="15" fill="#f4f8fe" font-weight="600" text-anchor="end">$27.50</text>
+<text x="512" y="368" font-size="14" fill="#acbbd0" font-weight="400" text-anchor="start">Month-end estimate</text>
+<text x="912" y="368" font-size="15" fill="#f4f8fe" font-weight="600" text-anchor="end">$51.00 / $75</text>
+<text x="512" y="394" font-size="14" fill="#80e0b3" font-weight="400" text-anchor="start">On pace to finish $24 under the role cap.</text>
+<rect x="492" y="412" width="440" height="1" rx="0" fill="#303d51" stroke="none"/>
+<text x="512" y="439" font-size="14" fill="#acbbd0" font-weight="400" text-anchor="start">Last ping 8s ago</text>
+<text x="912" y="439" font-size="14" fill="#f4f8fe" font-weight="600" text-anchor="end">Overview ↺</text>
+</svg>

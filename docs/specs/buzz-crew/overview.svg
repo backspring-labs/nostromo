@@ -1,0 +1,159 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 1120" font-family="Arial, sans-serif" role="img">
+<title>Sample crew status · seven roles and shared budgets</title>
+<defs><radialGradient id="sky" cx="91%" cy="120%" r="80%" gradientTransform="scale(.35 1) translate(1.69 0)"><stop offset=".55" stop-color="#030711"/><stop offset=".73" stop-color="#203b5c"/><stop offset=".75" stop-color="#9dc8e1"/><stop offset=".76" stop-color="#142a49"/><stop offset="1" stop-color="#000"/></radialGradient></defs>
+<rect x="0" y="0" width="1280" height="1120" rx="0" fill="#060a10" stroke="none"/>
+<rect x="0" y="0" width="1280" height="192" rx="0" fill="url(#sky)" stroke="none"/>
+<path d="M71 53h1 M142 27h1 M213 107h1 M284 108h1 M355 30h1 M426 58h1 M497 7h1 M568 62h1 M639 38h1 M710 120h1 M781 123h1 M852 47h1 M923 77h1 M994 28h1 M1065 85h1 M1136 63h1 M1207 147h1 M1278 152h1 M69 78h1 M140 110h1 M211 63h1 M282 122h1 M353 102h1 M424 3h1 M495 10h1 M566 123h1 M637 157h1 M708 112h1 M779 173h1 M850 155h1 M921 58h1 M992 67h1 M1063 182h1 M1134 33h1 M1205 175h1 M1276 53h1 M67 37h1 M138 127h1 M209 138h1 M280 70h1 M351 108h1 M422 67h1 M493 132h1 M564 118h1 M635 25h1 M706 38h1 M777 157h1 M848 12h1 M919 158h1 M990 40h1 M1061 28h1 M1132 122h1 M1203 137h1 M1274 73h1 M65 115h1 M136 78h1 M207 147h1 M278 137h1 M349 48h1 M420 65h1 M491 3h1 M562 47h1 M633 12h1 M704 83h1 M775 75h1 M846 173h1 M917 7h1 M988 132h1 M1059 178h1 M1130 145h1 M1201 33h1 M1272 27h1 M63 127h1 M134 148h1 M205 90h1 M276 138h1 M347 107h1 M418 182h1 M489 178h1 M560 95h1 M631 118h1 M702 62h1 M773 112h1 M844 83h1 M915 160h1 M986 158h1 M1057 77h1 M1128 102h1 M1199 48h1 M1270 100h1 M61 73h1 M132 152h1 M203 152h1 M274 73h1 M345 100h1 M416 48h1 M487 102h1 M558 77h1 M629 158h1 M700 160h1 M771 83h1 M842 112h1 M913 62h1 M984 118h1 M1055 95h1 M1126 178h1 M1197 182h1 M1268 107h1 M59 138h1 M130 90h1 M201 148h1 M272 127h1 M343 27h1 M414 33h1 M485 145h1 M556 178h1 M627 132h1 M698 7h1 M769 173h1 " stroke="#687b9c"/>
+<text x="36" y="55" font-size="35" fill="#f4f8fe" font-weight="500" text-anchor="start" font-family="monospace">C R E W   O P S</text>
+<text x="36" y="85" font-size="17" fill="#acbbd0" font-weight="400" text-anchor="start" font-family="monospace">SAMPLE · 0007</text>
+<text x="36" y="118" font-size="19" fill="#86ffab" font-weight="400" text-anchor="start" font-family="monospace">&gt; crew status ▮</text>
+<rect x="34" y="141" width="1212" height="56" rx="14" fill="#0f1723" stroke="#303d51"/>
+<rect x="640" y="151" width="1" height="36" rx="0" fill="#303d51" stroke="none"/>
+<text x="54" y="174" font-size="15" fill="#f4f8fe" font-weight="600" text-anchor="start">Claude credits</text>
+<rect x="184" y="154" width="300" height="7" rx="3" fill="#303d51" stroke="none"/>
+<rect x="184" y="154" width="148" height="7" rx="3" fill="#ffd276" stroke="none"/>
+<rect x="333" y="150" width="2" height="15" rx="1" fill="white" stroke="none"/>
+<text x="334" y="184" font-size="13" fill="#acbbd0" font-weight="400" text-anchor="middle">Lead $25.50     ·     Builder $23.85</text>
+<text x="619" y="174" font-size="16" fill="#f4f8fe" font-weight="600" text-anchor="end">$49.35 / $100</text>
+<text x="660" y="174" font-size="15" fill="#f4f8fe" font-weight="600" text-anchor="start">OpenAI total</text>
+<rect x="790" y="154" width="300" height="7" rx="3" fill="#303d51" stroke="none"/>
+<rect x="790" y="154" width="243" height="7" rx="3" fill="#fe8887" stroke="none"/>
+<rect x="790" y="154" width="133" height="7" rx="3" fill="#889bb6" stroke="none"/>
+<rect x="1006" y="150" width="2" height="15" rx="1" fill="white" stroke="none"/>
+<text x="940" y="184" font-size="13" fill="#acbbd0" font-weight="400" text-anchor="middle">Plus $20 fixed     ·     API $16.50 / $25</text>
+<text x="1225" y="174" font-size="16" fill="#f4f8fe" font-weight="600" text-anchor="end">$36.50 / $45</text>
+<rect x="34" y="216" width="103" height="35" rx="8" fill="#1b2838" stroke="#303d51"/>
+<text x="49" y="239" font-size="15" fill="#f4f8fe" font-weight="400" text-anchor="start">All crew  7</text>
+<text x="160" y="239" font-size="15" fill="#acbbd0" font-weight="400" text-anchor="start">Working  3</text>
+<text x="277" y="239" font-size="15" fill="#acbbd0" font-weight="400" text-anchor="start">Attention  2</text>
+<text x="1226" y="239" font-size="14" fill="#acbbd0" font-weight="400" text-anchor="end">Sample data       Jan 16, 2027 · 7:00 AM ET        Month pace 50%  ⓘ</text>
+<rect x="34" y="270" width="392" height="354" rx="16" fill="#101823" stroke="#303d51"/>
+<rect x="54" y="289" width="60" height="60" rx="11" fill="#1b2b43" stroke="#37506a"/>
+<text x="84" y="327" font-size="20" fill="#bfdaff" font-weight="500" text-anchor="middle" font-family="monospace">LE</text>
+<text x="127" y="306" font-size="21" fill="#f4f8fe" font-weight="600" text-anchor="start">Lead</text>
+<text x="127" y="326" font-size="14" fill="#acbbd0" font-weight="400" text-anchor="start">Engineering lead</text>
+<text x="127" y="348" font-size="14" fill="#acbbd0" font-weight="400" text-anchor="start">Claude Opus 5.6</text>
+<text x="406" y="305" font-size="13" fill="#80e0b3" font-weight="600" text-anchor="end">● Working</text>
+<rect x="54" y="367" width="352" height="1" rx="0" fill="#303d51" stroke="none"/>
+<text x="54" y="400" font-size="18" fill="#f4f8fe" font-weight="600" text-anchor="start">$25.50 / $75</text>
+<text x="406" y="400" font-size="15" fill="#80e0b3" font-weight="600" text-anchor="end">34% · On track</text>
+<rect x="54" y="418" width="352" height="7" rx="3" fill="#303d51" stroke="none"/>
+<rect x="54" y="418" width="120" height="7" rx="3" fill="#80e0b3" stroke="none"/>
+<rect x="229" y="414" width="2" height="15" rx="1" fill="white" stroke="none"/>
+<text x="54" y="467" font-size="12" fill="#b6cbe6" font-weight="600" text-anchor="start" font-family="monospace">CURRENT ACTIVITY</text>
+<text x="406" y="467" font-size="13" fill="#acbbd0" font-weight="400" text-anchor="end">12 min</text>
+<text x="54" y="492" font-size="15" fill="#f4f8fe" font-weight="400" text-anchor="start">Reviewing the version 3.0 release plan</text>
+<text x="54" y="530" font-size="12" fill="#b6cbe6" font-weight="600" text-anchor="start" font-family="monospace">LAST ACTIVITY</text>
+<text x="406" y="530" font-size="13" fill="#acbbd0" font-weight="400" text-anchor="end">24 min ago</text>
+<text x="54" y="555" font-size="15" fill="#c1ccdc" font-weight="400" text-anchor="start">Assigned the staging build to Builder</text>
+<rect x="34" y="580" width="392" height="1" rx="0" fill="#303d51" stroke="none"/>
+<text x="54" y="607" font-size="14" fill="#acbbd0" font-weight="400" text-anchor="start">18 turns today</text>
+<text x="406" y="607" font-size="14" fill="#f4f8fe" font-weight="600" text-anchor="end">Details ↻</text>
+<rect x="444" y="270" width="392" height="354" rx="16" fill="#101823" stroke="#303d51"/>
+<rect x="464" y="289" width="60" height="60" rx="11" fill="#1b2b43" stroke="#37506a"/>
+<text x="494" y="327" font-size="20" fill="#bfdaff" font-weight="500" text-anchor="middle" font-family="monospace">BU</text>
+<text x="537" y="306" font-size="21" fill="#f4f8fe" font-weight="600" text-anchor="start">Builder</text>
+<text x="537" y="326" font-size="14" fill="#acbbd0" font-weight="400" text-anchor="start">Implementation engineer</text>
+<text x="537" y="348" font-size="14" fill="#acbbd0" font-weight="400" text-anchor="start">Claude Sonnet 5.6</text>
+<text x="816" y="305" font-size="13" fill="#80e0b3" font-weight="600" text-anchor="end">● Working</text>
+<rect x="464" y="367" width="352" height="1" rx="0" fill="#303d51" stroke="none"/>
+<text x="464" y="400" font-size="18" fill="#f4f8fe" font-weight="600" text-anchor="start">$23.85 / $45</text>
+<text x="816" y="400" font-size="15" fill="#ffd276" font-weight="600" text-anchor="end">53% · Near pace</text>
+<rect x="464" y="418" width="352" height="7" rx="3" fill="#303d51" stroke="none"/>
+<rect x="464" y="418" width="187" height="7" rx="3" fill="#ffd276" stroke="none"/>
+<rect x="639" y="414" width="2" height="15" rx="1" fill="white" stroke="none"/>
+<text x="464" y="467" font-size="12" fill="#b6cbe6" font-weight="600" text-anchor="start" font-family="monospace">CURRENT ACTIVITY</text>
+<text x="816" y="467" font-size="13" fill="#acbbd0" font-weight="400" text-anchor="end">19 min</text>
+<text x="464" y="492" font-size="15" fill="#f4f8fe" font-weight="400" text-anchor="start">Rebuilding the staging deployment image</text>
+<text x="464" y="530" font-size="12" fill="#b6cbe6" font-weight="600" text-anchor="start" font-family="monospace">LAST ACTIVITY</text>
+<text x="816" y="530" font-size="13" fill="#acbbd0" font-weight="400" text-anchor="end">32 min ago</text>
+<text x="464" y="555" font-size="15" fill="#c1ccdc" font-weight="400" text-anchor="start">Merged the build cache fix</text>
+<rect x="444" y="580" width="392" height="1" rx="0" fill="#303d51" stroke="none"/>
+<text x="464" y="607" font-size="14" fill="#acbbd0" font-weight="400" text-anchor="start">26 turns today</text>
+<text x="816" y="607" font-size="14" fill="#f4f8fe" font-weight="600" text-anchor="end">Details ↻</text>
+<rect x="854" y="270" width="392" height="354" rx="16" fill="#101823" stroke="#303d51"/>
+<rect x="874" y="289" width="60" height="60" rx="11" fill="#1b2b43" stroke="#37506a"/>
+<text x="904" y="327" font-size="20" fill="#bfdaff" font-weight="500" text-anchor="middle" font-family="monospace">RE</text>
+<text x="947" y="306" font-size="21" fill="#f4f8fe" font-weight="600" text-anchor="start">Reviewer</text>
+<text x="947" y="326" font-size="14" fill="#acbbd0" font-weight="400" text-anchor="start">Decision review officer</text>
+<text x="947" y="348" font-size="14" fill="#acbbd0" font-weight="400" text-anchor="start">GPT-6.2 Sol</text>
+<text x="1226" y="305" font-size="13" fill="#99c3ff" font-weight="600" text-anchor="end">● Ready</text>
+<rect x="874" y="367" width="352" height="1" rx="0" fill="#303d51" stroke="none"/>
+<text x="874" y="400" font-size="18" fill="#f4f8fe" font-weight="600" text-anchor="start">$16.50 / $25</text>
+<text x="1226" y="400" font-size="15" fill="#fe8887" font-weight="600" text-anchor="end">66% · At risk</text>
+<rect x="874" y="418" width="352" height="7" rx="3" fill="#303d51" stroke="none"/>
+<rect x="874" y="418" width="232" height="7" rx="3" fill="#fe8887" stroke="none"/>
+<rect x="1049" y="414" width="2" height="15" rx="1" fill="white" stroke="none"/>
+<text x="874" y="467" font-size="12" fill="#b6cbe6" font-weight="600" text-anchor="start" font-family="monospace">CURRENT ACTIVITY</text>
+<text x="1226" y="467" font-size="13" fill="#acbbd0" font-weight="400" text-anchor="end">6 min</text>
+<text x="874" y="492" font-size="15" fill="#f4f8fe" font-weight="400" text-anchor="start">Ready for the next review</text>
+<text x="874" y="530" font-size="12" fill="#b6cbe6" font-weight="600" text-anchor="start" font-family="monospace">LAST ACTIVITY</text>
+<text x="1226" y="530" font-size="13" fill="#acbbd0" font-weight="400" text-anchor="end">6 min ago</text>
+<text x="874" y="555" font-size="15" fill="#c1ccdc" font-weight="400" text-anchor="start">Flagged a missing rollback test</text>
+<rect x="854" y="580" width="392" height="1" rx="0" fill="#303d51" stroke="none"/>
+<text x="874" y="607" font-size="14" fill="#acbbd0" font-weight="400" text-anchor="start">14 turns today</text>
+<text x="1226" y="607" font-size="14" fill="#f4f8fe" font-weight="600" text-anchor="end">Details ↻</text>
+<rect x="34" y="642" width="392" height="354" rx="16" fill="#101823" stroke="#303d51"/>
+<rect x="54" y="661" width="60" height="60" rx="11" fill="#1b2b43" stroke="#37506a"/>
+<text x="84" y="699" font-size="20" fill="#bfdaff" font-weight="500" text-anchor="middle" font-family="monospace">CO</text>
+<text x="127" y="678" font-size="21" fill="#f4f8fe" font-weight="600" text-anchor="start">Control</text>
+<text x="127" y="698" font-size="14" fill="#acbbd0" font-weight="400" text-anchor="start">Mission control</text>
+<text x="127" y="720" font-size="14" fill="#acbbd0" font-weight="400" text-anchor="start">Qwen 3.8 27B</text>
+<text x="406" y="677" font-size="13" fill="#80e0b3" font-weight="600" text-anchor="end">● Working</text>
+<rect x="54" y="739" width="352" height="1" rx="0" fill="#303d51" stroke="none"/>
+<text x="54" y="765" font-size="17" fill="#f4f8fe" font-weight="600" text-anchor="start">Local inference</text>
+<text x="54" y="790" font-size="14" fill="#acbbd0" font-weight="400" text-anchor="start">Compute · TensorFold</text>
+<text x="54" y="839" font-size="12" fill="#b6cbe6" font-weight="600" text-anchor="start" font-family="monospace">CURRENT ACTIVITY</text>
+<text x="406" y="839" font-size="13" fill="#acbbd0" font-weight="400" text-anchor="end">2 min</text>
+<text x="54" y="864" font-size="15" fill="#f4f8fe" font-weight="400" text-anchor="start">Routing test evidence to Reviewer</text>
+<text x="54" y="902" font-size="12" fill="#b6cbe6" font-weight="600" text-anchor="start" font-family="monospace">LAST ACTIVITY</text>
+<text x="406" y="902" font-size="13" fill="#acbbd0" font-weight="400" text-anchor="end">4 min ago</text>
+<text x="54" y="927" font-size="15" fill="#c1ccdc" font-weight="400" text-anchor="start">Checked all six active crew services</text>
+<rect x="34" y="952" width="392" height="1" rx="0" fill="#303d51" stroke="none"/>
+<text x="54" y="979" font-size="14" fill="#acbbd0" font-weight="400" text-anchor="start">64 turns today</text>
+<text x="406" y="979" font-size="14" fill="#f4f8fe" font-weight="600" text-anchor="end">Details ↻</text>
+<rect x="444" y="642" width="392" height="354" rx="16" fill="#101823" stroke="#303d51"/>
+<rect x="464" y="661" width="60" height="60" rx="11" fill="#1b2b43" stroke="#37506a"/>
+<text x="494" y="699" font-size="20" fill="#bfdaff" font-weight="500" text-anchor="middle" font-family="monospace">SU</text>
+<text x="537" y="678" font-size="21" fill="#f4f8fe" font-weight="600" text-anchor="start">Support</text>
+<text x="537" y="698" font-size="14" fill="#acbbd0" font-weight="400" text-anchor="start">Supporting engineer</text>
+<text x="537" y="720" font-size="14" fill="#acbbd0" font-weight="400" text-anchor="start">Qwen 3.8 27B</text>
+<text x="816" y="677" font-size="13" fill="#ffd276" font-weight="600" text-anchor="end">● Waiting</text>
+<rect x="464" y="739" width="352" height="1" rx="0" fill="#303d51" stroke="none"/>
+<text x="464" y="765" font-size="17" fill="#f4f8fe" font-weight="600" text-anchor="start">Local inference</text>
+<text x="464" y="790" font-size="14" fill="#acbbd0" font-weight="400" text-anchor="start">Compute · TensorFold</text>
+<text x="464" y="839" font-size="12" fill="#b6cbe6" font-weight="600" text-anchor="start" font-family="monospace">CURRENT ACTIVITY</text>
+<text x="816" y="839" font-size="13" fill="#acbbd0" font-weight="400" text-anchor="end">9 min</text>
+<text x="464" y="864" font-size="15" fill="#f4f8fe" font-weight="400" text-anchor="start">Waiting for the staging image</text>
+<text x="464" y="902" font-size="12" fill="#b6cbe6" font-weight="600" text-anchor="start" font-family="monospace">LAST ACTIVITY</text>
+<text x="816" y="902" font-size="13" fill="#acbbd0" font-weight="400" text-anchor="end">9 min ago</text>
+<text x="464" y="927" font-size="15" fill="#c1ccdc" font-weight="400" text-anchor="start">Prepared the smoke test suite</text>
+<rect x="444" y="952" width="392" height="1" rx="0" fill="#303d51" stroke="none"/>
+<text x="464" y="979" font-size="14" fill="#acbbd0" font-weight="400" text-anchor="start">32 turns today</text>
+<text x="816" y="979" font-size="14" fill="#f4f8fe" font-weight="600" text-anchor="end">Details ↻</text>
+<rect x="854" y="642" width="392" height="354" rx="16" fill="#101823" stroke="#303d51"/>
+<rect x="874" y="661" width="60" height="60" rx="11" fill="#1b2b43" stroke="#37506a"/>
+<text x="904" y="699" font-size="20" fill="#bfdaff" font-weight="500" text-anchor="middle" font-family="monospace">AN</text>
+<text x="947" y="678" font-size="21" fill="#f4f8fe" font-weight="600" text-anchor="start">Analyst</text>
+<text x="947" y="698" font-size="14" fill="#acbbd0" font-weight="400" text-anchor="start">Research analyst</text>
+<text x="947" y="720" font-size="14" fill="#acbbd0" font-weight="400" text-anchor="start">GPT-6 Astra</text>
+<text x="1226" y="677" font-size="13" fill="#99c3ff" font-weight="600" text-anchor="end">● Ready</text>
+<rect x="874" y="739" width="352" height="1" rx="0" fill="#303d51" stroke="none"/>
+<text x="874" y="765" font-size="17" fill="#f4f8fe" font-weight="600" text-anchor="start">Fixed subscription</text>
+<text x="874" y="790" font-size="14" fill="#acbbd0" font-weight="400" text-anchor="start">ChatGPT Plus · $20/month</text>
+<text x="874" y="839" font-size="12" fill="#b6cbe6" font-weight="600" text-anchor="start" font-family="monospace">CURRENT ACTIVITY</text>
+<text x="1226" y="839" font-size="13" fill="#acbbd0" font-weight="400" text-anchor="end">41 min</text>
+<text x="874" y="864" font-size="15" fill="#f4f8fe" font-weight="400" text-anchor="start">Available for research</text>
+<text x="874" y="902" font-size="12" fill="#b6cbe6" font-weight="600" text-anchor="start" font-family="monospace">LAST ACTIVITY</text>
+<text x="1226" y="902" font-size="13" fill="#acbbd0" font-weight="400" text-anchor="end">41 min ago</text>
+<text x="874" y="927" font-size="15" fill="#c1ccdc" font-weight="400" text-anchor="start">Compared Compute inference benchmarks</text>
+<rect x="854" y="952" width="392" height="1" rx="0" fill="#303d51" stroke="none"/>
+<text x="874" y="979" font-size="14" fill="#acbbd0" font-weight="400" text-anchor="start">7 turns today</text>
+<text x="1226" y="979" font-size="14" fill="#f4f8fe" font-weight="600" text-anchor="end">Details ↻</text>
+<rect x="34" y="1014" width="1212" height="76" rx="14" fill="#101823" stroke="#303d51"/>
+<text x="54" y="1059" font-size="20" fill="#f4f8fe" font-weight="600" text-anchor="start">Release</text>
+<text x="199" y="1058" font-size="15" fill="#acbbd0" font-weight="400" text-anchor="start">Offline</text>
+<text x="353" y="1058" font-size="15" fill="#acbbd0" font-weight="400" text-anchor="start">No active allocation</text>
+<text x="676" y="1058" font-size="15" fill="#f4f8fe" font-weight="400" text-anchor="start">Deferred in the crew configuration</text>
+<text x="1226" y="1058" font-size="14" fill="#f4f8fe" font-weight="600" text-anchor="end">Details ↻</text>
+</svg>
