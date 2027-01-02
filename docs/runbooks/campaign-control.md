@@ -278,17 +278,23 @@ broker, and no role gets Docker access. **It is off until the owner has made its
 Once, after the two steps of [Install on Spark](#install-on-spark), in this order. **If a check doesn't give what is
 written here, stop: she isn't started.**
 
-1. **A key of her own for the local model,** by the owner on the Spark, while no counted Campaign runs. Never a copy of
-   another role's: the engine would count her requests as theirs, and neither could be taken away alone. SquadOps's
-   `docs/ops/credential_rotation.md`, "Operator keys on TensorFold", has the program that makes it. Run that from the
-   deploy's checkout with the label `nostromo-lambert` and the word `new`. It prints nothing. Then, from the same folder:
+1. **A key of her own for the local model,** by the owner on the Spark, while no counted Campaign and no deploy runs: a
+   deploy can write the same file. Never a copy of another role's: the engine would count her requests as theirs, and neither
+   could be taken away alone. SquadOps's `docs/ops/credential_rotation.md`, "Operator keys on TensorFold", has the program that
+   makes it. Run that from the deploy's checkout with the label `nostromo-lambert` and the word `new`. It prints nothing. The
+   checkout is the folder above the `secrets/` in what this prints:
+   ```bash
+   docker inspect squadops-runtime-api --format '{{range .Mounts}}{{if eq .Destination "/run/engine_clients"}}{{.Source}}{{end}}{{end}}'
+   ```
+   Then, from the same folder:
    ```bash
    sudo sh -c 'umask 077; sed -n "s/^[[:space:]]*nostromo-lambert[[:space:]]*:[[:space:]]*//p" secrets/tensorfold_api_key.txt \
      > ~lambert/.config/nostromo/secrets/tensorfold.key && chown lambert:lambert ~lambert/.config/nostromo/secrets/tensorfold.key'
    sudo sha256sum ~{mother,brett,lambert}/.config/nostromo/secrets/tensorfold.key
    ```
    The last command has to show three different sums, and hers mustn't begin with `e3b0c442`: that is an empty file.
-2. **The isolation of every account,** from the Mac. It ends with "every role is isolated from every other, and from the owner":
+2. **The isolation of every account,** from the Mac. It tries each role against every other, both ways, on the home, the secrets
+   folder and every credential file. It ends with "every role is isolated from every other, and from the owner":
    ```bash
    infrastructure/spark/bin/verify-role-isolation.sh
    ```

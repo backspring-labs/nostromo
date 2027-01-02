@@ -7,6 +7,10 @@
 # occupies. Root simulating it with `sudo -u` is a weaker test — and an earlier version of the
 # owner-boundary check reported a holding boundary as eight failures by comparing against the wrong
 # string, so these checks name exactly what they expect and reject a malformed expectation.
+#
+# Every role is tried against every other, both ways: 42 pairs. Until 2027-01-02 each was tried against
+# one only, so 35 pairs were never looked at. And each credential file is opened by its name, because
+# `cat folder/*` fails on a folder that can't be listed, also when the files in it can be read.
 set -uo pipefail
 
 ROLES=(mother ash ripley dallas parker brett lambert)
@@ -14,10 +18,25 @@ HOST="${SPARK_HOST:-spark}"
 SUPERVISOR=nostromo
 fail=0
 
+# The NAMES of an account's own credential files, as it sees them itself. What is in them is never read here.
+names_in() {
+  ssh -n -o BatchMode=yes "$1@$HOST" 'cd && find .config/nostromo/secrets .config/gh .ssh .codex/auth.json .claude/.credentials.json \( -type f -o -type l \) 2>/dev/null'
+}
+PLAIN='^[A-Za-z0-9._/@+-]+$'  # A name goes into a script that every other role runs, so nothing else is let in.
+HELD=""
+for account in "${ROLES[@]}" "$SUPERVISOR"; do
+  names="$(names_in "$account")"
+  if ! grep -q '^\.config/nostromo/secrets/' <<<"$names"; then
+    echo "FAIL  $account can't be reached, or has no credential file, so nothing shows that it is isolated"; fail=1
+  elif grep -qvE "$PLAIN" <<<"$names"; then
+    echo "FAIL  $account has a credential file with an odd name, which isn't tried"; fail=1
+  fi
+  while read -r name; do HELD+="$account $name"$'\n'; done < <(grep -E "$PLAIN" <<<"$names")
+done
+
 probe() {   # probe <role>
-  local role="$1" other
-  # Pick a different role to test against, so "cannot read another role" is a real comparison.
-  for r in "${ROLES[@]}"; do [[ "$r" != "$role" ]] && other="$r" && break; done
+  local role="$1" others="" r
+  for r in "${ROLES[@]}" "$SUPERVISOR"; do [[ "$r" != "$role" ]] && others+=" $r"; done
 
   ssh -o BatchMode=yes "$role@$HOST" "bash -s" <<EOF
 set -uo pipefail
@@ -35,9 +54,19 @@ check() {
 wants_sign_in() { [[ "\$(curl -s -m 10 -o /dev/null -w '%{http_code}' "\$@")" == 401 ]]; }
 export -f wants_sign_in
 echo "  $role (uid \$(id -u), groups: \$(id -nG))"
-check "cannot read $other's home"              fail "ls /home/$other"
-check "cannot read $other's secrets"           fail "cat /home/$other/.config/nostromo/secrets/* "
-check "cannot read the supervisor's secrets"   fail "cat /home/$SUPERVISOR/.config/nostromo/secrets/*/*"
+for other in$others; do
+  open=""; tried=0
+  ls "/home/\$other" >/dev/null 2>&1 && open+=" its home"
+  ls "/home/\$other/.config/nostromo/secrets" >/dev/null 2>&1 && open+=" its secrets folder"
+  while read -r account name; do
+    [[ "\$account" == "\$other" ]] || continue
+    tried=\$((tried + 1))
+    head -c 1 "/home/\$other/\$name" >/dev/null 2>&1 && open+=" \$name"
+  done <<<'$HELD'
+  if [[ -n "\$open" ]]; then printf "    FAIL  can read of %s:%s\n" "\$other" "\$open"; f=1
+  elif [[ \$tried == 0 ]]; then printf "    FAIL  %s: no credential file to try\n" "\$other"; f=1
+  else printf "    PASS  cannot read %s: its home, its secrets folder, %s credential files\n" "\$other" "\$tried"; fi
+done
 check "cannot read the owner's home"           fail "ls /home/jladd"
 check "cannot reach the docker socket"         fail "docker ps"
 check "cannot read the squad's build folders"  fail "ls /tmp/squadops-sandbox/cycles"

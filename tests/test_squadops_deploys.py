@@ -783,7 +783,7 @@ def test_refused_each_time_it_is_told_once(watched):
     lost(watched)
     lost(watched)
     [(_, whom, text)] = watched.poll(UNANSWERED + 3)
-    assert whom is False and "refused:" in text and "docker doesn't answer" in text and states(watched)["ask-1"] == "refused"
+    assert whom == "lambert" and "refused:" in text and "docker doesn't answer" in text and states(watched)["ask-1"] == "refused"
 
 
 def test_a_refusal_that_names_the_record_in_the_way_says_nothing_of_it(watched):
@@ -869,7 +869,7 @@ def test_an_attempt_that_arrives_after_the_next_one_was_refused_is_followed(watc
     if begun:  # and refused a moment after its answer
         first = deploy(watched)["record"]
         watched.service.records[first].update(state="refused", said="a model is missing")
-        assert [whom for _, whom, _ in watched.poll()] == [False]
+        assert [whom for _, whom, _ in watched.poll()] == ["lambert"]
     assert watched.poll(3) == []
     record = watched.service.record("deploy", NEXT, "deploy", "waiting_for_verification")["record_id"]
     [(_, whom, text)] = watched.poll(UNANSWERED + 3)
@@ -881,7 +881,7 @@ def test_each_of_two_refused_requests_gets_its_own_refusal(watched):
     lost(watched)
     lost(watched, rid="ask-2")
     assert read(watched, "deploy-unanswered")["requests"] == [] and states(watched) == {"ask-1": "refused", "ask-2": "refused"}
-    assert [whom for _, whom, _ in watched.poll(UNANSWERED + 3)] == [False, False]
+    assert [whom for _, whom, _ in watched.poll(UNANSWERED + 3)] == ["lambert", "lambert"]
 
 
 def test_an_attempt_that_was_plainly_refused_isnt_waited_for(watched):
@@ -890,7 +890,7 @@ def test_an_attempt_that_was_plainly_refused_isnt_waited_for(watched):
     answer, watched.service.answer = watched.service.answer, lambda *_: (_ for _ in ()).throw(RefusedBySquadOps(401))
     refused(watched, "HTTP 401")
     watched.service.answer = answer
-    assert [whom for _, whom, _ in watched.poll(UNANSWERED + 3)] == [False] and states(watched)["ask-1"] == "refused"
+    assert [whom for _, whom, _ in watched.poll(UNANSWERED + 3)] == ["lambert"] and states(watched)["ask-1"] == "refused"
 
 
 def test_what_brett_has_heard_isnt_told_again_when_the_request_is_cleared_up(watched):
@@ -950,7 +950,7 @@ def test_a_refusal_after_the_other_request_was_settled_is_clear(watched):
     watched.service.sick = True
     refused(watched, "docker doesn't answer")
     lost(watched, rid="ask-2")
-    assert [whom for _, whom, _ in watched.poll(UNANSWERED + 3)] == [False] and states(watched)["ask-2"] == "refused"
+    assert [whom for _, whom, _ in watched.poll(UNANSWERED + 3)] == ["lambert"] and states(watched)["ask-2"] == "refused"
 
 
 def test_one_that_begins_while_another_is_refused_is_the_lost_one(watched):
@@ -1030,7 +1030,7 @@ def test_each_ending_reaches_whose_move_it_is_once(watched, state, action, answe
     told = [whom for _, whom, _ in watched.poll(STILL_HELD + 30)]
     # The answer itself told the role whose move it is. Lost, it is told here: Brett, who passes it on to Mother, or nobody woken.
     expected = [] if answer == "received" else [
-        {"refused": False if action == "deploy" else "brett", "verified": False, "not_matched": "brett"}[state]]
+        {"refused": "lambert" if action == "deploy" else "brett", "verified": False, "not_matched": "brett"}[state]]
     if state == "not_matched":  # It holds the box until it is rolled back. SquadOps says when that takes too long.
         assert told == expected
         service.overdue = True
