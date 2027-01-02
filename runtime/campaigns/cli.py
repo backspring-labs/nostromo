@@ -28,7 +28,12 @@ def call(request, path="/run/nostromo-campaigns/control.sock"):
             raw = stream.readline(2097153)
         if len(raw) > 2097152 or not raw.endswith(b"\n"):
             raise Refused("broker response is incomplete or too large")
-    result = json.loads(raw)
+        result = json.loads(raw)
+        if result.get("confirm"):  # without this the broker takes the answer for lost, and has it told in the thread
+            try:
+                sock.sendall(b"\n")
+            except OSError:
+                pass  # then it is told there as well
     if not result.get("ok"):
         raise Refused(result.get("error", "broker refused request"))
     return result["result"]

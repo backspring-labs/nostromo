@@ -14,6 +14,7 @@ from .decisions import verifier
 from .host import Window
 
 MAX_REQUEST = 524288
+CONFIRM_S = 5  # how long the broker waits to hear that an answer was read. It serves one caller at a time.
 
 
 class Server(socketserver.UnixStreamServer):
@@ -26,10 +27,9 @@ class Server(socketserver.UnixStreamServer):
 class Handler(socketserver.StreamRequestHandler):
     def handle(self):
         self.request.settimeout(60)
-        store = None
+        store = broker = None
         try:
-            _pid, uid, _gid = struct.unpack("3i", self.request.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, 12))
-            caller = self.server.config["callers"].get(str(uid))
+            caller = self.server.config["callers"].get(str(self.peer()))
             if caller is None:
                 raise Refused("Unix caller is not admitted")
             line = self.rfile.readline(MAX_REQUEST + 1)
@@ -45,10 +45,27 @@ class Handler(socketserver.StreamRequestHandler):
         except Exception:
             # Neither server exceptions nor request bodies enter logs or response traces.
             result = {"ok": False, "error": "broker operation failed; owner inspection required"}
+        try:
+            self.answer(result, broker and broker.heard)
         finally:
             if store:
                 store.db.close()
-        self.wfile.write(canonical(result).encode() + b"\n")
+
+    def peer(self):
+        _pid, uid, _gid = struct.unpack("3i", self.request.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, 12))
+        return uid
+
+    def answer(self, result, heard):
+        """`heard` is called once the caller says that it has read this. A write that succeeds doesn't show that: the caller
+        can be gone before it reads."""
+        try:
+            self.wfile.write(canonical({**result, "confirm": True} if heard else result).encode() + b"\n")
+            if heard:
+                self.request.settimeout(CONFIRM_S)
+                if self.rfile.read(1) == b"\n":
+                    heard()
+        except OSError:
+            pass  # nobody is there any more
 
 
 def main():

@@ -255,19 +255,27 @@ broker, and no role gets Docker access. **It is off until the owner has made its
 - **If the answer gets lost, send it again with the same `--request-id`.** SquadOps takes that as the same request. After
   a refusal, a new attempt needs a new one. If `next` no longer holds the commit, sending it again is refused, and
   `deploy-current` shows whether the first request arrived.
-- **Nobody has to send it again for its result to be told.** The broker writes each request down before it sends it, and
+- **Nobody has to send it again for its result to be told.** The broker writes each attempt down before it sends it, and
   looks for one without an answer in SquadOps's own list. What is there is followed like any other. What isn't there after
   five minutes never began, and the owner is called.
+- **An answer counts as read only when `campaignctl` has told the broker so.** If a role's call ends before that, the watcher
+  tells the answer in the thread: that a verification didn't match, or that an act was refused, and why. Brett is woken for his
+  own and for Mother's, and Lambert for hers. What a role has read isn't told again.
+- **A request counts as refused only when every attempt of it was.** SquadOps writes a record for each attempt it refuses,
+  and shows no request's id. So the broker goes by the act, the commit and the time. What could be more than one request's
+  is followed all the same, and the owner is told that it's unclear whose it is.
 - **"Nothing was sent to SquadOps"** is about the crew's own login. Sending it again doesn't help: the owner checks the
   provisioning.
 - **A deploy takes a while, and nobody waits for it.** The campaign watcher posts in the thread when it has finished or
   failed, and wakes Brett. It signs with Mother's key, and a harness ignores what its own role posts, so Brett is the one
-  who tells Mother of a failure.
+  who tells Mother of a failure, and of a verification that didn't match.
 - **SquadOps may refuse a deploy after it has answered,** for example because a model is missing. The watcher posts the
   reason once and wakes Lambert. Nothing in service has changed, so nothing is rolled back.
 - **The owner is called** when a rollback fails, when the deploy service itself was interrupted, when SquadOps says that
-  something is overdue (once in each state), when it still holds its box for something it refused, and when nothing could
-  be read for half an hour.
+  something is overdue (once in each state), when it still holds its box for something it refused or that is verified, and
+  when nothing could be read for half an hour.
+- **When the box stays held after a verification,** Brett asks for that verification again, with a new `--request-id`.
+  SquadOps takes no new readings then, and tries again to give the box back.
 - **SquadOps starts no Campaign until a verification reads `matched`.**
 
 ### Starting Lambert
@@ -275,17 +283,23 @@ broker, and no role gets Docker access. **It is off until the owner has made its
 Once, after the two steps of [Install on Spark](#install-on-spark), in this order. **If a check doesn't give what is
 written here, stop: she isn't started.**
 
-1. **A key of her own for the local model,** by the owner on the Spark, while no counted Campaign runs. Never a copy of
-   another role's: the engine would count her requests as theirs, and neither could be taken away alone. SquadOps's
-   `docs/ops/credential_rotation.md`, "Operator keys on TensorFold", has the program that makes it. Run that from the
-   deploy's checkout with the label `nostromo-lambert` and the word `new`. It prints nothing. Then, from the same folder:
+1. **A key of her own for the local model,** by the owner on the Spark, while no counted Campaign and no deploy runs: a
+   deploy can write the same file. Never a copy of another role's: the engine would count her requests as theirs, and neither
+   could be taken away alone. SquadOps's `docs/ops/credential_rotation.md`, "Operator keys on TensorFold", has the program that
+   makes it. Run that from the deploy's checkout with the label `nostromo-lambert` and the word `new`. It prints nothing. The
+   checkout is the folder above the `secrets/` in what this prints:
+   ```bash
+   docker inspect squadops-runtime-api --format '{{range .Mounts}}{{if eq .Destination "/run/engine_clients"}}{{.Source}}{{end}}{{end}}'
+   ```
+   Then, from the same folder:
    ```bash
    sudo sh -c 'umask 077; sed -n "s/^[[:space:]]*nostromo-lambert[[:space:]]*:[[:space:]]*//p" secrets/tensorfold_api_key.txt \
      > ~lambert/.config/nostromo/secrets/tensorfold.key && chown lambert:lambert ~lambert/.config/nostromo/secrets/tensorfold.key'
    sudo sha256sum ~{mother,brett,lambert}/.config/nostromo/secrets/tensorfold.key
    ```
    The last command has to show three different sums, and hers mustn't begin with `e3b0c442`: that is an empty file.
-2. **The isolation of every account,** from the Mac. It ends with "every role is isolated from every other, and from the owner":
+2. **The isolation of every account,** from the Mac. It tries each role against every other, both ways, on the home, the secrets
+   folder and every credential file. It ends with "every role is isolated from every other, and from the owner":
    ```bash
    infrastructure/spark/bin/verify-role-isolation.sh
    ```
