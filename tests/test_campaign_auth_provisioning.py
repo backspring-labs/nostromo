@@ -27,9 +27,9 @@ provisioning = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(provisioning)
 
 EXPECTED = {"campaign-operations": {"campaign-supervisor"}, "campaign-review": {"campaign-supervisor"},
-            "campaign-evidence": {"campaign-triage"}, "deploy-operations": {"deployer"}, "deploy-verification": {"deploy-verifier"}}
+            "campaign-evidence": {"campaign-triage"}, "crew-deploy-operations": {"deployer"}, "crew-deploy-verification": {"deploy-verifier"}}
 PRINCIPALS = {"control": "campaign-operations", "review": "campaign-review", "read": "campaign-evidence",
-              "deploy": "deploy-operations", "verify": "deploy-verification"}
+              "deploy": "crew-deploy-operations", "verify": "crew-deploy-verification"}
 SCOPES = {"campaign-supervisor": {"campaigns:supervise", "cycles:read"}, "campaign-triage": {"campaigns:read"},
           "deployer": {"deploys:read", "deploys:execute"}, "deploy-verifier": {"deploys:read", "deploys:verify"},
           "operator": {"cycles:write"}}  # enough of SquadOps's role table for what is tested here
@@ -268,8 +268,8 @@ def test_no_client_holds_more_than_its_one_role():
     assert provisioning.CLIENTS == {"control": ("campaign-operations", ["campaign-supervisor"]),
                                     "review": ("campaign-review", ["campaign-supervisor"]),
                                     "read": ("campaign-evidence", ["campaign-triage"]),
-                                    "deploy": ("deploy-operations", ["deployer"]),
-                                    "verify": ("deploy-verification", ["deploy-verifier"])}
+                                    "deploy": ("crew-deploy-operations", ["deployer"]),
+                                    "verify": ("crew-deploy-verification", ["deploy-verifier"])}
 
 
 def test_operator_can_be_removed_before_the_deploy_clients_exist(spark, capsys):
@@ -278,7 +278,7 @@ def test_operator_can_be_removed_before_the_deploy_clients_exist(spark, capsys):
     for principal in ("deploy", "verify"):
         del spark.realm.clients[PRINCIPALS[principal]]
         (spark.staging / (principal + ".pem")).unlink()
-    assert spark.run(*PREPARE) == 1 and "deploy-operations" not in spark.realm.clients
+    assert spark.run(*PREPARE) == 1 and "crew-deploy-operations" not in spark.realm.clients
     assert spark.run("--remove-operator") == 0
     assert spark.run(*PREPARE) == 0 and set(spark.realm.clients) == set(EXPECTED)
 
@@ -330,6 +330,19 @@ def test_a_new_realm_gets_exactly_the_roles_listed(spark):
     assert spark.run(*PREPARE) == 0
     for name, roles in EXPECTED.items():
         assert (spark.realm.clients[name].held, spark.realm.clients[name].allowed) == (roles, roles)
+
+
+def test_squadops_own_two_deploy_clients_stand_beside_the_crews_and_stay_as_they_are(spark):
+    # 2027-01-02: the crew's two had SquadOps's names, so the owner's first preparation stopped at them.
+    spark.realm.clients = {name: client for name, client in spark.realm.clients.items() if "deploy" not in name}
+    for principal in ("deploy", "verify"):
+        (spark.staging / (principal + ".pem")).unlink()
+    own = {"deploy-operations": "deployer", "deploy-verification": "deploy-verifier"}
+    for name, role in own.items():
+        spark.realm.add(name, "theirs", {role})
+        del spark.realm.clients[name].body["attributes"]  # it signs in with a secret, and this script didn't make it
+    assert spark.run(*PREPARE) == 0 and set(spark.realm.clients) == {*EXPECTED, *own}
+    assert all("id-deploy-" not in path for _, path, *_ in spark.realm.writes)
 
 
 def test_an_existing_client_is_judged_before_any_other_is_made(spark, capsys):
