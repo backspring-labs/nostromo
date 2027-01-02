@@ -127,8 +127,24 @@ def test_an_account_that_cant_be_reached_is_no_pass(spark, account):
 def test_an_account_without_a_credential_file_is_no_pass(spark):
     (spark / "home/brett" / SECRETS / "buzz.key").unlink()
     said, code, text = run(spark)
-    assert code == 1 and "FAIL  brett can't be reached, or has no credential file" in text
+    assert code == 1 and "FAIL  brett has no credential file" in text
     assert all(said[role, "brett"] == "nothing tried" for role in ROLES if role != "brett")
+
+
+@pytest.mark.parametrize("login", [True, False])
+def test_a_supervisor_without_a_secret_is_tried_all_the_same(spark, login):
+    """As on the Spark on 2027-01-02: its secrets folder is empty, and the check called that a failure."""
+    home = spark / "home/nostromo"
+    (home / SECRETS / "mother/buzz.key").unlink()
+    (home / SECRETS / "mother").rmdir()
+    if login:
+        (home / ".ssh").mkdir()
+        (home / ".ssh/authorized_keys").write_text("the secret of nostromo")
+    said, code, text = run(spark)
+    assert code == 0 and "FAIL" not in text and set(said.values()) == {None}, text
+    assert text.count(f"cannot read nostromo: its home, its secrets folder, {int(login)} credential files") == len(ROLES)
+    said, code, _ = run(spark, ("brett", "nostromo", SECRETS, "500"))
+    assert code == 1 and said["brett", "nostromo"] == "its secrets folder"
 
 
 @pytest.mark.parametrize("name", ["a'; touch ran; '", "$(touch ran)", "two words"])

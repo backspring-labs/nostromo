@@ -18,17 +18,22 @@ HOST="${SPARK_HOST:-spark}"
 SUPERVISOR=nostromo
 fail=0
 
-# The NAMES of an account's own credential files, as it sees them itself. What is in them is never read here.
+# `reached`, and the NAMES of an account's own credential files, as it sees them itself. What is in them is never read here.
 names_in() {
-  ssh -n -o BatchMode=yes "$1@$HOST" 'cd && find .config/nostromo/secrets .config/gh .ssh .codex/auth.json .claude/.credentials.json \( -type f -o -type l \) 2>/dev/null'
+  ssh -n -o BatchMode=yes "$1@$HOST" 'cd && echo reached && find .config/nostromo/secrets .config/gh .ssh .codex/auth.json .claude/.credentials.json \( -type f -o -type l \) 2>/dev/null'
 }
 PLAIN='^[A-Za-z0-9._/@+-]+$'  # A name goes into a script that every other role runs, so nothing else is let in.
 HELD=""
 for account in "${ROLES[@]}" "$SUPERVISOR"; do
   names="$(names_in "$account")"
-  if ! grep -q '^\.config/nostromo/secrets/' <<<"$names"; then
-    echo "FAIL  $account can't be reached, or has no credential file, so nothing shows that it is isolated"; fail=1
-  elif grep -qvE "$PLAIN" <<<"$names"; then
+  if [[ "$names" != reached* ]]; then
+    echo "FAIL  $account can't be reached, so nothing shows that it is isolated"; fail=1; continue
+  fi
+  names="${names#reached}"; names="${names#$'\n'}"
+  # Every role has a key of its own. The supervisor needs none, and on 2027-01-02 its secrets folder was empty.
+  if [[ "$account" != "$SUPERVISOR" ]] && ! grep -q '^\.config/nostromo/secrets/' <<<"$names"; then
+    echo "FAIL  $account has no credential file, so nothing shows that it is isolated"; fail=1
+  elif [[ -n "$names" ]] && grep -qvE "$PLAIN" <<<"$names"; then
     echo "FAIL  $account has a credential file with an odd name, which isn't tried"; fail=1
   fi
   while read -r name; do HELD+="$account $name"$'\n'; done < <(grep -E "$PLAIN" <<<"$names")
@@ -64,7 +69,7 @@ for other in$others; do
     head -c 1 "/home/\$other/\$name" >/dev/null 2>&1 && open+=" \$name"
   done <<<'$HELD'
   if [[ -n "\$open" ]]; then printf "    FAIL  can read of %s:%s\n" "\$other" "\$open"; f=1
-  elif [[ \$tried == 0 ]]; then printf "    FAIL  %s: no credential file to try\n" "\$other"; f=1
+  elif [[ \$tried == 0 && "\$other" != "$SUPERVISOR" ]]; then printf "    FAIL  %s: no credential file to try\n" "\$other"; f=1
   else printf "    PASS  cannot read %s: its home, its secrets folder, %s credential files\n" "\$other" "\$tried"; fi
 done
 check "cannot read the owner's home"           fail "ls /home/jladd"
