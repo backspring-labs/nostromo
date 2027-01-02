@@ -1,6 +1,6 @@
 # Nostromo 1.0 commissioning plan: the crew takes over SquadOps engineering at 3.0
 
-**Status: ADOPTED, revision 11, 2027-01-02.** Revision 3 incorporated the owner's amendments of
+**Status: ADOPTED, revision 12, 2027-01-02.** Revision 3 incorporated the owner's amendments of
 2026-12-10; revision 4 adds the governance amendment (D-N18, D-N19); revision 5 writes down the owner's
 seven rulings of 2026-12-25 (D-N22, §9.3); revision 6 amends §2.6 where SquadOps's approved change control
 differs (D-N23, §9.4), adopted by the merge of its pull request (#123); revision 7 follows the Claude
@@ -8,7 +8,8 @@ credits to where they were linked, and puts Ripley and Parker on them, with Dall
 Ripley and Parker sharing the credits (D-N25, §9.6), adopted by the merge of its pull request; revision 9 puts Lambert
 on the local model, as SquadOps's release and deployment engineer (D-N26, §9.7), adopted the same way; revision 10
 lets her start in two steps (§2.14), adopted with her settings; revision 11 has the crew try a batch in a test copy
-before its deployment (D-N27, §9.8), adopted by the merge of its pull request. The owner
+before its deployment (D-N27, §9.8), adopted by the merge of its pull request; revision 12 follows SquadOps's change
+control to its revision 4 (D-N28, §9.9), adopted the same way. The owner
 reviewed revision 2: "Approve the plan subject to the amendments below, including the proposed
 activation of Lambert and use of the Claude Max API credits ... Proceed with plan adoption following
 these amendments."
@@ -71,6 +72,9 @@ It is not measured by the size or the capability of the crew.
     `main` is protected (§2.14).
   - 11 (2027-01-02): the crew tries a change, and all of `next`, in a test copy before the real deployment, and where
     that falls in the order (D-N27). §2.7 says what the crew's deploy commands are since they went live.
+  - 12 (2027-01-02): §2.6 follows revision 4 of SquadOps's change control: the owner approves each batch and each crew
+    change to a protected path, and the check needs no App (D-N28). What was tried in a test copy is bound to the commit
+    that the owner authorizes (§9.8).
 - **What it reads:**
   - the Platform Spec, the Bootstrap Plan and the Operating Model;
   - the manifests in `crew/`, the campaign broker and the runtime;
@@ -462,26 +466,28 @@ row.
 ### 2.6 Structural governance, merge delegation and release governance: Designed, not built (D-N5, D-N9)
 
 **Structural controls come first.** No writing identity is added, and none gains authority, until
-these are verified on both repositories. (The lanes' own identities on squad-ops come sooner: each takes the
-place of the owner's account on a lane's machine, and may do less than it.) For squad-ops the table
-follows SquadOps's approved change control, `docs/plans/2-11-change-control-design.md` there. §9.4 says what
-that changed, and why G6 is no weaker (D-N23).
+these are verified on both repositories. For squad-ops the table follows SquadOps's approved change control,
+`docs/plans/2-11-change-control-design.md` there, at revision 4. §9.4 and §9.9 say what that changed, and why G6 is
+no weaker (D-N23, D-N28). **Its check isn't in force yet** (squad-ops #3538).
 
 | Control | squad-ops (the setting is SquadOps's, squad-ops #3538) | Nostromo (the owner's setting) |
 |---|---|---|
-| An independent non-author approval on the exact proposed revision | **Every change the crew writes:** its reviewing identity's and, through the ladder and exercise D, the owner's, both on the exact commit. **A lane's own change, until the handover:** the owner's on a protected path; on any other, the required checks alone. The owner's own change needs nobody else's | Required: the owner's, on pull requests authored by the Claude Code sessions' own identity (D-N17). Until it exists, the owner's merge is the approval |
-| Stale approvals invalidated by a later push | Required: the check's result belongs to one commit, so a new commit has none, and that blocks the merge | Required; the last push must be approved |
-| Required CI checks | Required, and with them `change control`, accepted from its own App only | Required: the suite and the guard check below |
-| Direct pushes and unauthorized merges restricted | Only the owner; until the handover each lane, for its own change that touches no protected path; and, once granted, the delegation's executor. No App of the crew's or of a vendor's, and no workflow | Only the owner |
-| Branch policy, security controls and governance configuration protected | `change control`, its policy and its key are in a repository that only the owner can write to, and protected paths need the owner's approval. The operator branch check (#2975) stays until `change control` is required | The guarded set below, enforced by code owners |
+| An independent non-author approval on the exact proposed revision | **A crew change into `next`:** its reviewing identity's, on the exact commit, and the owner's too on a protected path. **A batch into `main`:** the owner's, on the exact commit. **A lane's own change, until the handover:** the required checks alone. Before it touches a protected path a lane asks the owner, which is a rule and not a control. The owner's own change needs nobody else's | Required: the owner's, on pull requests authored by the Claude Code sessions' own identity (D-N17). Until it exists, the owner's merge is the approval |
+| Stale approvals invalidated by a later push | Required: the check's result belongs to one commit, so a new commit has none, and that blocks the merge. `next` and `main` each require a result of its own name, so one given for `next` doesn't count for `main` | Required; the last push must be approved |
+| Required CI checks | Required, and with them `change control (next)` and `change control (main)`, accepted from GitHub Actions only. SquadOps's merge script reads the check's own workflow, and not only its name | Required: the suite and the guard check below |
+| Direct pushes and unauthorized merges restricted | Only the owner's account, into `next` and into `main`. The lanes use that account until the handover. Once granted, the delegation's executor too, into `next` alone. No App of the crew's or of a vendor's, and no workflow | Only the owner |
+| Branch policy, security controls and governance configuration protected | `change control` runs from `main`'s copy, so no pull request can change the check that judges it. Its policy is a variable that only an administrator can change, and it holds no key. Its files are protected paths. The operator branch check (#2975) stays until `main` requires the new one | The guarded set below, enforced by code owners |
 | No implementing App can bypass the controls | Verified by negative tests | Verified by negative tests |
 | A deterministic, auditable merge path | The merge executor (below) | The owner's merge |
 
 **The negative tests run in an isolated test repository** in the organization, with the same
 settings and the same Apps installed. They never run against a production `main`. For squad-ops, SquadOps ran
 them on scratch repositories: 266 attempts from 2026-12-24 to 27, and each ended as it had to, two of them
-only after a correction of the merge program (squad-ops #3538). Before 0.3 counts them, their record is
-read against the cases here, and the Apps they used against the real ones. Every case is paired:
+only after a correction of the merge program (squad-ops #3538). They were run on revision 3, with Apps that
+revision 4 doesn't make. They show how GitHub holds a required check, a review and a branch, and the owner
+ruled that they aren't repeated (D-N28). What revision 4 adds is shown by the check's own tests, by ten pull
+requests judged before its result is required, and by a crew change without a review that `next` has to hold.
+Before 0.3 counts any of it, both records are read against the cases here. Every case is paired:
 - **Allowed:** an approved, green pull request merged by the authorized path.
 - **Refused:**
   - a merge by each implementing App;
@@ -557,8 +563,9 @@ it. So the guarded set is computed, not hand-listed:
 **The merge executor (D-N5): built and tested before graduation, with its production delegation
 off.** SquadOps builds it (D-N22). Nostromo checks it against each condition here, on its own tests and
 on the live configuration.
-- **It is a small program in SquadOps's owner-only repository,** under an identity of its own (D-N23). As
+- **It is a small program under an identity of its own** (D-N23), and it merges into `next` alone. As
   with the broker, no model runs in it, and none reads its credential. No identity of the crew's can merge.
+- **Where it is kept is open** (D-N28): SquadOps no longer makes the owner-only repository that was meant for it.
 - **It merges only when every condition holds:**
   - a non-author approval on the exact head;
   - every required check green;
@@ -587,7 +594,8 @@ on the live configuration.
 
 **Four authorizations kept apart** (2.11 D10):
 - **review:** Dallas, bound to the exact commit;
-- **merge:** the owner, until the graduation grant;
+- **merge:** the owner's account, until the graduation grant. What the owner approves is each batch into `main`, and
+  each crew change to a protected path (D-N28);
 - **deploy:** the owner authorizes each named revision. The delegation, once granted, is never wider
   than the merge delegation. A rollback to the known-good revision that leaves the database alone needs no
   fresh approval. One that restores a backup needs the owner's, each time (the owner, 2026-12-21).
@@ -1529,7 +1537,8 @@ Seven rulings, when this plan was reconciled with the backlog.
 
 ### 9.4 Proposed on 2026-12-27 (D-N23)
 
-**Adopted by the merge of its pull request, and not before.** For squad-ops, §2.6 follows the change
+**Adopted by the merge of its pull request, and not before. Amended by D-N28 (§9.9),** which follows SquadOps's revision
+4: rows 1, 2, 5 and 8 below, and the last paragraph. For squad-ops, §2.6 follows the change
 control that the owner approved there on 2026-12-22 (`docs/plans/2-11-change-control-design.md`, revision
 3). Nostromo's own controls don't change, and neither do G6, G12 or the invariants in §6. **None of it is
 set on squad-ops yet:** each setting waits for the owner's word there. 0.3 still needs them made and read
@@ -1684,6 +1693,10 @@ that day:
 | 3 | Batch 4: the crew tries all of `next` in a test copy, the owner sees that and authorizes, Lambert requests the one deployment, and Brett its verification | 2, and the look at the way back (below) |
 | 4 | The crew's demonstration of a failed deployment, a rollback and a recovery (§2.7), then exercise B | 3 |
 
+- **What was tried is bound to the commit.** The owner authorizes one exact commit, and only a record of a test copy that
+  ran that commit, on a clean machine, counts for it. A commit added to `next` afterwards needs a new try. On the Spark the
+  host itself records which commits were sent to a machine, and any account there can read that. So when step 2 is built, a
+  program compares the two, and nobody has to take a role's word for it.
 - **If step 2 is late,** the owner decides whether batch 4 waits. SquadOps's session advises that it doesn't: each push to
   `next` already starts a test copy on GitHub, with one scripted cycle.
 - **Why the demonstration comes after batch 4:** it starts from an ordinary deployment that was verified, and needs two
@@ -1713,6 +1726,51 @@ that day:
   application build stays on the real deploy.
 - **What it doesn't change:** the four authorizations (§2.6), who asks for a deployment (§2.7), and D-N15's rule that no crew
   account gets a route to root. In a test copy a role administers only the throwaway machine.
+
+### 9.9 Ruled by the owner on 2027-01-02 (D-N28)
+
+**The ruling,** in SquadOps's session: "yes, I approve #3961 with no new apps". It is revision 4 of SquadOps's change
+control (`docs/plans/2-11-change-control-design.md` §7), and amends 2.11's D10. Changes have gone through the branch `next` in
+batches since 2026-12-27, and the check as first designed judged changes into `main` alone, so it would never have
+judged one of the crew's. §2.6 follows revision 4, adopted by the merge of this section's pull request.
+
+| | Before (D-N23) | Now |
+|---|---|---|
+| What the owner approves | Each of the crew's merges, through exercise D | Each batch into `main`, and each crew change to a protected path |
+| What a crew change needs to enter `next` | The check didn't look at `next` | Dallas's approval on the exact commit and, on a protected path, the owner's too |
+| The check's home | An App and a repository of its own | squad-ops itself, run from `main`'s copy. No App, no key, no repository of its own |
+| The lanes, until the handover | An App for each | The owner's account, as now |
+
+**Why G6 and the invariants of §6 are no weaker:**
+- Every crew merge still has an approval by somebody other than its author, on the exact commit, and the check requires it.
+- No crew change gets into a deployment or into `main` without the owner: each deployment and each batch needs their word.
+- No crew identity can merge. Read on GitHub on 2027-01-02: only the owner's account may push to or merge into `next` and
+  `main`, and the limits hold for administrators too.
+
+**Two things are given up, and the merge accepts them:**
+- **A crew change on an unprotected path enters `next` on Dallas's approval alone.** *Recommended: accept it.* The owner
+  sees it in its batch, whose result lists each change, its author and who approved it.
+- **Until the handover GitHub can't tell the owner from a lane,** because the lanes work under the owner's account. So
+  "the owner approved this batch" rests on a rule until then. *Recommended: accept it.* It ends at the handover, when the
+  lanes' machines are signed out.
+
+**What it settles in D-N23:** the vendors' Apps had to be limited before the check's own repository was the owner's alone.
+That repository isn't made, and SquadOps reads that no vendor's App covers squad-ops. Which repositories ChatGPT's connector
+sees besides, Nostromo among them, stays a separate choice of the owner's.
+
+**Open: the merge executor,** as SquadOps's session described it on 2027-01-02. One was built for revision 3, and tried on a
+scratch repository on 2026-12-27, where all 49 attempts held. It merges into `main`, and reads its grant from the repository
+that isn't made. The version for revision 4 doesn't exist yet: into `next` alone, on `change control (next)`, with its grant
+in the policy's variable. Two points are the owner's, and SquadOps's session brings them:
+- **Where it is kept,** and how its key stays out of reach of whoever can write there.
+- **Whether the adapted version is tried on a scratch repository before graduation,** with an App of its own. That session
+  would rather make the try the first step of the grant. That loosens what both plans ask for, so **until the owner decides,
+  G12 and §2.6 stand:** built, tested and off before graduation, with allowed and refused cases on GitHub.
+
+Neither is needed for the exercises, the 2.11.0 cut or batch 4.
+
+**Not in force yet.** The check is in review (squad-ops #3962), and each setting waits for the owner's word. Exercise A
+waits for it (§9.8).
 
 ---
 

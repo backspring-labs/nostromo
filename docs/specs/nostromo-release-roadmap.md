@@ -166,5 +166,10 @@ in at least a minor Nostromo release.
      - **A stale reference, corrected:** D-N15 cited "squad-ops #3537/#3538's workspace", which is squad-ops
        #3601. No separate runner is built there (D-N22).
 
+   - **Revised on 2027-01-02: revision 4 (squad-ops #3961), followed by D-N28.** The owner approves each batch into
+     `main` and each crew change to a protected path. The check runs in squad-ops, without an App or a repository of its own,
+     and the lanes get no identities of their own before the handover. Where the executor is kept is open. The plan's §9.9
+     has the details, and where this text or its table differs, that section holds.
+
 Nothing here adds a graduation requirement or weakens one. Conflicts 1 and 2 are resolved here, and 3 to 5
-are how the roadmap stays inside the plan. Conflict 6 is settled by the plan's amendment (D-N23).
+are how the roadmap stays inside the plan. Conflict 6 is settled by the plan's amendments (D-N23, D-N28).
