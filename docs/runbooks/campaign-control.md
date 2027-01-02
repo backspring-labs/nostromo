@@ -239,6 +239,8 @@ broker, and no role gets Docker access. **It is off until the owner has made its
 | Mother | `deploy-rollback` | `{"revision","reason"}`, the revision that `deploy-current` names as `rollback_returns_to` |
 | Any role | `deploy-current`, `deploy-record` | `{}`, `{"record"}` |
 
+- **The crew's two logins are `crew-deploy-operations` and `crew-deploy-verification`.** SquadOps has two of its own beside
+  them, `deploy-operations` and `deploy-verification`. Those stay as they are: its own deployments sign in with them.
 - **The owner authorizes each revision first,** in SquadOps: `squadops deploys authorize deploy <revision> --hours 8`
   shows what it changes, and `--apply` gives the word. A rollback needs none, unless it restores a backup. Then the
   refusal names the backup, and the owner authorizes that.

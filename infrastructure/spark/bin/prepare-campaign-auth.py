@@ -48,7 +48,9 @@ CLIENTS = {"control": ("campaign-operations", ["campaign-supervisor"]),
 # --remove-operator is about those three, and has to work before the two below exist: preparation refuses until it is done.
 CAMPAIGN = tuple(CLIENTS)
 # SquadOps's deploy service keeps whoever asks for a deployment apart from whoever verifies it by the client (SIP-0119 §3.3).
-CLIENTS |= {"deploy": ("deploy-operations", ["deployer"]), "verify": ("deploy-verification", ["deploy-verifier"])}
+# `deploy-operations` and `deploy-verification` are SquadOps's own, for its own deployments. A record names the client that
+# asked, and the broker tells the crew's by it.
+CLIENTS |= {"deploy": ("crew-deploy-operations", ["deployer"]), "verify": ("crew-deploy-verification", ["deploy-verifier"])}
 # With either of these, SquadOps doesn't ask whether a Campaign delegated its escalated plan gate.
 BYPASS = {"cycles:write", "campaigns:control"}
 
